@@ -24,6 +24,7 @@ Added: **2026-10-21** · Claude Code **2.1.305** — § 21, a hook granting a pe
 Added: **2026-10-21** · Claude Code **2.1.306** — § 22, a hook asking a second model for a verdict.
 Added: **2026-10-21** · Claude Code **2.1.306** — § 23, checkpoints end to end.
 Added: **2026-10-21** · Claude Code **2.1.306** — § 24, the dialogue language.
+Added: **2026-12-09** · Claude Code **2.1.341** — § 25, keeping a Mac awake while Claude works.
 
 The re-measurement is the point of the exercise, and it earned its keep on the first attempt: one
 finding had quietly stopped being true, and only running the probe again revealed it.
@@ -1402,6 +1403,54 @@ line below the cut may never be read.
 
 Verified: 2026-10-21 · Claude Code 2.1.306 · `scripts/probes/dialogue-language.sh`
 
+## 25. What keeps a Mac awake while Claude works, and what a closed lid does
+
+Measured **2026-12-09** on **2.1.341**, macOS Darwin 27.0 on Apple silicon, with
+`scripts/probes/keep-awake.sh`. It underpins `hooks/keep-awake.py`. A first round of these facts was
+taken on 2026-10-23 on macOS 14.3 with a user-level bash script; everything below was re-taken here,
+and where the two disagree, this is what stands.
+
+**`procs` — what `claude` runs while it works.**
+
+| Fact | Method | Result |
+|---|---|---|
+| An interactive session holds its own `caffeinate -i -t 300`, as a direct child of `claude` | `ps -Ao pid,ppid,command` on a live session | **yes**. It expires after 300 s, so it does not cover a turn waiting on a permission answer |
+| A headless (`-p`) session holds one | `procs` probe | **not seen** in 20 s of a running Bash command |
+| A Bash tool command is a direct child of `claude` with `shell-snapshots/snapshot-*.sh` on its command line | `procs` probe, and the live session | **yes**, headless and interactive. This is the hook's whole test for "Claude's background work is still running" |
+
+**`hook` — the shipped hook end to end.** A headless session left `sleep 30` running in the background
+and ended its turn. The diary read: a turn guardian at the prompt; at `Stop`, a background guardian,
+because the command was alive; 30 s later a *new* turn guardian. When a background command finishes,
+a session gets a new turn — `UserPromptSubmit` fires — and `start` replaces the background guardian.
+None was left alive after the session ended.
+
+**`sleeps` — does giving the lid back really suspend?** Paired against `pmset -g log`, both releases
+the diary recorded with the lid closed (2026-12-06 and 2026-12-07, on battery) were followed **5 s
+later** by `Entering Sleep state due to 'Software Sleep'`. `pmset sleepnow` needs no root, and the
+release path works.
+
+**What sudo allows.** With the rule `/efficiency:init` proposes, `sudo -n -l` lists exactly
+`pmset -a disablesleep 0` and `1` as passwordless; `sudo -n pmset -g` is refused (exit 1). Any other
+`pmset` still asks for a password.
+
+**Not established, and therefore opt-in.**
+
+- *A closed lid does not suspend while `disablesleep` is 1.* Suggestive only: on 2026-12-07 a guardian
+  held the lid from 11:39 to 12:14, the log has no Sleep entry in that window, and the lid was closed
+  at 12:14 — but nothing records when it was closed. Nor whether the network stayed up. The lid is
+  off by default until `keep-awake.sh lid` is done by hand.
+- *Esc does not fire `Stop`.* The user-level script was built on it, and its diary has one release
+  by the interruption marker (2026-12-08) — which only a guardian that was **not** killed by `Stop`
+  could have written. That is evidence from one incident, not a probe; a headless session cannot
+  be interrupted. The hook releases on the marker or on 10 minutes idle either way.
+- *`AppleClamshellCausesSleep`.* Read `No` before `disablesleep` on 14.3; reads `Yes` here with
+  `SleepDisabled 1`. Not understood, and nothing is built on it.
+
+`disablesleep` is written to the power preferences and survives a reboot, which is why the hook keeps
+its marker under `~/.claude`, not in `$TMPDIR` — which a reboot empties.
+
+Verified: 2026-12-09 · Claude Code 2.1.341 · `scripts/probes/keep-awake.sh`
+
 ## Re-running these measurements
 
 Every numbered section ends with a `Verified:` line — date, Claude Code version, and the probe that
@@ -1430,6 +1479,9 @@ bash scripts/probes/supervisor-checkpoint.sh converging  # a long task goes DONE
 bash scripts/probes/supervisor-checkpoint.sh impossible  # an impossible one is stopped at the first
 bash scripts/probes/dialogue-language.sh env    # which locale signals reach a hook, with and without LANG
 bash scripts/probes/dialogue-language.sh drift  # does an injected language line hold over English work
+bash scripts/probes/keep-awake.sh procs   # claude's own caffeinate, and Bash commands as snapshot children
+bash scripts/probes/keep-awake.sh hook    # the shipped hook end to end: turn, background, release
+bash scripts/probes/keep-awake.sh sleeps  # every "sleeping now" in the diary, paired with the Sleep that followed
 ```
 
 The probes print verdicts rather than raw numbers to interpret. `stop-cap.sh` says loudly when the hook

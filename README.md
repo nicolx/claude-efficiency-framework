@@ -21,6 +21,7 @@ Six things interrupt a session. Only one of them is genuinely yours:
 | The model stuck on an ambiguity | **almost never** — it is an undeclared default | the declared defaults |
 | An irreversible or outward-facing action | **yes** | kept, and reinforced |
 | A red gate | no | repair, with a retry budget |
+| The Mac going to sleep mid-task | no | the keep-awake hook (macOS) |
 
 The fourth row is the largest and the least obvious. Most questions you get asked are not decisions,
 they are defaults nobody ever wrote down: *extend the existing type or add a parallel one? unit or
@@ -138,6 +139,16 @@ The language is the operating system's: `LC_ALL` or `LC_MESSAGES` if set, then m
 `AppleLanguages`, then `LANG`. `language:` in the policy frontmatter overrides it for the whole team.
 Code, commit messages and repository documents keep their own language; only the dialogue follows
 the developer. Measured in `docs/verified-platform-behaviour.md` § 24.
+
+## The Mac stays awake while Claude works
+
+On macOS a guardian per session keeps the machine from sleeping on idle from your prompt to the end
+of the turn — through permission waits, through background commands Claude left running, through an
+autopilot run that refuses to end the turn — and lets go on Esc, after 10 minutes of silence, or at
+a cap. Closing the lid while Claude works can be made not to suspend, too; that one is opt-in,
+because it needs a sudoers rule, and `/efficiency:init` offers it with the risks stated. The diary at
+`~/.claude/efficiency-keep-awake/log` says why a Mac did or did not sleep. Measured in
+`docs/verified-platform-behaviour.md` § 25.
 
 ## Reach for the tool before writing the script
 
@@ -552,7 +563,7 @@ agents/           implementer-fast (haiku) · architect (opus) · reviewer (opus
 skills/           init · plan-run · run · fanout · run-report
 output-styles/    Signals, the opt-in reply format
 hooks/            the autopilot Stop hook and its mid-turn half, the SessionStart charter,
-                  the spend meter, the backlog status line
+                  the spend meter, the backlog status line, keep-awake
 templates/        the policy and permission scaffolding a project owns
 scripts/          this repo's own gate, and the platform probes
 docs/             what was measured, and how to measure it again
@@ -563,4 +574,5 @@ docs/             what was measured, and how to measure it again
 `bash scripts/qa.sh` before every commit. It reports what it could **not** run rather than passing
 silently, and exits 2 for "passed what could run".
 
-The hook has its own suite: `python3 hooks/autopilot-stop.py --selftest`.
+The hooks have their own suites: `python3 hooks/autopilot-stop.py --selftest` and
+`python3 hooks/keep-awake.py --selftest`.

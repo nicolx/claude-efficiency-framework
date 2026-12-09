@@ -1,5 +1,5 @@
 {
-  "description": "efficiency — refuse to end a turn while an approved run has work left, hold the spend ceiling inside the turn as well as at its end, let non-destructive Bash run without a permission prompt, and carry the autonomy charter into projects that adopted the framework",
+  "description": "efficiency — refuse to end a turn while an approved run has work left, hold the spend ceiling inside the turn as well as at its end, let non-destructive Bash run without a permission prompt, carry the autonomy charter into projects that adopted the framework, and keep a Mac awake while Claude is working",
   "hooks": {
     "PreToolUse": [
       {
@@ -23,6 +23,15 @@
             "statusMessage": "Checking the run before ending the turn..."
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/keep-awake.py\" stop",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "SessionStart": [
@@ -34,6 +43,15 @@
             "timeout": 15
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/keep-awake.py\" sweep",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [
@@ -42,6 +60,37 @@
           {
             "type": "command",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/prompt-reminder.py\"",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/keep-awake.py\" start",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/keep-awake.py\" arm",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/keep-awake.py\" end",
             "timeout": 10
           }
         ]

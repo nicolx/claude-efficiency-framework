@@ -210,6 +210,39 @@ that way:
   `outputStyle` is set** in either project settings file, for the same reason
   as the status line. It applies from the next session: a style is part of the
   system prompt, which is fixed when the session starts.
+- **on macOS, say what keep-awake does, and offer the lid** — in the same pass, in
+  a few lines. Nothing to install: the plugin's keep-awake hook is already on, in
+  every session, and keeps the Mac from sleeping on idle while Claude works, on
+  mains or battery, until the turn and its background commands end. Its diary is
+  `~/.claude/efficiency-keep-awake/log`. Check `~/.claude/settings.json` for a
+  hook naming `keep-awake.sh`: if one is there, say it must go, because two
+  keep-awakes give the lid back behind each other's back.
+
+  Two things are the developer's, never yours — they touch system settings and
+  privileges, and a session cannot write outside the project anyway. Give the
+  commands, run none of them:
+
+  - power settings that keep the lid out of it when not needed: no idle sleep on
+    mains, the usual saving on battery —
+    `sudo pmset -c sleep 0` and `sudo pmset -b displaysleep 5 sleep 15`;
+  - **the lid, opt-in**: while Claude works, closing the lid does not suspend; when
+    the last session finishes, closing it suspends again, and a lid already closed
+    suspends at once. It needs a sudoers rule allowing exactly
+    `pmset -a disablesleep 0` and `1`, and a config file:
+
+    ```bash
+    echo "$USER ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 0, /usr/bin/pmset -a disablesleep 1" \
+      | sudo tee /etc/sudoers.d/claude-pmset >/dev/null \
+      && sudo chmod 440 /etc/sudoers.d/claude-pmset && sudo visudo -c -f /etc/sudoers.d/claude-pmset
+    mkdir -p ~/.claude/efficiency-keep-awake && echo '{"lid": true}' > ~/.claude/efficiency-keep-awake/config.json
+    ```
+
+    State the risks with it, plainly: a fanless laptop closed in a bag under load
+    heats up and throttles — fine between rooms, not for hours in a backpack; with
+    the lid closed it drains the battery like an open one; and a session left
+    halfway through a turn holds it for 10 more minutes of silence — or, if a
+    command of Claude's is still running, until that command ends, 8 hours at most.
+    `{"enabled": false}` in the same file turns keep-awake off entirely.
 - if the file has rules that conflict with what you would add, say so and let
   the developer resolve it
 

@@ -15,6 +15,32 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.25.0] — 2026-12-09
+
+### Added — the Mac does not sleep while Claude works
+
+A task that stops halfway because the screen stayed dark was stopped by nobody's decision — and
+during an armed run, the `Stop` hook refusing to end the turn does not stop the OS from suspending
+the machine. `hooks/keep-awake.py` runs beside the existing hooks on five events: a guardian per
+session holds `caffeinate -i` from the prompt to the end of the turn, including the waits on a
+permission answer that Claude Code's own `caffeinate -t 300` expires during; stays past `Stop` while
+Claude's background commands run; re-arms on `PostToolUse` when another `Stop` hook refused the end
+of the turn; and releases on Esc (the interruption marker), on 10 minutes idle, when `claude` dies,
+or at its caps. On by default, in every session, on macOS only; `{"enabled": false}` in
+`~/.claude/efficiency-keep-awake/config.json` turns it off.
+
+The lid is opt-in (`{"lid": true}` and a sudoers rule allowing only `pmset -a disablesleep 0|1`):
+while any session works, closing it does not suspend; when the last one releases, it suspends again,
+at once if already closed. `disablesleep` survives a reboot, so the hook keeps a marker under
+`~/.claude` and `SessionStart` gives back a lid left held by a guardian that died. It also warns
+about a user-level `keep-awake.sh`, which would release the lid behind this one's back.
+`/efficiency:init` explains it and offers the lid, with the commands for the developer to run.
+
+24 selftest cases with fake `caffeinate`, `sudo`, `pmset` and `ioreg` on `PATH`
+(`python3 hooks/keep-awake.py --selftest`, now in the gate); measured in
+`docs/verified-platform-behaviour.md` § 25 with `scripts/probes/keep-awake.sh`. That a closed lid
+holds while `disablesleep` is 1 is not yet measured, which is why the lid ships off.
+
 ## [0.24.0] — 2026-10-21
 
 ### Added — replies in the OS language, not in the code's
