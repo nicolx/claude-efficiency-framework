@@ -1607,6 +1607,7 @@ bash scripts/probes/parallel-lanes.sh lifecycle  # --bg --worktree, hooks' proje
 bash scripts/probes/parallel-lanes.sh survive    # jobs outlive `claude stop`; their notification does not
 bash scripts/probes/parallel-lanes.sh notify     # a finished command opens a turn; UserPromptSubmit can swallow it
 bash scripts/probes/parallel-lanes.sh subagent   # isolation: worktree — own cwd, the parent's CLAUDE_PROJECT_DIR
+bash scripts/probes/parallel-lanes.sh after      # a hook's step on a background job's success notification: acted on?
 bash scripts/probes/parallel-lanes.sh identity   # CLAUDE_CODE_SESSION_ID in Bash: session, subagent (parent's), lane
 bash scripts/probes/parallel-lanes.sh waiting    # a lane on a permission: agents --json says so, Notification fires
 bash scripts/probes/parallel-lanes.sh forkbg     # --bg --resume --fork-session from a lane's worktree: context, new id, same folder

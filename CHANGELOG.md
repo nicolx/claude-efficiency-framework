@@ -17,6 +17,9 @@ while this section has content, so it can never again describe work consumers al
 
 - `scripts/probes/parallel-lanes.sh`: the catch-all usage prints the whole header comment, through the
   line ending "deleted on exit.", instead of a hard-coded `2,22p` that cut that line off.
+- `docs/verified-platform-behaviour.md`: the "Re-running these measurements" block now lists
+  `parallel-lanes.sh after`, the probe its header already documented and the block had left out,
+  placed after `subagent`.
 
 ## [0.29.0] — 2026-12-10
 
