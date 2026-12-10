@@ -5,3 +5,6 @@
 .efficiency/statusline.py
 .efficiency/ship.py
 .claude/worktrees/
+.efficiency/lanes.py
+.efficiency/.worktree-setup
+.efficiency/midturn-cache.json

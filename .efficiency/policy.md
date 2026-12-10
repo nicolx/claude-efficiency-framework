@@ -1,6 +1,9 @@
 ---
 gate: "bash scripts/qa.sh"
 
+lanes:
+  lane_permission_mode: auto
+
 budget:
   continuations: 40
   gate_retries: 2

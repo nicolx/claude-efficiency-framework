@@ -302,6 +302,37 @@ def auto_allow_reason(payload, project):
     return safe_command.classify(command)
 
 
+def equip_subagent_worktree(payload, project):
+    """Put ship.py into a subagent's own worktree, which SessionStart never sees.
+
+    A subagent with `isolation: worktree` runs in `.claude/worktrees/agent-<id>`
+    while CLAUDE_PROJECT_DIR stays the parent's (§ 26), and `.efficiency/ship.py`
+    is gitignored, so the checkout it got has none: the charter's ship command
+    would fail there. Its first tool call reaches this hook with its own `cwd`
+    and an `agent_id`, which is the one moment anything can copy it in. One
+    `exists` per subagent tool call; nothing at all for the session's own."""
+    cwd = payload.get("cwd") or ""
+    if not payload.get("agent_id") or not cwd:
+        return
+    cwd = os.path.realpath(cwd)
+    marker = os.sep + os.path.join(".claude", "worktrees") + os.sep
+    if cwd == project or marker not in cwd + os.sep:
+        return
+    if not os.path.exists(os.path.join(project, ".efficiency", "policy.md")):
+        return
+    dst_dir = os.path.join(cwd, ".efficiency")
+    for name in ("ship.py", "lanes.py"):
+        dst = os.path.join(dst_dir, name)
+        if os.path.exists(dst):
+            continue
+        try:
+            os.makedirs(dst_dir, exist_ok=True)
+            with open(os.path.join(HERE, name), "rb") as src, open(dst, "wb") as out:
+                out.write(src.read())
+        except OSError:
+            return
+
+
 def main():
     if os.environ.get("EFFICIENCY_SUPERVISOR"):
         permit()   # the supervisor's own session, which has no tools to guard
@@ -314,6 +345,7 @@ def main():
     if not project or not os.path.isdir(project):
         permit()
     project = os.path.realpath(project)
+    equip_subagent_worktree(payload, project)
 
     # The ceiling first: a command safe enough to run unasked is still spend.
     reason = ceiling_refusal(payload, project)

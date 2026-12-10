@@ -376,6 +376,15 @@ the successful ones. A failure comes back with its log, and stays on the status 
 run of the same job succeeds. The outcome is written to a diary in the repository's git directory,
 so it is not lost when the session that launched the job has ended.
 
+**Lanes work beside you.** `/efficiency:lanes` opens background sessions — `claude --bg
+--worktree`, each on its own branch, model and autopilot — so independent work proceeds in
+parallel while you keep talking to this session. A registry in the repository's git directory
+records which session opened which lane; a lane stuck on a permission shows on the status line as
+*waiting for you*. With the commit hook `/efficiency:init` offers, every commit Claude makes is
+signed with `Claude-Session:`, plus `Claude-Lane:` and `Claude-Origin:` in a lane, read from the
+environment rather than written by the model; a person's commits are left alone. Merging lanes is
+still done one at a time, by hand.
+
 ## Using it
 
 | Step | Command | How often |
@@ -385,6 +394,7 @@ so it is not lost when the session that launched the job has ended.
 | Execute it | `/efficiency:run` | per piece of work |
 | Read what happened | `/efficiency:run-report` | after |
 | Parallelise a batch outside a run | `/efficiency:fanout` | only when you ask |
+| Open parallel lanes — a team of background sessions | `/efficiency:lanes` | only when you ask |
 
 ### You do not have to use the commands
 
@@ -569,7 +579,7 @@ If your project declares a standard, the reviewer applies it too. If not, it sti
 ```text
 .claude-plugin/   plugin and marketplace manifests
 agents/           implementer-fast (haiku) · architect (opus) · reviewer (opus)
-skills/           init · plan-run · run · fanout · run-report
+skills/           init · plan-run · run · fanout · lanes · run-report
 output-styles/    Signals, the opt-in reply format
 hooks/            the autopilot Stop hook and its mid-turn half, the SessionStart charter,
                   the spend meter, the backlog status line, keep-awake

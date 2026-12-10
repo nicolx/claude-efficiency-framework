@@ -195,6 +195,33 @@ def refresh_statusline(project, plugin_root):
     # background. Neither can name the plugin.
     copy_into(project, plugin_root, "statusline.py")
     copy_into(project, plugin_root, "ship.py")
+    copy_into(project, plugin_root, "lanes.py")
+
+
+def prepare_lane(project, plugin_root):
+    """Keep the commit-signing hook current, and set a new lane's worktree up.
+
+    The git hook is refreshed only if it is already ours: installing one is the
+    developer's decision, taken at /efficiency:init. A lane's worktree is a fresh
+    checkout with no dependencies installed, so the policy's `worktree_setup`
+    runs once per worktree — through ship.py, detached, so a slow `npm ci`
+    neither holds the session start nor loses its outcome if it fails."""
+    try:
+        sys.path.insert(0, os.path.join(plugin_root, "hooks"))
+        import lanes
+        lanes.refresh_hook(project)
+        setup = lanes.policy_value(project, "worktree_setup")
+        marker = os.path.join(project, ".efficiency", ".worktree-setup")
+        if (not setup or os.path.exists(marker)
+                or os.sep + os.path.join(".claude", "worktrees") + os.sep not in project + os.sep):
+            return
+        open(marker, "w").write(setup + "\n")
+        subprocess.Popen([sys.executable, os.path.join(plugin_root, "hooks", "ship.py"),
+                          "--label", "worktree setup", "--", setup],
+                         cwd=project, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+    except Exception:
+        return  # never fatal: an unset-up lane fails its gate loudly enough
 
 
 def copy_into(project, plugin_root, name):
@@ -333,6 +360,7 @@ def main():
     # instruction above asks for two lines in one reply. The script is refreshed
     # unconditionally; wiring it into settings stays the developer's call.
     refresh_statusline(project, PLUGIN_ROOT)
+    prepare_lane(project, PLUGIN_ROOT)
     if (not statusline_declared(project)
             and (frontmatter_value(os.path.join(project, POLICY), "statusline")
                  or "").lower() != "off"):

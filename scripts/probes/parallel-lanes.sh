@@ -6,6 +6,8 @@
 #   bash scripts/probes/parallel-lanes.sh notify     # does a finished background command open a turn,
 #                                                    # and can UserPromptSubmit swallow it?
 #   bash scripts/probes/parallel-lanes.sh subagent   # cwd and CLAUDE_PROJECT_DIR in an isolation: worktree subagent
+#   bash scripts/probes/parallel-lanes.sh identity   # CLAUDE_CODE_SESSION_ID in Bash: main, subagent, lane (§ 27)
+#   bash scripts/probes/parallel-lanes.sh waiting    # a lane stuck on a permission: agents --json, Notification (§ 27)
 #
 # Run it from the root of a checkout Claude Code already trusts: background
 # sessions refuse an untrusted directory, and trust is not inherited from a
@@ -69,7 +71,7 @@ d, extra = sys.argv[1], sys.argv[2]
 cmd = "%s LANES_LOG=%s/hook.log python3 %s/logger.py" % (extra, d, d)
 h = [{"hooks": [{"type": "command", "command": cmd.strip(), "timeout": 5}]}]
 print(json.dumps({"hooks": {e: h for e in ["SessionStart", "UserPromptSubmit", "PreToolUse",
-                                            "Stop", "SubagentStop", "SessionEnd"]}}))
+                                            "Stop", "SubagentStop", "SessionEnd", "Notification"]}}))
 EOF
 }
 
@@ -204,6 +206,47 @@ EOF
         && echo "VERDICT an unchanged subagent worktree is removed by itself: NO" \
         || echo "VERDICT an unchanged subagent worktree is removed by itself: yes"
     ;;
+identity)
+    OUT=$(cd "$REPO" && claude -p --model haiku --setting-sources project,local --max-turns 6 \
+        --max-budget-usd 0.15 --allowedTools "Agent,Bash" --output-format json \
+        -- "First run this Bash command exactly: echo MAIN \$CLAUDE_CODE_SESSION_ID \$CLAUDE_PROJECT_DIR >> $D/ids . Then call the Agent tool once with subagent_type general-purpose, isolation worktree, and prompt: 'Run this Bash command exactly and reply done: echo SUB \$CLAUDE_CODE_SESSION_ID \$CLAUDE_PROJECT_DIR >> $D/ids'. Reply done." 2>&1)
+    SID=$(printf '%s' "$OUT" | python3 -c "import json,sys;print(json.load(sys.stdin).get('session_id',''))" 2>/dev/null)
+    settings ""
+    ID=$(lane probe-lane-i "Run this Bash command exactly, then reply done: echo LANE \$CLAUDE_CODE_SESSION_ID >> $D/ids"); LANES+=("$ID")
+    wait_for "$ID" Stop 1 90
+    LSID=$(claude agents --json --all | python3 -c "import json,sys;print([x['sessionId'] for x in json.load(sys.stdin) if x.get('id')=='$ID'][0])")
+    sed 's/^/  /' "$D/ids"
+    python3 - "$D/ids" "$SID" "$LSID" <<'EOF'
+import sys
+rows = {l.split()[0]: l.split()[1:] for l in open(sys.argv[1]) if l.strip()}
+sid, lsid = sys.argv[2], sys.argv[3]
+print("VERDICT Bash sees CLAUDE_CODE_SESSION_ID = the session's id:", "yes" if rows.get("MAIN", [""])[0] == sid else "NO")
+print("VERDICT a subagent's Bash sees the PARENT's session id:", "yes" if rows.get("SUB", [""])[0] == sid else "NO")
+print("VERDICT a lane's Bash sees the LANE's own session id:", "yes" if rows.get("LANE", [""])[0] == lsid else "NO")
+print("VERDICT CLAUDE_PROJECT_DIR reaches Bash:", "yes" if len(rows.get("MAIN", [])) > 1 else "no — hooks only")
+EOF
+    ;;
+waiting)
+    settings ""
+    ID=$(cd "$REPO" && claude --bg --worktree probe-lane-w --model haiku --setting-sources project,local \
+        --settings "$D/settings.json" --permission-mode default --allowedTools "Bash(printenv:*)" \
+        -- "Run this Bash command, then reply done: touch $D/needs-permission" 2>&1 | sed -n 's/.*backgrounded · //p'); LANES+=("$ID")
+    wait_for "$ID" Notification 1 90
+    claude agents --json --all | python3 -c "
+import json,sys
+x=[x for x in json.load(sys.stdin) if x.get('id')=='$ID']
+x=x[0] if x else {}
+print('  agents:', x.get('status'), '|', x.get('waitingFor'), '|', x.get('state'))
+print('VERDICT agents --json shows a lane waiting on a permission:', 'yes' if x.get('waitingFor')=='permission prompt' else 'NO')"
+    [ "$(count "$ID" Notification)" -ge 1 ] && echo "VERDICT the lane's Notification hook fires: yes" \
+        || echo "VERDICT the lane's Notification hook fires: NO"
+    claude stop "$ID" >/dev/null 2>&1; claude rm "$ID" >/dev/null 2>&1
+    [ -d "$MAIN/.claude/worktrees/probe-lane-w" ] \
+        && echo "VERDICT rm right after stop on a blocked lane leaves its worktree: yes — verify, never trust the message" \
+        || echo "VERDICT rm right after stop on a blocked lane leaves its worktree: no (this time)"
+    git -C "$MAIN" worktree remove -f -f "$MAIN/.claude/worktrees/probe-lane-w" 2>/dev/null
+    git -C "$MAIN" branch -D worktree-probe-lane-w >/dev/null 2>&1
+    ;;
 *)
-    sed -n '2,19p' "$0"; exit 2 ;;
+    sed -n '2,21p' "$0"; exit 2 ;;
 esac

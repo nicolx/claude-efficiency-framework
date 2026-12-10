@@ -26,6 +26,7 @@ Added: **2026-10-21** · Claude Code **2.1.306** — § 23, checkpoints end to e
 Added: **2026-10-21** · Claude Code **2.1.306** — § 24, the dialogue language.
 Added: **2026-12-09** · Claude Code **2.1.341** — § 25, keeping a Mac awake while Claude works.
 Added: **2026-12-10** · Claude Code **2.1.341** — § 26, parallel lanes and what a finished command does.
+Added: **2026-12-10** · Claude Code **2.1.341** — § 27, who a command runs as, and a lane that waits.
 
 The re-measurement is the point of the exercise, and it earned its keep on the first attempt: one
 finding had quietly stopped being true, and only running the probe again revealed it.
@@ -1503,6 +1504,42 @@ without progress. A notification turn ends at `Stop` like any other.
 
 Verified: 2026-12-10 · Claude Code 2.1.341 · `scripts/probes/parallel-lanes.sh`
 
+## 27. Who a command runs as, and how a lane says it is waiting
+
+Measured **2026-12-10** on **2.1.341** with `scripts/probes/parallel-lanes.sh identity` and `waiting`.
+It underpins the team signature on commits and the "waiting for you" signal of a lane.
+
+**`identity` — the session id reaches every command.**
+
+| Where the Bash command runs | `CLAUDE_CODE_SESSION_ID` | `CLAUDE_PROJECT_DIR` |
+|---|---|---|
+| The session itself | the session's id, equal to `session_id` in `--output-format json` | **absent** |
+| A subagent with `isolation: worktree` | **the parent's** id | absent |
+| A lane (`claude --bg --worktree`) | the lane's own id, equal to `sessionId` in `claude agents --json` | absent |
+
+So a git hook that `git commit` runs inherits the id and can sign the commit with no help from the
+model, and a subagent's commit carries its parent's: the team is the session, as designed.
+`CLAUDE_PROJECT_DIR` is a hook variable only. A command cannot use it to find `.efficiency/`.
+
+**`waiting` — a lane stuck on a permission is visible twice.**
+
+- `claude agents --json` reports it as `"status": "waiting"`, `"waitingFor": "permission prompt"`,
+  `"state": "blocked"`.
+- The lane's own `Notification` hook fires, so the lane can write "I am waiting" somewhere a status
+  line can read without shelling out.
+
+**A lane in `acceptEdits` stops; in `auto` it does not.** End to end on this repository, two Haiku
+lanes in `acceptEdits` given the same small brief both stopped on a permission at their first
+improvised command, `git check-ignore -v .efficiency/run.md; echo "exit=$?"`, whose `$?` no fence
+lets through. A third, in `--permission-mode auto`, ran the same brief to a commit with no prompt.
+One run each: evidence of the failure mode, not a rate.
+
+Once, `claude rm` run immediately after `claude stop` on a blocked lane said `removed` and left the
+worktree and its branch behind; a second run removed both. Whatever removes a lane checks that the
+worktree is gone instead of trusting the message.
+
+Verified: 2026-12-10 · Claude Code 2.1.341 · `scripts/probes/parallel-lanes.sh`
+
 ## Re-running these measurements
 
 Every numbered section ends with a `Verified:` line — date, Claude Code version, and the probe that
@@ -1538,6 +1575,8 @@ bash scripts/probes/parallel-lanes.sh lifecycle  # --bg --worktree, hooks' proje
 bash scripts/probes/parallel-lanes.sh survive    # jobs outlive `claude stop`; their notification does not
 bash scripts/probes/parallel-lanes.sh notify     # a finished command opens a turn; UserPromptSubmit can swallow it
 bash scripts/probes/parallel-lanes.sh subagent   # isolation: worktree — own cwd, the parent's CLAUDE_PROJECT_DIR
+bash scripts/probes/parallel-lanes.sh identity   # CLAUDE_CODE_SESSION_ID in Bash: session, subagent (parent's), lane
+bash scripts/probes/parallel-lanes.sh waiting    # a lane on a permission: agents --json says so, Notification fires
 ```
 
 The probes print verdicts rather than raw numbers to interpret. `stop-cap.sh` says loudly when the hook

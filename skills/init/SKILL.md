@@ -302,7 +302,10 @@ session**, not for the one that found it.
 ````
 
 **`.gitignore`** — add `.efficiency/run.md`, `.efficiency/autopilot.json`,
-`.efficiency/tools.md`, `.efficiency/statusline.py` and `.efficiency/ship.py`.
+`.efficiency/tools.md`, `.efficiency/statusline.py`, `.efficiency/ship.py`,
+`.efficiency/lanes.py`, `.efficiency/midturn-cache.json`, `.efficiency/.worktree-setup` and
+`.claude/worktrees/` — where Claude Code
+puts every lane's worktree.
 The policy travels with the repo; the run state and the hook's own counters do
 not.
 
@@ -315,6 +318,12 @@ tool in an allow rule. Files the model has to update every session cannot live
 somewhere that works in half of them. And the policy is injected into every
 session by the `SessionStart` hook, so there is nothing to `@`-include and no
 copy to drift.
+
+**The commit signature** — offer it in one line: *"Sign Claude's commits with the session that
+made them? It installs a `prepare-commit-msg` hook; your own commits are untouched."* On yes, run
+`python3 .efficiency/lanes.py install-git-hook` once `.efficiency/lanes.py` exists (it appears at
+the next session start). It refuses, and says what to add instead, when the repository already has
+a `prepare-commit-msg` hook or a hook manager (`core.hooksPath`): never work around that.
 
 ## 4. Say what happens next
 

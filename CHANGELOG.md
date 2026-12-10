@@ -15,6 +15,63 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.27.0] — 2026-12-10
+
+### Added — lanes: a team of background sessions, and who did what
+
+Working in one checkout meant one thing at a time, and waiting on all of it. `/efficiency:lanes`
+opens **lanes**: background sessions, native since 2.1.341 as `claude --bg --worktree` (§ 26), each
+on its own branch, with the routed model, its own autopilot and its own ceiling. The session that
+opens them is the **team**. `hooks/lanes.py` adds what the platform does not keep.
+
+- **A registry** in the repository's common git directory: lane, branch, worktree, model, the
+  lane's own session and the **origin** session that opened it, git user, host, and at close the
+  merged tip and the handoff. Local, by decision; it survives the worktree.
+- **A signature on every commit Claude makes.** `/efficiency:init` offers a `prepare-commit-msg`
+  hook, which is `lanes.py` itself, installed once in the common hooks directory so every worktree
+  has it. It adds `Claude-Session:` and, in a lane, `Claude-Lane:` and `Claude-Origin:`, read from
+  `CLAUDE_CODE_SESSION_ID`. Every Bash command inherits that variable, and a subagent inherits its
+  parent's (§ 27), so the model has no part in it. A person's commits are untouched. The hook never
+  overwrites another `prepare-commit-msg` and never fights a hook manager (`core.hooksPath`): it
+  says what to add there instead. Session start keeps an installed hook current.
+- **"Waiting for you".** A lane stuck on a permission fires its own `Notification` hook (§ 27). The
+  hook marks it in the registry, and the status line shows `🛣 N lane(s) · waiting for you: <lane>
+  (permission)` until the lane's transcript moves again. No subprocess in the status line.
+- **`status`, `resume`, `close`.** `resume` prints a forked resume of the lane's session, which
+  works after its worktree is gone. `close` refuses a lane that is not merged into its base, since
+  integration is not its job, then removes the session, worktree and branch. It **checks** that the
+  worktree is really gone, because `claude rm` once said `removed` and left it (§ 27).
+- **`worktree_setup`** in the policy (e.g. `npm ci`) runs once in each new lane worktree, detached
+  through `ship.py`, so a failure lands in the shipping diary and on the status line.
+  `lane_permission_mode` (default `auto`) is the mode lanes start in: in `acceptEdits`, both test
+  lanes stopped on the first command their model improvised with a `$?` in it; in `auto` the
+  same brief ran to a signed commit unattended (§ 27).
+- **Subagent worktrees get `ship.py`.** A subagent with `isolation: worktree` never runs
+  `SessionStart`, and `.efficiency/ship.py` is gitignored, so the charter's ship command failed
+  there. `autopilot-pretool.py` copies it in on the subagent's first tool call.
+- `close --abandon` closes a lane whose work is not wanted, keeping its tip sha in the registry.
+  Uncommitted work still stops it. The framework's own state files are not counted as uncommitted
+  work. `.efficiency/midturn-cache.json` was never gitignored and made every live lane look dirty.
+  `/efficiency:init` and this repo now ignore it, and `check-install.sh` notes it when it is not
+  ignored, without failing an install that was conformant yesterday. Add it to your `.gitignore`.
+- The permission fence allows `lanes.py status` and `resume`. `open` (a paid session) and `close`
+  (a deleted worktree) still ask.
+- `/efficiency:init` now gitignores `.claude/worktrees/`, `.efficiency/lanes.py` and
+  `.efficiency/.worktree-setup`.
+
+`hooks/selftest_lanes.py` runs 26 checks: real git, real commits through the installed hook, and a
+fake `claude` whose `rm` leaves the worktree behind. Two deliberate mutations, unsigned commits and
+a disabled merge guard, each fail it. End to end on this repository: three Haiku lanes opened,
+one committed with `Claude-Session`, `Claude-Lane` and `Claude-Origin` all correct, was resumed by
+fork from the main checkout after the fact, and all three were closed with nothing left behind.
+
+### Measured
+
+- § 27 and `scripts/probes/parallel-lanes.sh identity` / `waiting`. `CLAUDE_CODE_SESSION_ID` reaches
+  every Bash command: the session's own id, a subagent's parent's, a lane's own. `CLAUDE_PROJECT_DIR`
+  does not reach Bash. A lane on a permission is `waiting` / `permission prompt` / `blocked` in
+  `claude agents --json`, and its `Notification` hook fires.
+
 ## [0.26.0] — 2026-12-10
 
 ### Added — shipping runs in the background, and success says nothing

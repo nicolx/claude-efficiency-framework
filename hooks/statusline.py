@@ -250,6 +250,31 @@ def shipping_line(project, cols, warn, dim, off):
     return ""
 
 
+def lanes_line(project, cols, warn, dim, off):
+    """Open lanes, and above all the ones waiting for the developer.
+
+    A lane stuck on a permission is the dead time this framework exists to
+    remove, moved somewhere nobody looks; so it is the one thing said loudly.
+    Read from the registry through lanes.py, beside this file: a lane's own
+    Notification hook writes it, and nothing here shells out."""
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import lanes
+        here = os.environ.get("CLAUDE_CODE_SESSION_ID")
+        rows = [r for r in lanes.records(project)
+                if r.get("status") == "open" and r.get("session") != here]
+    except Exception:
+        return ""
+    if not rows:
+        return ""
+    waiting = ["%s (%s)" % (r["name"], lanes.waiting(r)) for r in rows if lanes.waiting(r)]
+    if waiting:
+        return "%s%s%s" % (warn, fit("🛣 %d lane(s) · waiting for you: %s"
+                                     % (len(rows), ", ".join(waiting)), cols), off)
+    return "%s%s%s" % (dim, fit("🛣 %d lane(s): %s" % (len(rows), ", ".join(r["name"] for r in rows)),
+                                cols), off)
+
+
 def main():
     try:
         payload = json.load(sys.stdin)
@@ -274,6 +299,10 @@ def main():
     # Above the backlog, and independent of it: a failed push is news, and a
     # project with no backlog file must still be told about it.
     line = shipping_line(project, cols, warn, dim, off)
+    if line:
+        print(line)
+
+    line = lanes_line(project, cols, warn, dim, off)
     if line:
         print(line)
 

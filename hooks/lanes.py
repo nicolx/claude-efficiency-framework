@@ -1,0 +1,440 @@
+#!/usr/bin/env python3
+"""lanes.py — parallel lanes, and the team signature on every commit.
+
+    python3 .efficiency/lanes.py open <name> --model <m> -- "<brief>"
+    python3 .efficiency/lanes.py status
+    python3 .efficiency/lanes.py resume <name>
+    python3 .efficiency/lanes.py close <name>
+    python3 .efficiency/lanes.py install-git-hook
+
+A **team** is a Claude session. A **lane** is a background session the team
+opens in its own worktree — `claude --bg --worktree <name>`, native since 2.1.341
+(§ 26 of docs/verified-platform-behaviour.md) — to work beside it without
+touching its files. The platform runs the lanes; this file adds what it does
+not keep:
+
+  * a registry, in the repository's common git directory (`efficiency/lanes/`),
+    of who opened which lane, on which branch, with which model — the ORIGIN
+    session is what a lane's work is resumed from once its worktree is gone;
+  * a signature on every commit Claude makes. Installed as the repository's
+    `prepare-commit-msg` hook, this same file adds `Claude-Session:` and, for a
+    lane, `Claude-Lane:` and `Claude-Origin:` trailers. It reads
+    `CLAUDE_CODE_SESSION_ID`, which every Bash command inherits and a subagent
+    inherits from its parent (§ 27): the model has no part in it. A commit with
+    no such variable — a person's — is left exactly as written;
+  * "waiting for you": a lane stuck on a permission fires its own Notification
+    hook (§ 27), which marks it in the registry, so the status line can say so
+    without shelling out.
+
+Merging a lane is not here. `close` refuses a lane whose work is not in the base
+branch yet: integration is the release queue's job, and until it exists, a
+person's.
+
+Never fatal as a hook: the Notification and git-hook paths exit 0 on any failure.
+A missing signature costs provenance; a failing commit hook costs the commit.
+"""
+
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,39}$")
+HOOK_MARK = "# efficiency-lanes prepare-commit-msg"
+POLICY = os.path.join(".efficiency", "policy.md")
+
+
+# ── where things are ─────────────────────────────────────────────────────────
+
+def git(*args, cwd=None):
+    try:
+        p = subprocess.run(["git"] + list(args), cwd=cwd, capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return 1, ""
+    return p.returncode, p.stdout.strip()
+
+
+def common_dir(cwd):
+    """Files only when ship.py is beside us (the status line must not shell out);
+    `git` otherwise, which is the case inside .git/hooks."""
+    try:
+        sys.path.insert(0, HERE)
+        import ship
+        return ship.common_dir(cwd)
+    except Exception:
+        code, out = git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=cwd)
+        return out if code == 0 and out else None
+
+
+def registry_dir(cwd):
+    override = os.environ.get("EFFICIENCY_LANES_DIR")   # the selftest's sandbox
+    if override:
+        return override
+    common = common_dir(cwd)
+    return os.path.join(common, "efficiency", "lanes") if common else None
+
+
+def main_checkout(cwd):
+    common = common_dir(cwd)
+    return os.path.dirname(common) if common else cwd
+
+
+def policy_value(project, key):
+    """One `key: value` from the policy frontmatter, nested or not."""
+    try:
+        with open(os.path.join(project, POLICY), errors="replace") as fh:
+            if fh.readline().strip() != "---":
+                return None
+            for line in fh:
+                if line.strip() == "---":
+                    return None
+                k, _, v = line.partition(":")
+                if k.strip() == key and not line.lstrip().startswith("#"):
+                    v = v.split(" #", 1)[0].strip()
+                    return v.strip("\"'") or None
+    except OSError:
+        return None
+    return None
+
+
+# ── the registry ─────────────────────────────────────────────────────────────
+
+def write(path, record):
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    with open(tmp, "w") as fh:
+        json.dump(record, fh, indent=1)
+    os.replace(tmp, path)
+
+
+def read(path):
+    try:
+        with open(path) as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return None
+
+
+def records(cwd):
+    d = registry_dir(cwd)
+    out = []
+    try:
+        names = sorted(os.listdir(d))
+    except (OSError, TypeError):
+        return []
+    for n in names:
+        if n.endswith(".json"):
+            r = read(os.path.join(d, n))
+            if r:
+                r["_path"] = os.path.join(d, n)
+                out.append(r)
+    return out
+
+
+def lane(cwd, name):
+    d = registry_dir(cwd)
+    return read(os.path.join(d, name + ".json")) if d else None
+
+
+def by_session(cwd, sid):
+    for r in records(cwd):
+        if sid and r.get("session") == sid:
+            return r
+    return None
+
+
+def waiting(record):
+    """What the lane waits on, or ''. A Notification marks it; any later
+    activity in the lane's transcript clears it, with no hook needed for that."""
+    at = record.get("waiting_at")
+    if not at or record.get("status") != "open":
+        return ""
+    t = record.get("transcript")
+    try:
+        if t and os.path.getmtime(t) > at + 2:
+            return ""
+    except OSError:
+        pass
+    return record.get("waiting") or "input"
+
+
+# ── talking to claude ────────────────────────────────────────────────────────
+
+def claude(*args, timeout=60):
+    try:
+        p = subprocess.run(["claude"] + list(args), capture_output=True, text=True,
+                           timeout=timeout, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError) as e:
+        return 1, str(e)
+    return p.returncode, (p.stdout or "") + (p.stderr or "")
+
+
+def agents():
+    code, out = claude("agents", "--json", "--all")
+    try:
+        return {a.get("id"): a for a in json.loads(out)} if code == 0 else {}
+    except ValueError:
+        return {}
+
+
+# ── commands ─────────────────────────────────────────────────────────────────
+
+def cmd_open(cwd, args):
+    if len(args) < 4 or "--" not in args:
+        return fail("usage: lanes.py open <name> --model <model> -- \"<brief>\"")
+    name = args[0]
+    if not NAME.match(name):
+        return fail("a lane name is lowercase letters, digits, '.', '_' or '-', at most 40")
+    opts, brief = args[1:args.index("--")], " ".join(args[args.index("--") + 1:])
+    model = opts[opts.index("--model") + 1] if "--model" in opts else None
+    if not model or not brief.strip():
+        return fail("a lane needs a --model and a brief")
+    d = registry_dir(cwd)
+    if not d:
+        return fail("not inside a git repository: a lane is a worktree")
+    os.makedirs(d, exist_ok=True)
+    existing = lane(cwd, name)
+    if existing and existing.get("status") == "open":
+        return fail("lane %s is already open (session %s)" % (name, existing.get("session")))
+    project = main_checkout(cwd)
+    mode = policy_value(cwd, "lane_permission_mode") or "auto"
+    code, out = claude("--bg", "--worktree", name, "--model", model, "--permission-mode", mode,
+                       "--", brief, timeout=120)
+    m = re.search(r"backgrounded · (\w+)", out)
+    if not m:
+        return fail("claude did not start the lane:\n" + out.strip())
+    short = m.group(1)
+    session = ""
+    for _ in range(20):
+        a = agents().get(short)
+        if a and a.get("sessionId"):
+            session = a["sessionId"]
+            break
+        time.sleep(0.5)
+    _, user = git("config", "user.name", cwd=cwd)
+    record = {
+        "name": name, "id": short, "session": session or short,
+        "origin": os.environ.get("CLAUDE_CODE_SESSION_ID", ""),
+        "branch": "worktree-" + name,
+        "worktree": os.path.join(project, ".claude", "worktrees", name),
+        "base": git("rev-parse", "--abbrev-ref", "HEAD", cwd=project)[1] or "main",
+        "model": model, "permission_mode": mode, "user": user, "host": socket.gethostname(),
+        "created": time.time(), "status": "open", "brief": brief[:2000],
+    }
+    write(os.path.join(d, name + ".json"), record)
+    print("lane %s open — session %s, branch %s, %s. `claude attach %s` to look in."
+          % (name, record["session"], record["branch"], model, short))
+    return 0
+
+
+def cmd_status(cwd, args):
+    live = agents()
+    rows = [r for r in records(cwd) if r.get("status") == "open" or "--all" in args]
+    if not rows:
+        print("no lanes open")
+        return 0
+    for r in rows:
+        a = live.get(r.get("id"), {})
+        state = a.get("waitingFor") or a.get("state") or a.get("status") or (
+            "closed" if r.get("status") == "closed" else "not running")
+        w = waiting(r)
+        if w and not a.get("waitingFor"):
+            state = "waiting: " + w
+        _, ahead = git("rev-list", "--count", "%s..%s" % (r.get("base"), r.get("branch")), cwd=cwd)
+        print("%-20s %-22s %3s commit(s)  %-7s  session %s  from %s"
+              % (r["name"], state, ahead or "?", r.get("model"), (r.get("session") or "")[:8],
+                 (r.get("origin") or "-")[:8]))
+    return 0
+
+
+def cmd_resume(cwd, args):
+    r = lane(cwd, args[0]) if args else None
+    if not r:
+        return fail("no lane %s" % (args[0] if args else "named"))
+    print("cd %s && claude --resume %s --fork-session" % (main_checkout(cwd), r["session"]))
+    return 0
+
+
+def cmd_close(cwd, args):
+    r = lane(cwd, args[0]) if args else None
+    if not r:
+        return fail("no lane %s" % (args[0] if args else "named"))
+    if r.get("status") != "open":
+        return fail("lane %s is already %s" % (r["name"], r.get("status")))
+    abandon = "--abandon" in args[1:]
+    code, tip = git("rev-parse", r["branch"], cwd=cwd)
+    tip = tip if code == 0 else r.get("tip", "")
+    if not tip:
+        return fail("lane %s has no branch %s left to check" % (r["name"], r["branch"]))
+    merged = git("merge-base", "--is-ancestor", tip, r["base"], cwd=cwd)[0] == 0
+    if not merged and not abandon:
+        return fail("lane %s: %s is not merged into %s yet. Merge it first — integration is "
+                    "the release queue's job, not close's — or, to throw its work away, "
+                    "close it with --abandon." % (r["name"], r["branch"], r["base"]))
+    # Uncommitted work is never thrown away, abandoned or not: nobody decided to.
+    # The framework's own state files are not work, and a project that adopted
+    # before they were gitignored would otherwise see every lane as dirty.
+    wt = r.get("worktree")
+    if wt and os.path.isdir(wt) and uncommitted(wt):
+        return fail("lane %s: its worktree %s has uncommitted changes (%s); nothing removed"
+                    % (r["name"], wt, ", ".join(uncommitted(wt)[:5])))
+    _, handoff = git("log", "-1", "--format=%B", tip, cwd=cwd)
+    claude("stop", r["id"])
+    claude("rm", r["id"])
+    # Measured (§ 27): rm right after stop can say "removed" and leave the
+    # worktree behind. Check, and finish the job.
+    if wt and os.path.isdir(wt):
+        git("worktree", "remove", "-f", "-f", wt, cwd=cwd)
+    git("branch", "-d" if merged else "-D", r["branch"], cwd=cwd)
+    r.update(status="closed" if merged else "abandoned", closed=time.time(), tip=tip,
+             handoff=handoff[:4000])
+    path = r.pop("_path", None) or os.path.join(registry_dir(cwd), r["name"] + ".json")
+    write(path, r)
+    if merged:
+        print("lane %s closed — %s is in %s. Resume its context with: claude --resume %s --fork-session"
+              % (r["name"], tip[:8], r["base"], r["session"]))
+    else:
+        print("lane %s abandoned — its work is not in %s. Until git collects it, `git branch %s %s` "
+              "brings it back; its context: claude --resume %s --fork-session"
+              % (r["name"], r["base"], r["branch"], tip, r["session"]))
+    return 0
+
+
+# Written by the framework's hooks into a project, never by anyone's work. The
+# list /efficiency:init gitignores; repeated here because a project adopted
+# before an entry was added still has it untracked (midturn-cache.json was
+# never in init's list until lanes found every lane "dirty" with it).
+FRAMEWORK_FILES = {".efficiency/run.md", ".efficiency/autopilot.json", ".efficiency/tools.md",
+                   ".efficiency/statusline.py", ".efficiency/ship.py", ".efficiency/lanes.py",
+                   ".efficiency/midturn-cache.json", ".efficiency/.worktree-setup"}
+
+
+def uncommitted(wt):
+    _, out = git("status", "--porcelain", "--untracked-files=all", cwd=wt)
+    paths = [line[3:].strip() for line in out.splitlines() if line.strip()]
+    return [p for p in paths if p not in FRAMEWORK_FILES]
+
+
+def cmd_install_git_hook(cwd, args):
+    code, hooks_path = git("config", "--get", "core.hooksPath", cwd=cwd)
+    if code == 0 and hooks_path:
+        return fail("core.hooksPath is %s — this repository has its own hook manager. Add a "
+                    "prepare-commit-msg step there that runs: python3 .efficiency/lanes.py "
+                    "--git-hook \"$1\" \"$2\"" % hooks_path)
+    common = common_dir(cwd)
+    if not common:
+        return fail("not inside a git repository")
+    dst = os.path.join(common, "hooks", "prepare-commit-msg")
+    if os.path.exists(dst) and HOOK_MARK not in open(dst, errors="replace").read():
+        return fail("%s already exists and is not ours. Add to it: python3 .efficiency/lanes.py "
+                    "--git-hook \"$1\" \"$2\"" % dst)
+    return 0 if install_hook(dst) else fail("could not write %s" % dst)
+
+
+def install_hook(dst):
+    """The hook is this very file, with a marker on its second line saying it is ours."""
+    try:
+        shebang, rest = open(os.path.abspath(__file__)).read().split("\n", 1)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        with open(dst, "w") as fh:
+            fh.write("%s\n%s\n%s" % (shebang, HOOK_MARK, rest))
+        os.chmod(dst, 0o755)
+        return True
+    except OSError:
+        return False
+
+
+def refresh_hook(project):
+    """Bring an installed hook up to date with this file. Never installs one:
+    that is the developer's decision, taken at /efficiency:init."""
+    common = common_dir(project)
+    if not common:
+        return
+    dst = os.path.join(common, "hooks", "prepare-commit-msg")
+    try:
+        current = open(dst, errors="replace").read()
+    except OSError:
+        return
+    if HOOK_MARK in current.split("\n", 2)[1:2]:
+        if current.replace("%s\n" % HOOK_MARK, "", 1) != open(os.path.abspath(__file__)).read():
+            install_hook(dst)
+
+
+# ── the two hook entry points ────────────────────────────────────────────────
+
+def git_hook(msgfile, source=""):
+    """prepare-commit-msg: sign Claude's commits. Exit 0 whatever happens."""
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID")
+    if not sid or not msgfile:
+        return 0
+    trailers = ["Claude-Session: %s" % sid]
+    r = by_session(os.getcwd(), sid)
+    if r:
+        trailers.append("Claude-Lane: %s" % r["name"])
+        if r.get("origin"):
+            trailers.append("Claude-Origin: %s" % r["origin"])
+    args = ["interpret-trailers", "--in-place", "--if-exists", "addIfDifferent"]
+    for t in trailers:
+        args += ["--trailer", t]
+    git(*(args + [msgfile]))
+    return 0
+
+
+def notification_hook():
+    """A lane waits on a permission or for input: mark it in the registry."""
+    try:
+        p = json.load(sys.stdin)
+    except ValueError:
+        return 0
+    cwd = p.get("cwd") or os.getcwd()
+    r = by_session(cwd, p.get("session_id"))
+    if not r or r.get("status") != "open":
+        return 0
+    msg = (p.get("message") or "").lower()
+    r.update(waiting="permission" if "permission" in msg else "input",
+             waiting_at=time.time(), transcript=p.get("transcript_path") or r.get("transcript"))
+    path = r.pop("_path")
+    try:
+        write(path, r)
+    except OSError:
+        pass
+    return 0
+
+
+def fail(msg):
+    print(msg, file=sys.stderr)
+    return 1
+
+
+def main(argv):
+    if os.path.basename(argv[0]) == "prepare-commit-msg":
+        return git_hook(argv[1] if len(argv) > 1 else "", argv[2] if len(argv) > 2 else "")
+    if argv[1:2] == ["--git-hook"]:
+        return git_hook(argv[2] if len(argv) > 2 else "", argv[3] if len(argv) > 3 else "")
+    if argv[1:3] == ["--hook", "notification"]:
+        return notification_hook()
+    if argv[1:2] == ["--selftest"]:
+        sys.path.insert(0, HERE)
+        import selftest_lanes
+        return selftest_lanes.run()
+    commands = {"open": cmd_open, "status": cmd_status, "resume": cmd_resume,
+                "close": cmd_close, "install-git-hook": cmd_install_git_hook}
+    if len(argv) < 2 or argv[1] not in commands:
+        print(__doc__.split("\n\n")[1], file=sys.stderr)
+        return 2
+    return commands[argv[1]](os.getcwd(), argv[2:])
+
+
+if __name__ == "__main__":
+    try:
+        code = main(sys.argv)
+    except Exception as exc:
+        hook = os.path.basename(sys.argv[0]) == "prepare-commit-msg" or sys.argv[1:2] in (["--hook"], ["--git-hook"])
+        if not hook:
+            raise
+        print("efficiency lanes: %s" % exc, file=sys.stderr)
+        code = 0
+    sys.exit(code)

@@ -200,6 +200,16 @@ def _segment(words, globbed):
         reason = classify(inner)
         return ("ship.py runs what would be allowed anyway: %s" % reason) if reason else None
 
+    # The lanes tool: reading the registry and printing a resume command change
+    # nothing. Opening a lane starts a paid session and closing one deletes a
+    # worktree, so those two still ask.
+    if cmd in ("python3", "python") and args[:1] == [".efficiency/lanes.py"]:
+        if args[1:2] == ["status"] and all(a == "--all" for a in args[2:]):
+            return "lanes.py status only reads"
+        if args[1:2] == ["resume"] and len(args) == 3:
+            return "lanes.py resume only prints a command"
+        return None
+
     if cmd == "git":
         i = 0
         while i < len(args) and args[i].startswith("-"):

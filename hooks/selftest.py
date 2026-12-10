@@ -3140,6 +3140,7 @@ ALLOWED = [
     "python3 .efficiency/ship.py --label push -- 'git push origin HEAD'",
     "python3 .efficiency/ship.py -- git add -A && git status",
     "python3 .efficiency/ship.py --dismiss 20261210-090000-ab12",
+    "python3 .efficiency/lanes.py status", "python3 .efficiency/lanes.py resume alpha",
 ]
 
 ASKED = [
@@ -3160,6 +3161,9 @@ ASKED = [
     "python3 .efficiency/ship.py -- 'git push; rm -rf x'",
     "python3 .efficiency/ship.py 'git push'", "python3 /tmp/ship.py -- 'git push'",
     "python3 ../.efficiency/ship.py -- 'git push'",
+    # opening a lane spends money and closing one deletes a worktree: both ask
+    "python3 .efficiency/lanes.py open a --model opus -- 'x'", "python3 .efficiency/lanes.py close a",
+    "python3 .efficiency/lanes.py install-git-hook", "python3 .efficiency/lanes.py status; rm x",
     # a heredoc whose body closes a quote, or is not the first terminator
     "echo '$(cat <<'EOF'\n'; rm -rf x; echo '\nEOF\n)'",
     "git commit -m \"$(cat <<'EOF'\nx\nEOF\n; rm -rf y\nEOF\n)\"",

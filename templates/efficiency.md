@@ -136,6 +136,20 @@ ship:
   # always shipped in the foreground.
   foreground: []
 
+# ── Lanes ────────────────────────────────────────────────────────────────────
+# /efficiency:lanes opens background sessions in their own worktrees. These two
+# keys shape every lane it opens.
+lanes:
+  # A lane runs unattended, so a permission prompt is dead time nobody sees
+  # until the status line says "waiting for you". auto lets Claude Code's
+  # classifier approve safe actions; measured, a lane in acceptEdits stopped on
+  # the first command it improvised with a `$` in it. If your plan does not
+  # offer auto mode, `open` fails saying so: use acceptEdits.
+  lane_permission_mode: auto
+  # Run once in each new lane worktree, in the background, e.g. "npm ci". A
+  # fresh worktree has no dependencies installed. Empty: nothing runs.
+  worktree_setup: ""
+
 # ── Permission prompts ───────────────────────────────────────────────────────
 # The plugin's PreToolUse hook answers "allow" for Bash commands that cannot
 # destroy anything — git status/diff/log, add, commit, push without force,
