@@ -444,7 +444,10 @@ def pretool(r, command, cwd=None, mode="default"):
 
 
 def ship_policy_repo(ship_block="ship:\n  background: on\n", after=""):
-    return Repo(after=ship_block + after)
+    # These cases are about where a push goes, in a repository that is its own
+    # main checkout: session isolation (§ 31) would answer `git commit` there
+    # first, and is covered in selftest_lanes.py.
+    return Repo(after=ship_block + after + "lanes:\n  isolate_sessions: off\n")
 
 
 def case_direct_push_is_routed_to_ship():
