@@ -46,7 +46,8 @@ governs, and by default it is:
 - A choice a declared default in `.efficiency/policy.md` already answers.
 - Uncertainty you can resolve by reading the code.
 - `git commit`, or `git push` without force. A push adds to the remote and rewrites nothing, so it
-  is not the outward-facing action above; a force-push, a deploy or a release still is.
+  is not the outward-facing action above; a force-push, a deploy or a release still is — unless
+  the developer asked for it in this turn: typing `/deploy` is itself the approval.
 
 ## Is it done? The question that must always have an answer
 

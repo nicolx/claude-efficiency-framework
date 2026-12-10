@@ -15,6 +15,25 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.33.0] — 2026-12-10
+
+### Changed — `init` no longer turns the classifier against the project's own skills
+
+- **`/efficiency:init` proposes no `deny` rule by default.** It used to turn every deploy,
+  rollback and production command it found into a `deny` candidate. A deny is absolute: it beats the
+  hook, the auto-mode classifier, the project's skills and an explicit request from the developer,
+  so an adopter's `Bash(dep deploy*)` refused `dep deploy` even inside their own `/deploy`. The
+  permission mode already asks before an outward-facing action nobody requested and lets through one
+  the developer did; the deny added no safety and removed the legitimate case. Outward-facing
+  commands now stay with the permission mode. A deny is proposed only for what must never run from a
+  session even when asked, and never for a command a project skill or command runs.
+- **Re-running `init` offers to remove such a deny**, naming the skill it breaks — the one exception
+  to its add-only rule, and only on the developer's confirmation.
+- `init` states that it never writes into `~/.claude/settings.json` or the classifier's own
+  instructions.
+- **Charter:** a deploy or release the developer asked for in this turn — typing `/deploy` — is
+  already approved, not a reason to stop.
+
 ## [0.32.0] — 2026-12-10
 
 ### Added — open as many terminals in one folder as you like

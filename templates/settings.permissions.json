@@ -14,11 +14,11 @@
     "Rules are written as PREFIXES on purpose. An allowlist of exact invocations dies on",
     "the first extra flag, and a dead allowlist is indistinguishable from no allowlist.",
     "",
-    "The deny list cannot be shipped: only the project knows its own irreversible levers.",
-    "The question to answer is — which commands act in seconds, on the outside world, and",
-    "do not undo? Release and rollback, anything that writes to production, destructive",
-    "data commands. A deny blocks the human too, and revoking one means editing this file.",
-    "That is deliberate."
+    "The deny list is empty by default, and should usually stay so. A deny is absolute: it",
+    "beats the hook, the auto-mode classifier, the project's skills and an explicit request",
+    "from the developer, so denying a deploy command breaks the project's own /deploy. The",
+    "permission mode already asks before an outward-facing action nobody requested. Deny only",
+    "what must never run from a session even when asked, and never a command a project skill runs."
   ],
   "permissions": {
     "allow": [

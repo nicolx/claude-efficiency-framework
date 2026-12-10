@@ -50,7 +50,31 @@ yourself:
   something one way, that consistency is a default worth declaring — it is a
   question you will otherwise be asked mid-run.
 - **The irreversible levers.** Deploy and rollback scripts, anything that writes
-  to production, destructive data commands. These become `deny` candidates.
+  to production, destructive data commands. These are **not** `deny` candidates
+  by default — see *What a deny is for* below. Note which of them a project
+  skill or command already runs: read `.claude/skills/` and `.claude/commands/`.
+
+### What a deny is for
+
+A `deny` rule is absolute. It beats the plugin's hook, the auto-mode classifier,
+the project's own skills, and an explicit request from the developer typed in
+the same turn. Deny `dep deploy` and `/deploy` can no longer deploy.
+
+Guarding outward-facing commands is already done, and done better, by the
+permission mode: the classifier asks before a deploy nobody requested and lets
+through one the developer did. A deny adds no safety on top of that; it only
+removes the legitimate case. So:
+
+- **propose no deny by default.** Deploy, rollback and release stay with the
+  permission mode
+- propose one only for a command the developer says must **never** run from a
+  session, not even at their own request — a kill switch with `--execute`, a
+  production data wipe. Say, with it, that it blocks them and their skills too
+- **never deny a command a project skill or command runs.** If a candidate
+  appears in `.claude/skills/` or `.claude/commands/`, drop it and say why
+- never write into `~/.claude/settings.json`, and never touch the
+  classifier's own instructions there: they are the developer's, not the
+  project's
 
 ## 2. Propose, in one pass
 
@@ -63,7 +87,8 @@ Show the developer, compactly:
   gets asked are not decisions, they are defaults nobody wrote down — and they
   are also what a developer would never sit down and write unprompted. Propose
   them from what the code already does, concretely enough to act on
-- the `deny` rules you found, named as the commands they block
+- the `deny` rules, if any survived *What a deny is for* — usually none — and
+  the outward-facing commands you found and left to the permission mode
 - the spend ceiling: `task_usd` stays at its shipped value until a run has been
   measured — say so rather than inventing a number. It is a standard task's;
   `tier_multiplier` scales it for the other tiers
@@ -148,7 +173,10 @@ beats the hook. This is the only invasive write the framework makes, so treat it
 that way:
 
 - read the existing file first; never clobber it
-- add only; never remove or rewrite an existing rule
+- add only; never remove or rewrite an existing rule — with one exception: a
+  `deny` that blocks a command a project skill or command runs (often written by
+  an earlier `init`, before 0.33.0). Name each one with the skill it breaks and
+  offer to remove it; remove only the ones the developer confirms
 - report every rule you added, one per line, with the reason
 - **expect the write to be refused, and know why.** Writes into `.claude/` are
   governed by the session's permission mode: refused under `acceptEdits` and
