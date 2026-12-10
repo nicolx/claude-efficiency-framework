@@ -37,7 +37,7 @@ def check(name, ok, detail=""):
 
 
 class Repo:
-    def __init__(self, policy=True):
+    def __init__(self, policy=True, after=""):
         self.root = tempfile.mkdtemp(prefix="ship-selftest-")
         self.dir = os.path.join(self.root, "repo")
         os.makedirs(self.dir)
@@ -45,7 +45,7 @@ class Repo:
         if policy:   # committed, as in production, so every worktree has it
             os.makedirs(os.path.join(self.dir, ".efficiency"))
             with open(os.path.join(self.dir, ".efficiency", "policy.md"), "w") as fh:
-                fh.write("---\ngate: \"true\"\n---\n")
+                fh.write("---\ngate: \"true\"\n%s---\n" % after)
             self.git("add", ".efficiency/policy.md")
         self.git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "i")
         self.env = dict(os.environ, CLAUDE_PROJECT_DIR=self.dir, NO_COLOR="1", COLUMNS="160")
@@ -260,7 +260,123 @@ def case_no_policy_no_noise():
     r.done()
 
 
-CASES = [case_runs_and_records, case_diary_is_shared_by_worktrees,
+TIDY = '''after:
+  # comments and blank lines inside the list are ignored
+  - when: deploy
+    run: "echo tidied > tidy.txt"
+  - when: deploy
+    task: "Prune the feature flags this deploy released"
+'''
+
+
+def by_label(r, label):
+    return [x for x in r.records() if x.get("label") == label]
+
+
+def case_after_run_step():
+    r = Repo(after=TIDY)
+    code, _, text = r.ship("echo deployed", label="deploy")
+    parent = by_label(r, "deploy")[0]
+    step = [x for x in r.records() if x.get("after") == parent["id"] and x.get("cmd")]
+    check("after a successful job, its `run:` step runs as a job of its own, linked by `after`",
+          code == 0 and os.path.exists(os.path.join(r.dir, "tidy.txt"))
+          and len(step) == 1 and step[0]["status"] == "ok",
+          "code=%s steps=%r text=%r" % (code, step, text[-300:]))
+    todo = ship.open_todos(r.records())
+    check("and its `task:` step is recorded todo, and named in the job's own output",
+          len(todo) == 1 and todo[0]["after"] == parent["id"]
+          and "Prune the feature flags" in text and "--done %s" % todo[0]["id"] in text,
+          "todo=%r" % todo)
+    r.done()
+
+
+def case_after_not_on_failure():
+    r = Repo(after=TIDY)
+    code, _, text = r.ship("exit 4", label="deploy")
+    check("a job that fails triggers none of its steps, and keeps its exit code",
+          code == 4 and not os.path.exists(os.path.join(r.dir, "tidy.txt"))
+          and len(r.records()) == 1 and "after `deploy`" not in text and "--done" not in text,
+          "code=%s records=%r" % (code, r.records()))
+    r.done()
+
+
+def case_after_success_not_swallowed():
+    r = Repo(after=TIDY)
+    _, out, _ = r.ship("echo deployed", label="deploy")
+    code, res = r.prompt(r.notification(out, "completed"))
+    ctx = context(res)
+    check("a success that left a step to do is not swallowed: the turn carries the step",
+          code == 0 and res.get("decision") != "block" and ctx.count("Prune the feature flags") == 1
+          and "already approved" in ctx, "res=%r" % res)
+    code, res = r.prompt("next")
+    check("a step delivered with its notification is not delivered a second time",
+          "Prune the feature flags" not in context(res), "ctx=%r" % context(res)[:300])
+    tid = ship.open_todos(r.records())[0]["id"]
+    subprocess.run([sys.executable, SHIP, "--done", tid], cwd=r.dir, env=r.env,
+                   capture_output=True, timeout=30)
+    check("`--done` closes a task step", ship.open_todos(r.records()) == [])
+    _, out, _ = r.ship("echo pushed", label="push")
+    code, res = r.prompt(r.notification(out, "completed"))
+    check("a job no step is declared after is still swallowed",
+          res.get("decision") == "block", "res=%r" % res)
+    r.done()
+
+
+def case_after_failed_step():
+    r = Repo(after='after:\n  - when: deploy\n    run: "echo tidy-broke; exit 7"\n'
+                   '  - when: deploy\n    run: "echo second > second.txt"\n')
+    code, out, _ = r.ship("echo deployed", label="deploy")
+    todo = ship.open_todos(r.records())
+    check("a failing `run:` step stops the chain: the job keeps exit 0, later steps wait for the model",
+          code == 0 and not os.path.exists(os.path.join(r.dir, "second.txt"))
+          and len(todo) == 1 and "second.txt" in todo[0].get("run", ""),
+          "code=%s todo=%r" % (code, todo))
+    code, res = r.prompt(r.notification(out, "completed"))
+    ctx = context(res)
+    check("and the success notification goes through carrying the step's failure and its log",
+          res.get("decision") != "block" and "failed after `deploy` succeeded" in ctx
+          and "tidy-broke" in ctx and "--label" in ctx, "ctx=%r" % ctx[:400])
+    r.done()
+
+
+def case_after_match_on_command():
+    r = Repo(after='after:\n  - when: deploy\n    match: "deploy.sh"\n    task: "Tidy up"\n')
+    r.ship("echo ./deploy.sh --prod", label="ship-it")
+    check("`match:` triggers a step on the command, whatever label the model chose",
+          len(ship.open_todos(r.records())) == 1, "records=%r" % r.records())
+    r.done()
+
+
+def case_after_steps_do_not_chain():
+    r = Repo(after='after:\n  - when: deploy\n    match: "echo"\n    run: "echo again"\n')
+    r.ship("echo deployed", label="deploy")
+    check("a step never triggers steps of its own, even when its command matches",
+          len(r.records()) == 2, "records=%r" % [x.get("label") for x in r.records()])
+    r.done()
+
+
+def case_after_unheard_and_malformed():
+    r = Repo(after='after:\n  - when: deploy\n    task: "Tidy up"\n'
+                   '  - when: deploy\n    run: "true"\n    task: "both"\n')
+    code, _, text = r.ship("true", label="deploy")
+    check("a malformed step is named, never fatal: the job still exits 0 and the good step stands",
+          code == 0 and "after: step 2 needs" in text and len(ship.open_todos(r.records())) == 1,
+          "code=%s text=%r" % (code, text[-300:]))
+    line = r.statusline()
+    check("an open step is on the status line", "📝 to do after shipping: deploy→Tidy up" in line,
+          "line=%r" % line)
+    _, first = r.prompt("hello")
+    _, second = r.prompt("hello again")
+    check("a step whose notification never arrived is brought up at the next prompt, once",
+          "Tidy up" in context(first) and "Tidy up" not in context(second),
+          "first=%r second=%r" % (context(first)[:300], context(second)[:300]))
+    r.done()
+
+
+CASES = [case_after_run_step, case_after_not_on_failure, case_after_success_not_swallowed,
+         case_after_failed_step, case_after_match_on_command, case_after_steps_do_not_chain,
+         case_after_unheard_and_malformed,
+         case_runs_and_records, case_diary_is_shared_by_worktrees,
          case_diary_never_changes_the_exit_code, case_success_notification_is_swallowed,
          case_failure_notification_goes_through, case_foreign_notification_is_untouched,
          case_unheard_failure_is_brought_up_once, case_interrupted_job,

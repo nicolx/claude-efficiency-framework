@@ -150,6 +150,22 @@ lanes:
   # fresh worktree has no dependencies installed. Empty: nothing runs.
   worktree_setup: ""
 
+# ── Steps after a job ────────────────────────────────────────────────────────
+# "After a deploy, always tidy." A step runs only after a job that SUCCEEDED,
+# in the order listed. `when` is the ship.py label that triggers it; `match`, if
+# set, also triggers it on any job whose command contains that text, in case the
+# label was not the expected one. A `run:` step is a command ship.py runs itself,
+# as a job of its own — no model, no tokens. A `task:` step needs judgement: it
+# is handed to Claude as already approved, and closed with `ship.py --done <id>`.
+# The first `run:` that fails, or the first `task:`, hands everything after it
+# to Claude, in order. Open steps stay on the status line until done.
+after: []
+#  - when: deploy
+#    match: "fly deploy"
+#    run: "make tidy"
+#  - when: deploy
+#    task: "Remove the feature flags this deploy released"
+
 # ── Permission prompts ───────────────────────────────────────────────────────
 # The plugin's PreToolUse hook answers "allow" for Bash commands that cannot
 # destroy anything — git status/diff/log, add, commit, push without force,

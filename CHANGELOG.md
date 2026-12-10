@@ -15,6 +15,31 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.28.0] — 2026-12-10
+
+### Added — steps after a job: "after a deploy, always tidy"
+
+A follow-up that lives only in the model's head is lost the moment a deploy succeeds in the
+background, because success is swallowed. The policy now declares it once, in a new `after:` list,
+and `hooks/ship.py` carries it out. No second mechanism: a step is triggered by the same diary
+record that says the job succeeded.
+
+- **`when:`** is the ship label that triggers a step; **`match:`**, optional, also triggers it on
+  any job whose command contains that text, because the label is the model's choice.
+- **`run:`** steps are commands `ship.py` runs itself, in order, each as a job of its own linked to
+  its trigger by `after` — no model, no tokens, and a failure reported like any failed job.
+- **`task:`** steps need judgement. They are recorded `todo`, printed in the job's output, and the
+  success notification that would have been swallowed goes through carrying them, as already
+  approved. `ship.py --done <id>` closes one. A step whose notification never arrived is brought up
+  at the next prompt, once, and the status line shows `📝 to do after shipping:` until it is done.
+- **Order is kept.** The first `run:` that fails, or the first `task:`, hands every later step to
+  the model. One record per step, so a release queue can resume from the step that stopped.
+- **A step never triggers steps.** A malformed step is named in the output and skipped; the job's
+  exit code is always the command's own.
+- The charter says a declared step is part of the job, not new work. Measured first: § 26 `after`,
+  2 of 2 sessions carried out a step handed over on a success notification. Seven selftest cases,
+  fourteen checks, in `hooks/selftest_ship.py`; every guard mutation-tested.
+
 ## [0.27.0] — 2026-12-10
 
 ### Added — lanes: a team of background sessions, and who did what

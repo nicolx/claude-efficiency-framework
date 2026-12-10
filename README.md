@@ -385,6 +385,15 @@ signed with `Claude-Session:`, plus `Claude-Lane:` and `Claude-Origin:` in a lan
 environment rather than written by the model; a person's commits are left alone. Merging lanes is
 still done one at a time, by hand.
 
+**Steps after a job.** *After a deploy, always tidy* is declared once, in the policy's `after:`
+list, and keyed to the job's label (or to its command, with `match:`). A `run:` step is a command
+`ship.py` runs itself when the job succeeds, as a job of its own in the same diary — no model, no
+tokens. A `task:` step needs judgement, so the success that would have been swallowed goes through
+instead, handing it to Claude as already approved. Steps run in order; the first that fails, or the
+first `task:`, leaves the rest to Claude, and the status line shows them until they are done. Each
+step is its own record, linked to the job that triggered it, so a release queue can resume from the
+step that stopped.
+
 ## Using it
 
 | Step | Command | How often |

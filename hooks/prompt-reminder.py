@@ -25,6 +25,13 @@ terminal. When it failed, it goes through, with the job's log attached. And a
 ship job whose notification never arrived — its session ended first — is
 brought up at the next prompt instead, once.
 
+A success is not swallowed when it left work behind: a step declared in the
+policy's `after:` list that failed, or that is waiting for the model. Then the
+notification goes through, carrying those steps, because "after a deploy,
+always tidy" is exactly the turn the developer wants spent. Steps whose
+notification never arrived are brought up at the next prompt, once, like a
+failure.
+
 It also carries the dialogue language (hooks/lib/language.py), on every prompt
 and armed or not, for the same reason: a session drifts into English late, deep
 into English work, long after the session-start line was read.
@@ -86,6 +93,31 @@ def failure_line(ship, record, why):
                ("\n\nLast lines:\n```\n%s\n```" % tail) if tail else ""))
 
 
+def trigger_label(step):
+    """`deploy` from a step labelled `deploy→…`, else the step's own label."""
+    return (step.get("label") or "job").split("→", 1)[0]
+
+
+def left_behind(ship, project, record):
+    """Lines for the `after:` steps a successful job left open. Marks them
+    reported, so the next prompt does not bring them up a second time."""
+    if not project:
+        return []
+    records = ship.jobs(project)
+    mine = lambda r: r.get("after") == record.get("id")
+    lines = []
+    for r in ship.open_failures(records):
+        if mine(r):
+            ship.update(r["_path"], reported=True)
+            lines.append(failure_line(ship, r, "failed after `%s` succeeded" % record.get("label")))
+    todo = [r for r in ship.open_todos(records) if mine(r)]
+    for r in todo:
+        ship.update(r["_path"], reported=True)
+    if todo:
+        lines.append(ship.todo_text(record.get("label"), todo))
+    return lines
+
+
 def shipping(prompt, project):
     """(block_reason or None, lines for the model). Never raises."""
     try:
@@ -99,8 +131,12 @@ def shipping(prompt, project):
             status, record = hit
             ship.update(record["_path"], reported=True)
             if status == "completed" and ship.state(record) == "ok":
-                return "✓ %s · %s" % (record.get("label"), record.get("branch") or "?"), []
-            lines.append(failure_line(ship, record, "failed"))
+                left = left_behind(ship, project or record.get("cwd"), record)
+                if not left:
+                    return "✓ %s · %s" % (record.get("label"), record.get("branch") or "?"), []
+                lines.extend(left)
+            else:
+                lines.append(failure_line(ship, record, "failed"))
         # Outcomes nobody was told about: the session that launched them ended first.
         if project and os.path.exists(os.path.join(project, POLICY)):
             here = os.path.realpath(project)
@@ -114,6 +150,15 @@ def shipping(prompt, project):
                 why = ("was interrupted before it finished" if ship.state(r) == "interrupted"
                        else "failed while no session was listening")
                 lines.append(failure_line(ship, r, why))
+            unheard = {}
+            for r in ship.open_todos(ship.jobs(project)):
+                cwd = r.get("cwd") or ""
+                if r.get("reported") or (os.path.isdir(cwd) and os.path.realpath(cwd) != here):
+                    continue
+                ship.update(r["_path"], reported=True)
+                unheard.setdefault(r.get("after"), []).append(r)
+            for todo in unheard.values():
+                lines.append(ship.todo_text(trigger_label(todo[0]), todo))
     except Exception:
         pass
     return None, lines

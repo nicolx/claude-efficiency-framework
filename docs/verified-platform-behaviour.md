@@ -1499,6 +1499,12 @@ the parent's run, which is right; anything kept per lane must be keyed by `agent
 directory. A subagent worktree with
 no changes is removed when the subagent ends.
 
+**`after` — a step handed over on a success notification is carried out.** Instead of blocking a
+successful marked job, the hook returned `additionalContext` naming one declared step ("create
+`after-step.txt` containing *tidied*") as already approved. **2 of 2** sessions acted on it in the
+notification's own turn, with one `Write` and no question, and the turn then ended at `Stop`. This
+is what `after:` task steps in `hooks/ship.py` rest on.
+
 Not measured here: whether a notification arriving while an autopilot run is live counts as a block
 without progress. A notification turn ends at `Stop` like any other.
 

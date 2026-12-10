@@ -18,6 +18,7 @@ context that made the thing obvious, and "found while" is the cheapest way to gi
 
 ## Open
 
+- [ ] 2026-12-10 · The installed plugin carries the repo's development files — `.claude/`, `.efficiency/`, `.github/`, `.gitignore`, `.markdownlint.json` sit in `~/.claude/plugins/cache/.../efficiency/<version>/`. Decide how the package excludes them and add a gate check that the published tree holds only shipped paths · found while: looking at what a deploy leaves behind, after the 0.26.0 update
 
 ## Closed
 

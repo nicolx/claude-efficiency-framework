@@ -5,6 +5,8 @@
 #   bash scripts/probes/parallel-lanes.sh survive    # do jobs outlive `claude stop`?
 #   bash scripts/probes/parallel-lanes.sh notify     # does a finished background command open a turn,
 #                                                    # and can UserPromptSubmit swallow it?
+#   bash scripts/probes/parallel-lanes.sh after      # does the model act on a step a hook hands it
+#                                                    # on a background job's success notification?
 #   bash scripts/probes/parallel-lanes.sh subagent   # cwd and CLAUDE_PROJECT_DIR in an isolation: worktree subagent
 #   bash scripts/probes/parallel-lanes.sh identity   # CLAUDE_CODE_SESSION_ID in Bash: main, subagent, lane (§ 27)
 #   bash scripts/probes/parallel-lanes.sh waiting    # a lane stuck on a permission: agents --json, Notification (§ 27)
@@ -35,7 +37,7 @@ cleanup() {
     for id in "${LANES[@]:-}"; do
         [ -n "$id" ] || continue
         claude stop "$id" >/dev/null 2>&1
-        rm -f "$MAIN"/.claude/worktrees/probe-lane-*/lane.txt "$MAIN"/.claude/worktrees/probe-lane-*/probe-dirty.txt 2>/dev/null
+        rm -f "$MAIN"/.claude/worktrees/probe-lane-*/lane.txt "$MAIN"/.claude/worktrees/probe-lane-*/probe-dirty.txt "$MAIN"/.claude/worktrees/probe-lane-*/after-step.txt 2>/dev/null
         claude rm "$id" >/dev/null 2>&1
     done
     rm -rf "$HOME"/.claude/projects/*-claude-worktrees-probe-lane-* "$D"
@@ -62,6 +64,21 @@ if os.environ.get("LANES_SWALLOW") and row["ev"] == "UserPromptSubmit":
             marked = False
         if marked:
             print(json.dumps({"decision": "block", "reason": "probe: background job ok"}))
+# after mode: hand the model a declared step on a successful marked job, as ship.py's hook does.
+if os.environ.get("LANES_AFTER") and row["ev"] == "UserPromptSubmit":
+    pr = p.get("prompt") or ""
+    if "<task-notification>" in pr and "<status>completed</status>" in pr:
+        out = pr.split("<output-file>")[1].split("</output-file>")[0] if "<output-file>" in pr else ""
+        try:
+            marked = "LANES-AFTER" in open(out).read()
+        except OSError:
+            marked = False
+        if marked:
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
+                "additionalContext": "[efficiency] After `deploy`, the policy declares these steps. "
+                "They are already approved and part of the work, not new work: do them now, in this "
+                "order, and include them in your report.\n1. Create the file after-step.txt in the "
+                "current directory containing the word tidied."}}))
 EOF
 
 settings() {  # $1 = extra env for the command
@@ -183,6 +200,22 @@ print("VERDICT a finished background command reaches UserPromptSubmit as <task-n
       "yes" if len(note) >= 3 else "NO")
 print("VERDICT success opens a turn too, and a blocked one does not: ",
       "yes" if sum(r["ev"] == "Stop" for r in rows) == 3 else "NO (expected 3 Stops: launch, plain success, failure)")
+EOF
+    ;;
+after)
+    settings "LANES_AFTER=1"
+    ID=$(lane probe-lane-f "Make one Bash call with run_in_background true, without waiting: sleep 5; echo LANES-AFTER deployed . Do not check on it. Reply: launched."); LANES+=("$ID")
+    wait_for "$ID" Stop 2 90
+    sleep 5
+    timeline
+    python3 - "$LOG" "$ID" "$MAIN/.claude/worktrees/probe-lane-f/after-step.txt" <<'EOF'
+import json, os, sys
+rows = [json.loads(l) for l in open(sys.argv[1]) if (json.loads(l)["sid"] or "").startswith(sys.argv[2])]
+at = [i for i, r in enumerate(rows) if r["ev"] == "UserPromptSubmit" and "<task-notification>" in r["prompt"]]
+tools = [r["tool"] for r in rows[at[0]:]] if at else []
+print("notification seen:", bool(at), "· tool calls after it:", [t for t in tools if t])
+print("VERDICT a step handed over on a success notification is carried out:",
+      "yes" if os.path.exists(sys.argv[3]) and "tidied" in open(sys.argv[3]).read() else "NO")
 EOF
     ;;
 subagent)

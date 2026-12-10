@@ -4,6 +4,7 @@
     python3 .efficiency/ship.py --label push -- git push origin HEAD
     python3 .efficiency/ship.py --label "commit+push" -- 'git commit -qm "..." && git push'
     python3 .efficiency/ship.py --dismiss <id>      # a failure the developer has dealt with
+    python3 .efficiency/ship.py --done <id>         # an `after:` task step the model has carried out
 
 Launched with the Bash tool's `run_in_background`, it lets the conversation move
 on while the push runs. Two platform facts shape it — § 26 of
@@ -26,6 +27,17 @@ place (CLAUDE.md rule 7). session-start.py copies it into `.efficiency/` beside
 the status line, because neither the model nor the status line is told where
 the plugin lives. Nothing here imports anything outside the standard library,
 and the readers never shell out — the status line calls them on every render.
+
+A job that succeeds can have steps declared after it, in the policy's `after:`
+list — "after a deploy, always tidy". A `run:` step is a command this script
+runs itself, as a job of its own in the same diary: no model, no tokens. A
+`task:` step needs judgement, so it is written to the diary as `todo` and handed
+to the model, here in the output and through hooks/prompt-reminder.py when the
+job ran in the background. Steps run in the order declared; the first step that
+fails, or the first `task:`, ends what this script does alone, and everything
+from there on is the model's, in order. One record per step, linked to the job
+that triggered it by `after`, so a release queue can resume from the step that
+stopped.
 
 The exit code is the command's own. A defect of the diary never changes it: a
 broken record costs a report, a changed exit code would lie about the push.
@@ -160,7 +172,7 @@ def alive(record):
 
 
 def state(record):
-    """ok, failed, running, or interrupted — the last is derived, never written."""
+    """ok, failed, running, todo, or interrupted — the last is derived, never written."""
     s = record.get("status")
     if s == "running" and not alive(record):
         return "interrupted"
@@ -202,6 +214,23 @@ def open_failures(records):
     return out
 
 
+def open_todos(records):
+    """`after:` steps handed to the model and not yet done.
+
+    Closed the way a failure is: by a LATER job with the same label in the same
+    directory that succeeds — a `run:` step the model re-ran through ship.py —
+    by `--done`, or by `--dismiss`."""
+    out, closed = [], set()
+    for r in sorted(records, key=lambda r: r.get("started", 0), reverse=True):
+        key = (r.get("label"), r.get("cwd"))
+        if state(r) == "ok":
+            closed.add(key)
+        elif state(r) == "todo" and key not in closed and not r.get("dismissed"):
+            out.append(r)
+    out.reverse()   # oldest first: the order the policy declared them in
+    return out
+
+
 def summary(project):
     records = jobs(project)
     running = [r for r in records if state(r) == "running"]
@@ -227,6 +256,159 @@ def prune(d):
                 os.remove(p)
     except OSError:
         pass
+
+
+# ── the steps declared after a job ───────────────────────────────────────────
+
+def project_root(cwd):
+    """The checkout `cwd` is in: the nearest directory holding `.git`.
+
+    A worktree has its own copy of the committed policy, so the policy that
+    applies is the one of the checkout the job ran in."""
+    path = os.path.realpath(cwd)
+    while True:
+        if os.path.exists(os.path.join(path, ".git")):
+            return path
+        parent = os.path.dirname(path)
+        if parent == path:
+            return os.path.realpath(cwd)
+        path = parent
+
+
+def _scalar(value):
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        return value[1:-1]
+    return value.split(" #", 1)[0].strip()
+
+
+def after_steps(policy_path):
+    """(steps, problems) from the policy frontmatter's `after:` list.
+
+    A flat list of mappings, parsed by hand like every other policy key here:
+
+        after:
+          - when: deploy              # the ship label that triggers it
+            match: "fly deploy"       # optional: or a command containing this
+            run: "make tidy"          # a command this script runs, or
+            task: "Prune flags"       # a step for the model
+            label: tidy               # optional: its own label in the diary
+
+    A step without `when`, or without exactly one of `run` and `task`, is left
+    out and named in `problems` — never fatal (CLAUDE.md rule 2)."""
+    steps, problems = [], []
+    try:
+        with open(policy_path, errors="replace") as fh:
+            lines = fh.read().split("\n")
+    except OSError:
+        return steps, problems
+    if not lines or lines[0].strip() != "---":
+        return steps, problems
+    inside, item = False, None
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        bare = line.strip()
+        if not bare or bare.startswith("#"):
+            continue
+        if not line[0].isspace():
+            if item is not None:
+                steps.append(item)
+                item = None
+            inside = line.split(":", 1)[0].strip() == "after"
+            continue
+        if not inside:
+            continue
+        if bare.startswith("- "):
+            if item is not None:
+                steps.append(item)
+            item, bare = {}, bare[2:].strip()
+        if item is None or ":" not in bare:
+            continue
+        key, _, value = bare.partition(":")
+        item[key.strip()] = _scalar(value)
+    if item is not None:
+        steps.append(item)
+    good = []
+    for n, step in enumerate(steps, 1):
+        if not step.get("when") or (("run" in step) == ("task" in step)):
+            problems.append("after: step %d needs `when` and exactly one of `run` or `task`" % n)
+            continue
+        good.append(step)
+    return good, problems
+
+
+def triggered(steps, label, command):
+    """The steps a job with this label and command triggers, in declared order.
+
+    The label is the model's choice, so `match` is the safety net for a deploy
+    launched under the wrong one."""
+    return [s for s in steps
+            if s["when"] == label or (s.get("match") and s["match"] in command)]
+
+
+def step_label(step, label):
+    if step.get("label"):
+        return step["label"]
+    what = step.get("run") or step.get("task") or ""
+    return "%s→%s" % (label, what if len(what) <= 24 else what[:23] + "…")
+
+
+def follow(parent, label, command):
+    """Carry out the steps declared after a job that succeeded.
+
+    `run:` steps run here, each as its own job, until one fails or a `task:` is
+    reached; from there every remaining step is recorded `todo` for the model,
+    in order. Returns the lines that tell the model what is left."""
+    cwd = os.getcwd()
+    steps, problems = after_steps(os.path.join(project_root(cwd), ".efficiency", "policy.md"))
+    steps = triggered(steps, label, command)
+    lines = ["[efficiency] %s" % p for p in problems]
+    if not steps:
+        return lines
+    d = jobs_dir(cwd)
+    handed = []
+    for step in steps:
+        name = step_label(step, label)
+        if not handed and "run" in step:
+            print("[efficiency] after `%s`: %s" % (label, step["run"]), flush=True)
+            if run(name, step["run"], after=parent) == 0:
+                continue
+            handed.append(None)   # the failure reports itself; what follows waits for the model
+            continue
+        job_id = "%s-%04x" % (time.strftime("%Y%m%d-%H%M%S"), random.getrandbits(16))
+        record = {
+            "id": job_id, "label": name, "cwd": cwd, "branch": branch_of(cwd),
+            "host": socket.gethostname(), "pid": 0, "started": time.time(), "status": "todo",
+            "after": parent, "log": "",
+        }
+        record["run" if "run" in step else "task"] = step.get("run") or step.get("task")
+        try:
+            os.makedirs(d, exist_ok=True)
+            write(os.path.join(d, job_id + ".json"), record)
+        except OSError:
+            pass
+        handed.append(record)
+    todo = [r for r in handed if r]
+    if todo:
+        lines.append(todo_text(label, todo))
+    return lines
+
+
+def todo_text(label, records):
+    """What the model is told about steps left to it. One wording, two readers:
+    this script's own output and hooks/prompt-reminder.py."""
+    items = []
+    for n, r in enumerate(records, 1):
+        if r.get("run"):
+            items.append("%d. run `python3 .efficiency/ship.py --label %s -- %s`"
+                         % (n, _quote(r["label"]), _quote(r["run"])))
+        else:
+            items.append("%d. %s — then `python3 .efficiency/ship.py --done %s`"
+                         % (n, r.get("task"), r.get("id")))
+    return ("[efficiency] After `%s`, the policy declares these steps. They are already approved "
+            "and part of the work, not new work: do them now, in this order, and include them in "
+            "your report.\n%s" % (label, "\n".join(items)))
 
 
 # ── the notification ─────────────────────────────────────────────────────────
@@ -260,7 +442,7 @@ def from_notification(prompt):
 
 # ── running a job ────────────────────────────────────────────────────────────
 
-def run(label, command):
+def run(label, command, after=None):
     cwd = os.getcwd()
     d = jobs_dir(cwd)
     try:
@@ -274,6 +456,8 @@ def run(label, command):
         "host": socket.gethostname(), "pid": os.getpid(), "started": time.time(),
         "status": "running", "log": os.path.join(d, job_id + ".log") if d else "",
     }
+    if after:
+        record["after"] = after
     if path:
         try:
             write(path, record)
@@ -315,13 +499,19 @@ def run(label, command):
     if log:
         log.close()
     finish(code)
+    if code == 0 and after is None:
+        try:   # a step is never triggered by a step: no chains of chains
+            for line in follow(job_id, label, command):
+                print(line, flush=True)
+        except Exception as exc:   # rule 2: a defect here never changes the exit code
+            print("[efficiency] after-steps skipped: %r" % exc, flush=True)
     return code
 
 
-def dismiss(job_id):
+def dismiss(job_id, **changes):
     d = jobs_dir(os.getcwd())
     p = os.path.join(d, job_id + ".json")
-    if update(p, dismissed=True) is None:
+    if update(p, **(changes or {"dismissed": True})) is None:
         print("no job %s in %s" % (job_id, d), file=sys.stderr)
         return 1
     return 0
@@ -334,6 +524,8 @@ def main(argv):
         return selftest_ship.run()
     if argv[1:2] == ["--dismiss"] and len(argv) == 3:
         return dismiss(argv[2])
+    if argv[1:2] == ["--done"] and len(argv) == 3:
+        return dismiss(argv[2], status="ok", ended=time.time())
     label = "job"
     args = argv[1:]
     if args[:1] == ["--label"] and len(args) >= 2:

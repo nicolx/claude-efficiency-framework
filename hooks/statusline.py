@@ -230,15 +230,20 @@ def shipping_line(project, cols, warn, dim, off):
 
     A push that succeeded says nothing here, by design: success is the
     expected case, and the developer asked not to be told about it. What is
-    shown is what is in flight and what failed and was not superseded. Read
+    shown is what is in flight, what failed and was not superseded, and the
+    `after:` steps left to the model. Read
     through ship.py, which sits beside this file both in the plugin and in the
     project, so the diary has one reader."""
     try:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import ship
         running, failed = ship.summary(project)
+        todo = ship.open_todos(ship.jobs(project))
     except Exception:
         return ""
+    if todo and not failed:   # a failure outranks a step left to do
+        names = ", ".join(r.get("label") or "step" for r in todo)
+        return "%s%s%s" % (warn, fit("📝 to do after shipping: %s" % names, cols), off)
     if failed:
         names = ", ".join(sorted({"%s (%s)" % (r.get("label"), r.get("branch") or "?")
                                   for r in failed}))
