@@ -15,6 +15,13 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+### Fixed
+
+- `scripts/test-check-install.sh` failed on any machine with the plugin enabled at user scope: the
+  fixtures read the real `~/.claude/settings.json`. `check_enabled.py` now takes
+  `EFFICIENCY_USER_SETTINGS`, as it already took `EFFICIENCY_REGISTRY`, and the tests point both
+  at the fixture.
+
 ## [0.25.0] — 2026-12-09
 
 ### Added — the Mac does not sleep while Claude works

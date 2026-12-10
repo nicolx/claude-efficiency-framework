@@ -67,13 +67,12 @@ POLICY
 check() {
     local name="$1" want="$2" pattern="$3" dir="$4" out code
     RAN=$((RAN + 1))
-    # Point the validator at the fixture's registry when it has one, so these
+    # Point the validator at the fixture's registry and user settings, so these
     # tests never read — or need — the machine's real plugin state.
-    if [ -f "$dir/registry.json" ]; then
-        out=$(EFFICIENCY_REGISTRY="$dir/registry.json" "$VALIDATOR" "$dir" 2>&1); code=$?
-    else
-        out=$(EFFICIENCY_REGISTRY="$dir/absent.json" "$VALIDATOR" "$dir" 2>&1); code=$?
-    fi
+    local registry="$dir/absent.json"
+    [ -f "$dir/registry.json" ] && registry="$dir/registry.json"
+    out=$(EFFICIENCY_REGISTRY="$registry" EFFICIENCY_USER_SETTINGS="$dir/absent-user-settings.json" \
+        "$VALIDATOR" "$dir" 2>&1); code=$?
     if [ "$code" != "$want" ]; then
         printf '  FAIL  %s\n        expected exit %s, got %s\n' "$name" "$want" "$code"
         FAILED=$((FAILED + 1))

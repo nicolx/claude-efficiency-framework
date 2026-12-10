@@ -58,13 +58,15 @@ def main():
     root = os.path.realpath(os.environ.get("ROOT", "."))
     home = os.path.expanduser("~")
 
+    # EFFICIENCY_USER_SETTINGS and EFFICIENCY_REGISTRY override where the two
+    # machine-wide files are read, so the validator's own tests judge a fixture and
+    # not this machine: a user-scope install would otherwise enable every fixture.
+    user_settings_path = os.environ.get("EFFICIENCY_USER_SETTINGS") or os.path.join(
+        home, ".claude", "settings.json")
     project_key = enabled_in(load(os.path.join(root, ".claude", "settings.json")))
-    user_key = enabled_in(load(os.path.join(home, ".claude", "settings.json")))
+    user_key = enabled_in(load(user_settings_path))
 
     # The registry carries the version, and one entry per project path.
-    # EFFICIENCY_REGISTRY overrides its location so the validator's own tests can
-    # point at a fixture instead of the machine's real registry — a test that
-    # mutated that file would be a test nobody dares run twice.
     version, scope = None, None
     registry_path = os.environ.get("EFFICIENCY_REGISTRY") or os.path.join(
         home, ".claude", "plugins", "installed_plugins.json")
