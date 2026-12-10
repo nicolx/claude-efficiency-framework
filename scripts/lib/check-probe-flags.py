@@ -84,23 +84,34 @@ def unisolated(paths):
                    and "--setting-sources" not in text})
 
 
-def accepted_by(sub, flag):
-    """A subcommand's flag is looked up in that subcommand's own --help.
+# Top-level flags that ACT as soon as they are parsed, before --print has any
+# input to complain about. `claude --worktree --print` creates a worktree and a
+# branch: on 2026-12-10 six gate runs left six of them behind in this repo, one
+# per run, after parallel-lanes.sh started using the flag. These are looked up
+# in --help instead, never executed. A flag missing from this list is executed,
+# so a new probe flag that starts something belongs here the day it lands.
+ACTS = {"--worktree", "--bg", "--background", "--tmux", "--teleport", "--resume",
+        "--continue", "--fork-session", "--from-pr", "--remote"}
 
-    Parsing it the top-level way would run the subcommand — `claude rm --x`
-    with a real id is not something a gate should ever risk — and --help is
-    free and side-effect-free."""
-    if not sub:
+
+def accepted_by(sub, flag):
+    """A subcommand's flag, or a top-level one that acts, is looked up in --help.
+
+    Parsing a subcommand's flag the top-level way would run the subcommand —
+    `claude rm --x` with a real id is not something a gate should ever risk —
+    and --help is free and side-effect-free."""
+    if not sub and flag not in ACTS:
         return accepted(flag)
+    argv = ["claude", sub, "--help"] if sub else ["claude", "--help"]
     try:
-        p = subprocess.run(["claude", sub, "--help"], stdin=subprocess.DEVNULL,
+        p = subprocess.run(argv, stdin=subprocess.DEVNULL,
                            capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.SubprocessError) as e:
         return None, str(e)
     out = (p.stdout or "") + (p.stderr or "")
     if re.search(r"(^|[\s,])%s\b" % re.escape(flag), out):
         return True, ""
-    return False, "not in `claude %s --help`" % sub
+    return False, "not in `%s`" % " ".join(a for a in argv if a)
 
 
 def accepted(flag):
@@ -159,6 +170,23 @@ def selftest():
     dead, _ = accepted_by("agents", "--definitely-not-a-real-flag")
     if dead is not False:
         failures.append("an invented subcommand flag reads as present")
+    # A flag that acts must never be executed: record every argv the checker
+    # would run for one, without running anything.
+    seen = []
+    real_run = subprocess.run
+
+    def spy(argv, *a, **k):
+        seen.append(list(argv))
+        return subprocess.CompletedProcess(argv, 0, "  -w, --worktree [name]\n  --bg\n", "")
+    subprocess.run = spy
+    try:
+        for flag in sorted(ACTS):
+            accepted_by("", flag)
+    finally:
+        subprocess.run = real_run
+    executed = [a for a in seen if a != ["claude", "--help"]]
+    if executed or len(seen) != len(ACTS):
+        failures.append("a flag that acts would be executed by the gate: %r" % executed)
     tmp2 = tempfile.mkdtemp()
     try:
         sub_probe = os.path.join(tmp2, "sub.sh")

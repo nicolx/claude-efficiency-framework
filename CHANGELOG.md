@@ -65,6 +65,10 @@ swallowed success never reaches `Stop`, and a failure turn is work, counted like
 - `scripts/lib/check-probe-flags.py` checked every flag against the top-level parser, so a
   subcommand's own flag (`claude agents --json`) read as removed. A flag in a `claude <subcommand>`
   invocation is now looked up in that subcommand's `--help`, and the selftest proves both halves.
+  Top-level flags that act as soon as they are parsed (`--worktree`, `--bg`, `--resume` and a few
+  more) are looked up the same way and never executed: `claude --worktree --print` creates a
+  worktree, and before this, every run of the gate left one behind. The selftest proves none of them
+  reaches a subprocess.
 - `scripts/test-check-install.sh` failed on any machine with the plugin enabled at user scope: the
   fixtures read the real `~/.claude/settings.json`. `check_enabled.py` now takes
   `EFFICIENCY_USER_SETTINGS`, as it already took `EFFICIENCY_REGISTRY`, and the tests point both

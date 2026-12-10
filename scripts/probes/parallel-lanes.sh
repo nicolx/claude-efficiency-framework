@@ -79,7 +79,7 @@ lane() {  # $1 = name, $2 = prompt → prints the short id
         --settings "$D/settings.json" --permission-mode acceptEdits --allowedTools "Bash,Write" \
         -- "$2" 2>&1 | sed -n 's/.*backgrounded · //p')
     [ -n "$id" ] || { echo "VERDICT could not start a background lane (untrusted directory?)" >&2; exit 1; }
-    LANES+=("$id")
+    # registered by the caller: this runs inside $(…), whose assignments are lost
     echo "$id"
 }
 
@@ -116,7 +116,7 @@ EOF
 case "$MODE" in
 lifecycle)
     settings ""
-    ID=$(lane probe-lane-a "Create a file named lane.txt containing the word LANE-OK in the current directory, then run pwd and reply with its output.")
+    ID=$(lane probe-lane-a "Create a file named lane.txt containing the word LANE-OK in the current directory, then run pwd and reply with its output."); LANES+=("$ID")
     wait_for "$ID" Stop 1 90
     WT="$MAIN/.claude/worktrees/probe-lane-a"
     echo "── claude agents --json, this lane"
@@ -155,7 +155,7 @@ print('  cost', d.get('total_cost_usd'))"
     ;;
 survive)
     settings ""
-    ID=$(lane probe-lane-d "Make two Bash calls, neither waiting. 1) A normal call: nohup sh -c 'sleep 45; echo ok > $D/m-nohup' >/dev/null 2>&1 & 2) With run_in_background true: sleep 45; echo ok > $D/m-bgtool . Then reply: launched.")
+    ID=$(lane probe-lane-d "Make two Bash calls, neither waiting. 1) A normal call: nohup sh -c 'sleep 45; echo ok > $D/m-nohup' >/dev/null 2>&1 & 2) With run_in_background true: sleep 45; echo ok > $D/m-bgtool . Then reply: launched."); LANES+=("$ID")
     wait_for "$ID" Stop 1 90
     claude stop "$ID" >/dev/null 2>&1
     echo "session stopped at $(date +%T); waiting up to 60 s for the jobs"
@@ -168,7 +168,7 @@ survive)
     ;;
 notify)
     settings "LANES_SWALLOW=1"
-    ID=$(lane probe-lane-e "Make three Bash calls with run_in_background true, without waiting. First: sleep 4; echo fine . Second: sleep 8; echo LANES-SILENT . Third: sleep 14; echo loud; exit 4 . Do not check on them. Reply: launched.")
+    ID=$(lane probe-lane-e "Make three Bash calls with run_in_background true, without waiting. First: sleep 4; echo fine . Second: sleep 8; echo LANES-SILENT . Third: sleep 14; echo loud; exit 4 . Do not check on them. Reply: launched."); LANES+=("$ID")
     wait_for "$ID" Stop 3 90
     sleep 5
     timeline
