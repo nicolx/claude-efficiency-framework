@@ -83,6 +83,10 @@ So the rule has a second half. A version is not released by committing it:
 bash scripts/release.sh          # gate, changelog, tag, push, then verify the ref on origin
 ```
 
+The tag it cuts points at a **distribution commit**, made by `scripts/lib/distribution.py`: the files
+a consumer installs and nothing else, as a child of HEAD. That file is where "what is distributed"
+is defined.
+
 `scripts/lib/check-release-tag.py` holds the invariant between releases — every version `VERSION`
 has ever held has a tag, at a tree whose `VERSION` agrees. The version currently in flight is exempt,
 because the commit that bumps to X cannot already carry a tag pointing at itself; that leaves one

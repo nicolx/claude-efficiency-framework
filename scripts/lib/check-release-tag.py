@@ -98,6 +98,16 @@ def pinned_ref():
     return source.get("ref") if isinstance(source, dict) else None
 
 
+def placed(tag):
+    """Where a tag sits on this branch. Since 0.30.0 a tag points at a
+    distribution commit (scripts/lib/distribution.py), a child of the commit of
+    main it was made from; that commit, named in its trailer, is what must be an
+    ancestor of HEAD. Before, the tag's own commit."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import distribution
+    return distribution.source(tag) or tag + "^{commit}"
+
+
 def check(remote=False):
     if git("rev-parse", "--git-dir") is None:
         print("not a git checkout, so no tag can be verified")
@@ -128,7 +138,7 @@ def check(remote=False):
         at = version_at(tag)
         if at != version:
             misplaced.append("%s points at a tree whose VERSION reads %s" % (tag, at or "nothing"))
-        elif git("merge-base", "--is-ancestor", tag + "^{commit}", "HEAD") is None:
+        elif git("merge-base", "--is-ancestor", placed(tag), "HEAD") is None:
             misplaced.append("%s is not an ancestor of HEAD, so it ships a tree this branch "
                              "never had" % tag)
         else:
@@ -252,6 +262,28 @@ def selftest():
     marks = _repo(tmp, ["0.1.0", "0.2.0"])
     _run("tag", "-a", "v0.1.0", marks["0.1.0"], "-m", "x", cwd=tmp)
     cases.append(("the version in flight, untagged", tmp, 3))
+
+    # 5. the newest release tagged on its distribution commit (0.30.0 on):
+    #    off the branch by construction, and placed by its source.
+    tmp = tempfile.mkdtemp()
+    marks = _repo(tmp, ["0.1.0", "0.2.0"])
+    _run("tag", "-a", "v0.1.0", marks["0.1.0"], "-m", "x", cwd=tmp)
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import distribution
+    _run("tag", "-a", "v0.2.0", distribution.make("v0.2.0", cwd=tmp), "-m", "x", cwd=tmp)
+    cases.append(("a release tagged on its distribution commit", tmp, 0))
+
+    # 6. a distribution commit of a branch that is not this one.
+    tmp = tempfile.mkdtemp()
+    marks = _repo(tmp, ["0.1.0", "0.2.0"])
+    _run("tag", "-a", "v0.1.0", marks["0.1.0"], "-m", "x", cwd=tmp)
+    _run("checkout", "-q", "-b", "experiment", cwd=tmp)
+    with open(os.path.join(tmp, "VERSION"), "a") as handle:
+        handle.write("")
+    _run("commit", "-q", "--allow-empty", "-m", "experiment", cwd=tmp)
+    _run("tag", "-a", "v0.2.0", distribution.make("v0.2.0", cwd=tmp), "-m", "x", cwd=tmp)
+    _run("checkout", "-q", "main", cwd=tmp)
+    cases.append(("a distribution commit made from another branch", tmp, 1))
 
     # 4. everything cut and placed.
     tmp = tempfile.mkdtemp()

@@ -15,6 +15,44 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.30.0] — 2026-12-10
+
+### Changed — a release installs only what a consumer loads
+
+- A release tag points at a **distribution commit**, not at a commit of main. Its tree is HEAD's
+  shipped files (`hooks/`, `skills/`, `agents/`, `output-styles/`, `templates/`, `.claude-plugin/`,
+  the charter) plus `README.md`, `LICENSE`, `CHANGELOG.md` and `VERSION`. Its one parent is HEAD,
+  named in a `Distribution-Of:` trailer. `release.sh` makes it with `scripts/lib/distribution.py`.
+  Until now every consumer's plugin cache held this repository whole: `CLAUDE.md`, `docs/`,
+  `scripts/`, `.github/`, `.efficiency/`. Nothing a consumer must do: the `ref` is still `vX.Y.Z`.
+- `check-published-tree.py` fails a pinned tag that carries a file outside the distribution, or
+  that differs from the commit it names as its source. `check-release-tag.py` checks that the
+  source commit, not the distribution commit, is an ancestor of HEAD.
+
+### Added — no push to the base beside the integration queue
+
+- While the integration queue holds its lock, the `PreToolUse` hook **denies** a Bash command that
+  pushes to the base branch: by name, `HEAD` or `…:main`, a push with no refspec from the base,
+  `--all` or `--mirror`, and inside `ship.py` or a quoted command as well. The reason tells the
+  model to `submit` the branch or use `integrate.py exclusive`. Pushing a lane branch, and any push
+  while the lock is free, are untouched. The queue's own push runs in a subprocess, not through a
+  tool, so it is never refused.
+
+### Measured
+
+- § 29: a plugin installs and runs from a tag on a distribution commit that is on no branch, and its
+  cache holds only that tree (`scripts/probes/distribution.sh`).
+
+### Tests
+
+- `distribution.py --selftest`: 5 checks.
+- `check-published-tree.py`: 7 cases, three of them new — development files in a tag, a proper
+  distribution commit, and a distribution commit that drifted from its source.
+- `check-release-tag.py`: 6 cases, two new — a distribution tag placed by its source, and one made
+  from another branch.
+- `selftest_integrate.py`: 46 checks, 10 new, run through the real hook — nine push commands that
+  are denied or let through while the lock is held, and a push to the base once the lock is free.
+
 ## [0.29.1] — 2026-12-10
 
 Found by the first live run of the queue: two Haiku lanes on this repository, one integrated at

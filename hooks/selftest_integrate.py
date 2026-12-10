@@ -446,6 +446,38 @@ def case_surfaces():
         r.done()
 
 
+def case_no_push_to_base_beside_the_queue():
+    r = Repo()
+    try:
+        d = os.path.join(r.dir, ".git", "efficiency", "queue")
+        os.makedirs(d, exist_ok=True)
+        holder = subprocess.Popen(["sleep", "60"])
+        with open(os.path.join(d, "lock"), "w") as fh:
+            json.dump({"pid": holder.pid, "host": __import__("socket").gethostname(),
+                       "entry": "worktree-x"}, fh)
+        pretool = os.path.join(HERE, "autopilot-pretool.py")
+
+        def denied(command):
+            payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command},
+                                  "cwd": r.dir, "permission_mode": "default"})
+            out = subprocess.run([sys.executable, pretool], input=payload, capture_output=True, text=True,
+                                 env=dict(r.env, CLAUDE_PROJECT_DIR=r.dir)).stdout
+            return '"deny"' in out and "integration queue" in out
+
+        for c in ("git push origin main", "git push", "git -C . push origin HEAD:main",
+                  "git push --force-with-lease origin +main", "make && git push origin main",
+                  "python3 .efficiency/ship.py --label push -- 'git push origin main'"):
+            check("while the queue holds its lock, `%s` is denied" % c, denied(c))
+        for c in ("git push origin worktree-a", "git push -u origin feat/x", "git status"):
+            check("while the queue holds its lock, `%s` is not" % c, not denied(c))
+        holder.kill()
+        holder.wait()
+        check("with the lock free, a push to the base is not refused by the queue",
+              not denied("git push origin main"))
+    finally:
+        r.done()
+
+
 def case_exclusive_waits_for_the_lock():
     r = Repo(policy_extra="  exclusive_wait: 1\n")
     try:
@@ -473,7 +505,7 @@ def run():
              case_red_gate, case_freeze_and_thaw, case_after_step_failure_freezes,
              case_dirty_main_checkout_pauses, case_critical_waits_for_a_person,
              case_resume_after_merge, case_uncommitted_lane_is_refused, case_lane_integrates_itself,
-             case_surfaces, case_exclusive_waits_for_the_lock]
+             case_surfaces, case_no_push_to_base_beside_the_queue, case_exclusive_waits_for_the_lock]
     for c in cases:
         try:
             c()

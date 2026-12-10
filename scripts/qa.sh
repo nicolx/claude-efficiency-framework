@@ -399,6 +399,13 @@ fi
 # there, and the hook it belongs to does not error — it leaves no trace at all.
 section "published tree"
 if command -v python3 >/dev/null 2>&1 && command -v git >/dev/null 2>&1; then
+    if out=$(python3 scripts/lib/distribution.py --selftest 2>&1); then
+        ok "distribution commit: $(printf '%s' "$out" | tail -1)"
+    else
+        bad "the distribution commit would not carry exactly the shipped files"
+        printf '%s\n' "$out" | sed 's/^/        /'
+    fi
+
     if out=$(python3 scripts/lib/check-published-tree.py --selftest 2>&1); then
         ok "$out"
     else

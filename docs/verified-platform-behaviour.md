@@ -28,6 +28,7 @@ Added: **2026-12-09** · Claude Code **2.1.341** — § 25, keeping a Mac awake 
 Added: **2026-12-10** · Claude Code **2.1.341** — § 26, parallel lanes and what a finished command does.
 Added: **2026-12-10** · Claude Code **2.1.341** — § 27, who a command runs as, and a lane that waits.
 Added: **2026-12-10** · Claude Code **2.1.341** — § 28, a lane's context brought back in the background.
+Added: **2026-12-10** · Claude Code **2.1.341** — § 29, a plugin installed from a distribution commit.
 
 The re-measurement is the point of the exercise, and it earned its keep on the first attempt: one
 finding had quietly stopped being true, and only running the probe again revealed it.
@@ -1572,6 +1573,29 @@ listed in `claude --help` as a combination, so this is the measurement that allo
 
 Verified: 2026-12-10 · Claude Code 2.1.341 · `scripts/probes/parallel-lanes.sh`
 
+## 29. A plugin installed from a distribution commit
+
+Measured **2026-12-10** on **2.1.341** with `scripts/probes/distribution.sh`, twice (once by hand,
+once by the committed probe). It underpins how a release is packaged since 0.30.0.
+
+Installing a plugin copies **the whole tree at the pinned ref** into
+`~/.claude/plugins/cache/<marketplace>/<plugin>/<version>/`. Up to 0.29.1 that tree was this
+repository: `CLAUDE.md`, `docs/`, `scripts/`, `.github/` and `.efficiency/` included.
+
+A tag was put on a **distribution commit**, a commit whose tree is HEAD's filtered to the shipped
+files, whose parent is HEAD, and which is on no branch. The plugin was then installed from it at
+project scope, through a local marketplace with a `file://` git url, and run in one headless session
+with user settings shut out:
+
+| Question | Answer |
+|---|---|
+| Does a tag on no branch install? | **Yes** |
+| What does the cache hold? | Exactly the distribution: `.claude-plugin`, `agents`, `hooks`, `output-styles`, `skills`, `templates`, the charter, README, LICENSE, CHANGELOG, VERSION |
+| Does `SessionStart` run from it? | **Yes**: the charter was in the session's context, and the hook copied `ship.py`, `lanes.py`, `integrate.py` and `statusline.py` into the project |
+| Do the skills load? | **Yes**: all eight `efficiency:` skills were listed |
+
+Verified: 2026-12-10 · Claude Code 2.1.341 · `scripts/probes/distribution.sh`
+
 ## Re-running these measurements
 
 Every numbered section ends with a `Verified:` line — date, Claude Code version, and the probe that
@@ -1610,6 +1634,7 @@ bash scripts/probes/parallel-lanes.sh subagent   # isolation: worktree — own c
 bash scripts/probes/parallel-lanes.sh after      # a hook's step on a background job's success notification: acted on?
 bash scripts/probes/parallel-lanes.sh identity   # CLAUDE_CODE_SESSION_ID in Bash: session, subagent (parent's), lane
 bash scripts/probes/parallel-lanes.sh waiting    # a lane on a permission: agents --json says so, Notification fires
+bash scripts/probes/distribution.sh             # a tag on a distribution commit installs and runs, holding only that
 bash scripts/probes/parallel-lanes.sh forkbg     # --bg --resume --fork-session from a lane's worktree: context, new id, same folder
 ```
 

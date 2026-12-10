@@ -69,8 +69,12 @@ python3 scripts/lib/check-changelog.py \
     || die "[Unreleased] still has entries. File them under the version being cut, then re-run."
 
 # ── 3. the tag must not already exist ───────────────────────────────────────
+# Since 0.30.0 the tag points at a distribution commit: HEAD's shipped files and
+# nothing else, a child of HEAD (scripts/lib/distribution.py). "Already cut" means
+# a tag whose distribution was made from HEAD.
 if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
-    AT=$(git rev-parse --short "$TAG^{commit}")
+    AT=$(python3 scripts/lib/distribution.py source "$TAG" || git rev-parse "$TAG^{commit}")
+    AT=$(git rev-parse --short "$AT")
     HEAD_SHA=$(git rev-parse --short HEAD)
     if [ "$AT" = "$HEAD_SHA" ]; then
         printf '  %s already exists at HEAD — nothing to cut\n' "$TAG"
@@ -81,10 +85,12 @@ else
     SUBJECT=$(git log -1 --format=%s)
     bold "== tag"
     if [ "$DRY" = yes ]; then
-        printf '  would cut %s at %s — %s\n' "$TAG" "$(git rev-parse --short HEAD)" "$SUBJECT"
+        printf '  would cut %s on a distribution commit of %s — %s\n' "$TAG" "$(git rev-parse --short HEAD)" "$SUBJECT"
     else
-        git tag -a "$TAG" -m "$TAG — $SUBJECT" || die "could not create $TAG"
-        printf '  cut %s at %s\n' "$TAG" "$(git rev-parse --short HEAD)"
+        DIST=$(python3 scripts/lib/distribution.py make "$TAG") || die "could not make the distribution commit"
+        git tag -a "$TAG" "$DIST" -m "$TAG — $SUBJECT" || die "could not create $TAG"
+        printf '  cut %s at %s, the distribution of %s (%s file(s))\n' "$TAG" "$(git rev-parse --short "$DIST")" \
+            "$(git rev-parse --short HEAD)" "$(git ls-tree -r --name-only "$DIST" | wc -l | tr -d ' ')"
     fi
 fi
 

@@ -52,6 +52,7 @@ postponed by `CACHE_TTL_S` seconds.
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -302,6 +303,95 @@ def auto_allow_reason(payload, project):
     return safe_command.classify(command)
 
 
+SEPARATORS = {"&&", "||", ";", "|", "&", "(", ")", "\n"}
+
+
+def pushes_to(command, cwd, base, depth=0):
+    """Does this shell command push to the branch `base`? Looks inside a
+    quoted command too, since ship.py and integrate.py take theirs as one
+    argument. Conservative: when it cannot tell, it says yes."""
+    import shlex
+    try:
+        lex = shlex.shlex(command, posix=True, punctuation_chars=";&|()")
+        lex.whitespace_split = True
+        tokens = list(lex)
+    except ValueError:
+        return "git" in command and "push" in command
+    i = 0
+    while i < len(tokens):
+        t = tokens[i]
+        if depth < 2 and " " in t and "push" in t and pushes_to(t, cwd, base, depth + 1):
+            return True
+        if os.path.basename(t) == "git":
+            j = i + 1
+            while j < len(tokens) and tokens[j].startswith("-"):
+                j += 2 if tokens[j] in ("-C", "-c") else 1
+            if j < len(tokens) and tokens[j] == "push":
+                args = []
+                k = j + 1
+                while k < len(tokens) and tokens[k] not in SEPARATORS:
+                    args.append(tokens[k])
+                    k += 1
+                if push_targets_base(args, cwd, base):
+                    return True
+                i = k
+                continue
+        i += 1
+    return False
+
+
+def push_targets_base(args, cwd, base):
+    if any(a in ("--all", "--mirror") for a in args):
+        return True
+    positional = [a for a in args if not a.startswith("-")]
+    refspecs = positional[1:]
+    head = current_branch(cwd)
+    if not refspecs:
+        return head in (base, None)   # pushes the current branch; unknown counts as yes
+    for spec in refspecs:
+        dst = spec.lstrip("+").split(":")[-1]
+        if dst in (base, "refs/heads/" + base):
+            return True
+        if dst == "HEAD" and head in (base, None):
+            return True
+    return False
+
+
+def current_branch(cwd):
+    try:
+        out = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=cwd or None,
+                             capture_output=True, text=True, timeout=5)
+        return out.stdout.strip() if out.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def queue_refusal(payload, project):
+    """A push to the base branch while the integration queue holds its lock.
+
+    The queue fast-forwards and pushes the base under that lock; a push
+    beside it races it, and the loser is whoever pushed second. Denied, not
+    asked: there is no answer to the prompt that makes the race safe."""
+    if payload.get("tool_name") != "Bash":
+        return None
+    command = (payload.get("tool_input") or {}).get("command") or ""
+    if "push" not in command or not os.path.isfile(os.path.join(project, POLICY_FILE)):
+        return None
+    sys.path.insert(0, HERE)
+    import integrate
+    holder = integrate.held_by_other(project)
+    if not holder:
+        return None
+    base = integrate.setting(project, "queue_base", "main")
+    if not pushes_to(command, payload.get("cwd") or project, base):
+        return None
+    return ("The integration queue is integrating %s into %s right now (pid %s), and this pushes to "
+            "%s: the two would race. Do not push the base beside the queue. Hand a branch to it with "
+            "`python3 .efficiency/integrate.py submit <branch>`, or run a release or deploy with "
+            "`python3 .efficiency/integrate.py exclusive --label <label> -- <command>`, which waits "
+            "for the lock." % (holder.get("entry") or "a branch", base, holder.get("pid"), base))
+
+
 def equip_subagent_worktree(payload, project):
     """Put ship.py into a subagent's own worktree, which SessionStart never sees.
 
@@ -349,6 +439,10 @@ def main():
 
     # The ceiling first: a command safe enough to run unasked is still spend.
     reason = ceiling_refusal(payload, project)
+    if reason:
+        refuse(reason)
+
+    reason = queue_refusal(payload, project)
     if reason:
         refuse(reason)
 

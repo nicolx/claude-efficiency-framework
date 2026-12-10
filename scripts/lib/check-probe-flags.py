@@ -45,7 +45,10 @@ FLAG = re.compile(r"(--[a-zA-Z][a-zA-Z0-9-]+)")
 # `claude agents --json` is a flag of the `agents` subcommand, absent from the
 # top-level parser: checking it there reports a live flag as dead. Only the
 # subcommands the probes actually use are listed; a new one is a one-word edit.
-SUBCOMMAND = re.compile(r"\bclaude (agents|attach|logs|rm|stop|kill|plugin|mcp)\b")
+# `plugin` and `mcp` have subcommands of their own (`plugin marketplace add`,
+# `plugin install`), whose flags only their own --help lists.
+SUBCOMMAND = re.compile(r"\bclaude (agents|attach|logs|rm|stop|kill|(?:plugin|mcp)(?: marketplace)?"
+                        r"(?: (?:install|uninstall|add|remove|list|update|enable|disable))?)\b")
 
 
 def invocations(paths):
@@ -102,7 +105,7 @@ def accepted_by(sub, flag):
     and --help is free and side-effect-free."""
     if not sub and flag not in ACTS:
         return accepted(flag)
-    argv = ["claude", sub, "--help"] if sub else ["claude", "--help"]
+    argv = ["claude"] + sub.split() + ["--help"]
     try:
         p = subprocess.run(argv, stdin=subprocess.DEVNULL,
                            capture_output=True, text=True, timeout=60)

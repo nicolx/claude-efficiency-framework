@@ -39,11 +39,9 @@ import re
 import subprocess
 import sys
 
-# The shipped roots, as `CLAUDE.md`'s table defines them: everything a consumer
-# session loads. `scripts/`, `docs/` and `CLAUDE.md` are deliberately absent —
-# they never travel.
-SHIPPED = ("AUTONOMY-CHARTER.md", "agents", "skills", "hooks", "output-styles", "templates",
-           ".claude-plugin")
+# What is shipped and what is distributed: one place, distribution.py.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from distribution import SHIPPED, distributed, source as distribution_source  # noqa: E402
 
 # Build artefacts and editor droppings are not shipped files that went missing.
 JUNK = re.compile(r"(^|/)(__pycache__|\.DS_Store)(/|$)|\.pyc$")
@@ -176,6 +174,25 @@ def check(remote=False):
             problems.append("%s contains a plugin.json declaring %s — the tag and the tree "
                             "disagree about which release this is" % (ref, version or "nothing"))
 
+    # ── 5. the published tree is the distribution, and only that ──────────
+    # Since 0.30.0 a tag points at a distribution commit (distribution.py):
+    # nothing a consumer does not load, and exactly what its source commit had.
+    extra = sorted(p for p in published if not distributed(p))
+    for path in extra[:10]:
+        problems.append("%s carries %s, which no consumer session loads — the tag must point at a "
+                        "distribution commit (scripts/lib/distribution.py)" % (ref, path))
+    if len(extra) > 10:
+        problems.append("…and %d more such file(s) in %s" % (len(extra) - 10, ref))
+    origin = distribution_source(ref)
+    if origin:
+        want = {l for l in (git("ls-tree", "-r", origin) or "").splitlines()
+                if distributed(l.split("\t", 1)[-1])}
+        have = set((git("ls-tree", "-r", ref) or "").splitlines())
+        if want != have:
+            changed = sorted({l.split("\t", 1)[-1] for l in want ^ have})
+            problems.append("%s differs from the commit it was made from (%s) in: %s"
+                            % (ref, origin[:7], ", ".join(changed[:5])))
+
     # ── 4. the remote serves the tag we verified ────────────────────────────
     if remote and not problems:
         mine = git("rev-parse", ref)
@@ -294,6 +311,49 @@ def selftest():
     _plugin(tmp)
     cases.append(("a published tree that matches the disk", tmp, 0))
 
+    # 5. a tag that carries the development files too (every tag before 0.30.0).
+    tmp = tempfile.mkdtemp()
+    _plugin(tmp, version="0.1.0")
+    with open(os.path.join(tmp, "CLAUDE.md"), "w") as handle:
+        handle.write("x\n")
+    _run("add", "-A", cwd=tmp)
+    _run("commit", "-qm", "dev file", cwd=tmp)
+    _run("tag", "-d", "v0.1.0", cwd=tmp)
+    _run("tag", "-a", "v0.1.0", "-m", "x", cwd=tmp)
+    cases.append(("a tag carrying a file no consumer loads", tmp, 1))
+
+    # 6. a distribution commit of that same work: accepted.
+    tmp = tempfile.mkdtemp()
+    _plugin(tmp, version="0.1.0")
+    with open(os.path.join(tmp, "CLAUDE.md"), "w") as handle:
+        handle.write("x\n")
+    _run("add", "-A", cwd=tmp)
+    _run("commit", "-qm", "dev file", cwd=tmp)
+    _run("tag", "-d", "v0.1.0", cwd=tmp)
+    import distribution
+    sha = distribution.make("v0.1.0", cwd=tmp)
+    _run("tag", "-a", "v0.1.0", sha, "-m", "x", cwd=tmp)
+    cases.append(("a distribution commit of the work", tmp, 0))
+
+    # 7. a distribution commit whose tree was altered after it was made.
+    tmp = tempfile.mkdtemp()
+    _plugin(tmp, version="0.1.0")
+    _run("tag", "-d", "v0.1.0", cwd=tmp)
+    sha = distribution.make("v0.1.0", cwd=tmp)
+    head = subprocess.run(("git", "rev-parse", "HEAD"), cwd=tmp, capture_output=True, text=True).stdout.strip()
+    with open(os.path.join(tmp, "hooks", "autopilot-stop.py"), "w") as handle:
+        handle.write("# changed\n")
+    _run("add", "-A", cwd=tmp)
+    _run("commit", "-qm", "changed", cwd=tmp)
+    tree = subprocess.run(("git", "rev-parse", "HEAD^{tree}"), cwd=tmp, capture_output=True,
+                          text=True).stdout.strip()
+    forged = subprocess.run(("git", "commit-tree", tree, "-p", head, "-m",
+                             "v0.1.0\n\nDistribution-Of: %s\n" % head), cwd=tmp, capture_output=True,
+                            text=True).stdout.strip()
+    _run("reset", "-q", "--hard", head, cwd=tmp)
+    _run("tag", "-a", "v0.1.0", forged, "-m", "x", cwd=tmp)
+    cases.append(("a distribution commit that differs from its source", tmp, 1))
+
     for name, path, want in cases:
         got = _verdict(path)
         if got != want:
@@ -304,8 +364,9 @@ def selftest():
         for line in failures:
             print("selftest FAIL " + line, file=sys.stderr)
         return 1
-    print("selftest: %d case(s) — an uncommitted artefact, a dangling hook path and a "
-          "mislabelled tree each stop the gate" % len(cases))
+    print("selftest: %d case(s) — an uncommitted artefact, a dangling hook path, a "
+          "mislabelled tree, development files in a tag and a distribution that drifted from its "
+          "source each stop the gate" % len(cases))
     return 0
 
 
