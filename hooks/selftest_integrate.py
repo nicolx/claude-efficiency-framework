@@ -239,6 +239,14 @@ def case_conflict_starts_a_fix_and_moves_on():
         calls = r.claude_calls()
         check("…by a forked resume of the lane's own session, in the background",
               "--bg --resume sess-c --fork-session" in calls and "integrate" in calls, calls[-400:])
+        # The fix session's commits are the lane's (found live: signed with its id only).
+        with open(os.path.join(r.root, "msg"), "w") as fh:
+            fh.write("fix\n")
+        subprocess.run([sys.executable, LANES, "--git-hook", os.path.join(r.root, "msg")], cwd=wt,
+                       env=dict(r.env, CLAUDE_CODE_SESSION_ID="fe12ab34-0000-4000-8000-000000000000"))
+        msg = open(os.path.join(r.root, "msg")).read()
+        check("…whose commits are signed as the lane's, with its origin",
+              "Claude-Lane: c" in msg and "Claude-Session: fe12ab34-" in msg, msg)
         # Resubmitting does not reset the count (rule 3); past the retries a person is needed.
         r.q("submit", "worktree-c", "--no-run")
         check("a resubmission keeps the fix count", r.entry("worktree-c").get("fix_attempts") == 1)
@@ -251,6 +259,11 @@ def case_conflict_starts_a_fix_and_moves_on():
               e.get("status") == "waiting" and r.claude_calls().count("--fork-session") == n_calls
               and "needs a person" in e.get("detail", ""), json.dumps(e)[:300])
         check("…and main never received the conflicting work", "LANE" not in open(os.path.join(r.dir, "app.txt")).read())
+        subprocess.run([sys.executable, LANES, "close", "c", "--abandon"], cwd=r.dir, env=r.env,
+                       capture_output=True, text=True)
+        check("closing the lane also stops the sessions started to fix it (found live: one outlived it)",
+              "claude stop fe12ab34" in r.claude_calls() and "claude rm fe12ab34" in r.claude_calls(),
+              r.claude_calls()[-300:])
     finally:
         r.done()
 

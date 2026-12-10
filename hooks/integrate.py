@@ -390,6 +390,13 @@ def premerge(d, e, step, detail):
     code, out = claude_bg(e["worktree"], e["session"], e.get("model"), e.get("permission_mode"), brief)
     e["status"] = "fixing" if code == 0 else "waiting"
     e["fix_session"] = out if code == 0 else ""
+    if code == 0 and e.get("lane"):
+        # Recorded on the lane, so its commits are signed as the lane's and
+        # closing the lane stops it too.
+        rec = lanes.lane(project, e["lane"])
+        if rec is not None:
+            rec.setdefault("fixers", []).append(out)
+            lanes.write(os.path.join(lanes.registry_dir(project), e["lane"] + ".json"), rec)
     if code != 0:
         e["detail"] = "could not start the fix (%s): %s" % (out, detail.splitlines()[0])
     save(e)

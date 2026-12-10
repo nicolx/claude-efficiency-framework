@@ -15,6 +15,24 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.29.1] — 2026-12-10
+
+Found by the first live run of the queue: two Haiku lanes on this repository, one integrated at
+once, one hitting a conflict in this file and fixed by the session the queue started.
+
+### Fixed
+
+- A session the queue started to fix a lane outlived the lane: `lanes.py close` stopped only the
+  lane's own session. The queue now records each fix session on the lane (`fixers`), and closing
+  the lane stops and removes them too.
+- A fix session's commits were signed `Claude-Session:` only, so `git log` could not tell which lane
+  they belonged to. A lane's fix sessions now sign as the lane, with its `Claude-Lane:` and
+  `Claude-Origin:`.
+
+### Repository
+
+Both written by the two lanes of that run and integrated by the queue:
+
 - `scripts/probes/parallel-lanes.sh`: the catch-all usage prints the whole header comment, through the
   line ending "deleted on exit.", instead of a hard-coded `2,22p` that cut that line off.
 - `docs/verified-platform-behaviour.md`: the "Re-running these measurements" block now lists

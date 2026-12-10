@@ -140,8 +140,12 @@ def lane(cwd, name):
 
 
 def by_session(cwd, sid):
+    """The lane this session works for: the lane's own session, or one the
+    integration queue started to fix it (recorded by its short id, the prefix
+    of the full id the environment carries)."""
     for r in records(cwd):
-        if sid and r.get("session") == sid:
+        if sid and (r.get("session") == sid
+                    or any(f and sid.startswith(f) for f in r.get("fixers", []))):
             return r
     return None
 
@@ -286,8 +290,11 @@ def cmd_close(cwd, args):
         return fail("lane %s: its worktree %s has uncommitted changes (%s); nothing removed"
                     % (r["name"], wt, ", ".join(uncommitted(wt)[:5])))
     _, handoff = git("log", "-1", "--format=%B", tip, cwd=cwd)
-    claude("stop", r["id"])
-    claude("rm", r["id"])
+    # The lane's own session, and every session the queue started to fix it:
+    # found live, a fix session outlived the lane it had fixed.
+    for sid in [r["id"]] + list(r.get("fixers", [])):
+        claude("stop", sid)
+        claude("rm", sid)
     # Measured (§ 27): rm right after stop can say "removed" and leave the
     # worktree behind. Check, and finish the job.
     if wt and os.path.isdir(wt):
