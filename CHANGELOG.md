@@ -44,6 +44,8 @@ and the conversation goes straight on to the report. Two measured facts shaped i
   the push as *in background*, and no confirmation follows.
 - `session-start.py` deploys `ship.py` into `.efficiency/` beside the status line, which imports it
   as the diary's one reader. Gitignore `.efficiency/ship.py`, as `/efficiency:init` now says.
+- This repository ignores `.claude/worktrees/`, where Claude Code puts a lane's worktree: untracked,
+  it made the main checkout read as dirty, and `scripts/release.sh` refuses a dirty tree.
 
 `hooks/selftest_ship.py` runs ship.py, the prompt hook and the status line as real subprocesses in a
 real git repository with a worktree: 18 checks, in the gate. The autopilot is unchanged: a
