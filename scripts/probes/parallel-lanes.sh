@@ -313,5 +313,7 @@ forkbg)
     git -C "$MAIN" branch -D worktree-probe-lane-f >/dev/null 2>&1
     ;;
 *)
-    sed -n '2,22p' "$0"; exit 2 ;;
+    # The usage is the header comment, down to the line that ends it: the one ending "deleted on exit.".
+    END=$(grep -n 'deleted on exit\.$' "$0" | head -1 | cut -d: -f1)
+    sed -n "2,${END}p" "$0"; exit 2 ;;
 esac

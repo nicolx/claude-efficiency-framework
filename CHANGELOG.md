@@ -15,6 +15,9 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+- `scripts/probes/parallel-lanes.sh`: the catch-all usage prints the whole header comment, through the
+  line ending "deleted on exit.", instead of a hard-coded `2,22p` that cut that line off.
+
 ## [0.29.0] — 2026-12-10
 
 ### Added — the integration queue: lanes integrate themselves, one at a time
