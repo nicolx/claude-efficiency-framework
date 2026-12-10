@@ -84,6 +84,13 @@ def load_ship():
 
 def failure_line(ship, record, why):
     tail = ship.log_tail(record).strip()
+    retry = ("\n\nThis is a step the policy declares after another job. Once fixed, re-run it with "
+             "`python3 .efficiency/ship.py --step %s -- <command>`, so it keeps its label and "
+             "triggers nothing." % record.get("id")) if record.get("after") else ""
+    return failure_line_text(record, why, tail) + retry
+
+
+def failure_line_text(record, why, tail):
     return ("[efficiency] The background job `%s` %s — `%s` in `%s` (branch `%s`), exit %s. "
             "This is the report the developer is waiting for: say so in your opening line, then "
             "fix it if it is yours to fix (a red gate, a rejected push to rebase) or stop and ask "
@@ -107,10 +114,10 @@ def left_behind(ship, project, record):
     mine = lambda r: r.get("after") == record.get("id")
     lines = []
     for r in ship.open_failures(records):
-        if mine(r):
+        if mine(r) and not r.get("reported"):
             ship.update(r["_path"], reported=True)
             lines.append(failure_line(ship, r, "failed after `%s` succeeded" % record.get("label")))
-    todo = [r for r in ship.open_todos(records) if mine(r)]
+    todo = [r for r in ship.open_todos(records) if mine(r) and not r.get("reported")]
     for r in todo:
         ship.update(r["_path"], reported=True)
     if todo:

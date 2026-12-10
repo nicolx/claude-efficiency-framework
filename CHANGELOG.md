@@ -34,11 +34,16 @@ record that says the job succeeded.
   at the next prompt, once, and the status line shows `📝 to do after shipping:` until it is done.
 - **Order is kept.** The first `run:` that fails, or the first `task:`, hands every later step to
   the model. One record per step, so a release queue can resume from the step that stopped.
-- **A step never triggers steps.** A malformed step is named in the output and skipped; the job's
-  exit code is always the command's own.
+- **A step never triggers steps**, however it is launched: `ship.py --step <id> -- <cmd>` re-runs a
+  step handed over or a failed one being retried under its own label and link, and a job carrying a
+  step's label triggers nothing, even when its command matches. A malformed step is named in the
+  output and skipped; the job's exit code is always the command's own.
+- **Each step is delivered once**, whichever reaches it first: its success notification or the next
+  prompt. The policy read is the adopting project's, so a project adopted in a subdirectory of its
+  repository gets its own steps.
 - The charter says a declared step is part of the job, not new work. Measured first: § 26 `after`,
-  2 of 2 sessions carried out a step handed over on a success notification. Seven selftest cases,
-  fourteen checks, in `hooks/selftest_ship.py`; every guard mutation-tested.
+  2 of 2 sessions carried out a step handed over on a success notification. Eleven selftest cases,
+  nineteen checks, in `hooks/selftest_ship.py`; every guard mutation-tested.
 
 ## [0.27.0] — 2026-12-10
 

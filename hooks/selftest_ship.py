@@ -335,7 +335,7 @@ def case_after_failed_step():
     ctx = context(res)
     check("and the success notification goes through carrying the step's failure and its log",
           res.get("decision") != "block" and "failed after `deploy` succeeded" in ctx
-          and "tidy-broke" in ctx and "--label" in ctx, "ctx=%r" % ctx[:400])
+          and "tidy-broke" in ctx and "--step" in ctx, "ctx=%r" % ctx[:400])
     r.done()
 
 
@@ -373,7 +373,61 @@ def case_after_unheard_and_malformed():
     r.done()
 
 
-CASES = [case_after_run_step, case_after_not_on_failure, case_after_success_not_swallowed,
+def case_after_parser():
+    r = Repo(after='after:\n  - when: deploy        # trigger\n    match: "fly deploy"   # net\n'
+                   '    run: "echo quoted > q.txt"   # inline comment\n  -\n    when: deploy\n'
+                   '    task: \'Tidy # not a comment\'\n')
+    steps, problems = ship.after_steps(os.path.join(r.dir, ".efficiency", "policy.md"))
+    check("the parser takes a quoted value with an inline comment, and a step opened by a bare dash",
+          problems == [] and len(steps) == 2 and steps[0]["match"] == "fly deploy"
+          and steps[0]["run"] == "echo quoted > q.txt" and steps[1]["task"] == "Tidy # not a comment",
+          "steps=%r problems=%r" % (steps, problems))
+    r.done()
+
+
+def case_after_rerun_does_not_chain():
+    r = Repo(after='after:\n  - when: deploy\n    match: "deploy"\n    run: "echo deploy-cleanup; exit 3"\n'
+                   '  - when: deploy\n    run: "echo tidy"\n')
+    r.ship("echo deployed", label="deploy")
+    failed = [x for x in r.records() if x.get("status") == "failed"][0]
+    n = len(r.records())
+    done = subprocess.run([sys.executable, SHIP, "--step", failed["id"], "--", "echo deploy-cleanup"],
+                          cwd=r.dir, env=r.env, capture_output=True, text=True, timeout=60)
+    check("a failed step re-run with --step closes the failure and triggers no steps, though it matches",
+          done.returncode == 0 and len(r.records()) == n + 1 and ship.open_failures(r.records()) == []
+          and r.records()[0].get("after") == failed["after"],
+          "records=%r" % [(x.get("label"), x.get("status")) for x in r.records()])
+    r.ship("echo deploy-cleanup", label=failed["label"])
+    check("and a step re-run under its own label by hand triggers none either",
+          len(r.records()) == n + 2, "records=%r" % [(x.get("label"), x.get("status")) for x in r.records()])
+    r.done()
+
+
+def case_after_prompt_before_notification():
+    r = Repo(after=TIDY)
+    _, out, _ = r.ship("echo deployed", label="deploy")
+    _, first = r.prompt("hi")
+    code, res = r.prompt(r.notification(out, "completed"))
+    check("a step delivered at a prompt before its notification is not delivered again, "
+          "and the notification is swallowed", "Prune the feature flags" in context(first)
+          and res.get("decision") == "block", "first=%r res=%r" % (context(first)[:200], res))
+    r.done()
+
+
+def case_after_policy_in_subdirectory():
+    r = Repo(policy=False)
+    app = os.path.join(r.dir, "app", ".efficiency")
+    os.makedirs(app)
+    with open(os.path.join(app, "policy.md"), "w") as fh:
+        fh.write('---\nafter:\n  - when: deploy\n    task: "Tidy app"\n---\n')
+    r.ship("true", label="deploy", cwd=os.path.dirname(app))
+    check("a project adopted in a subdirectory of its repository has its own policy's steps",
+          len(ship.open_todos(r.records())) == 1, "records=%r" % r.records())
+    r.done()
+
+
+CASES = [case_after_parser, case_after_rerun_does_not_chain, case_after_prompt_before_notification,
+         case_after_policy_in_subdirectory, case_after_run_step, case_after_not_on_failure, case_after_success_not_swallowed,
          case_after_failed_step, case_after_match_on_command, case_after_steps_do_not_chain,
          case_after_unheard_and_malformed,
          case_runs_and_records, case_diary_is_shared_by_worktrees,

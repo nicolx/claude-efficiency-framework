@@ -238,12 +238,15 @@ def shipping_line(project, cols, warn, dim, off):
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import ship
         running, failed = ship.summary(project)
-        todo = ship.open_todos(ship.jobs(project))
+        here = os.path.realpath(project)
+        todo = [r for r in ship.open_todos(ship.jobs(project))
+                if os.path.realpath(r.get("cwd") or "").startswith(here)]
     except Exception:
         return ""
     if todo and not failed:   # a failure outranks a step left to do
         names = ", ".join(r.get("label") or "step" for r in todo)
-        return "%s%s%s" % (warn, fit("📝 to do after shipping: %s" % names, cols), off)
+        more = " · ⏳ %d running" % len(running) if running else ""
+        return "%s%s%s" % (warn, fit("📝 to do after shipping: %s%s" % (names, more), cols), off)
     if failed:
         names = ", ".join(sorted({"%s (%s)" % (r.get("label"), r.get("branch") or "?")
                                   for r in failed}))

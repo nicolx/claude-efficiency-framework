@@ -5,6 +5,7 @@
     python3 .efficiency/ship.py --label "commit+push" -- 'git commit -qm "..." && git push'
     python3 .efficiency/ship.py --dismiss <id>      # a failure the developer has dealt with
     python3 .efficiency/ship.py --done <id>         # an `after:` task step the model has carried out
+    python3 .efficiency/ship.py --step <id> -- cmd  # (re-)run an `after:` step: its label, never more steps
 
 Launched with the Bash tool's `run_in_background`, it lets the conversation move
 on while the push runs. Two platform facts shape it — § 26 of
@@ -261,12 +262,16 @@ def prune(d):
 # ── the steps declared after a job ───────────────────────────────────────────
 
 def project_root(cwd):
-    """The checkout `cwd` is in: the nearest directory holding `.git`.
+    """The adopting project `cwd` is in: the nearest directory holding a policy,
+    stopping at the checkout's root (the directory holding `.git`).
 
     A worktree has its own copy of the committed policy, so the policy that
-    applies is the one of the checkout the job ran in."""
+    applies is the one of the checkout the job ran in; a project adopted in a
+    subdirectory of its repository has its policy there, not at the root."""
     path = os.path.realpath(cwd)
     while True:
+        if os.path.exists(os.path.join(path, ".efficiency", "policy.md")):
+            return path
         if os.path.exists(os.path.join(path, ".git")):
             return path
         parent = os.path.dirname(path)
@@ -276,9 +281,12 @@ def project_root(cwd):
 
 
 def _scalar(value):
+    """A YAML scalar: quoted up to its closing quote, or bare up to ` #`."""
     value = value.strip()
-    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-        return value[1:-1]
+    if value[:1] in ("\"", "'"):
+        end = value.find(value[0], 1)
+        if end > 0:
+            return value[1:end]
     return value.split(" #", 1)[0].strip()
 
 
@@ -319,10 +327,10 @@ def after_steps(policy_path):
             continue
         if not inside:
             continue
-        if bare.startswith("- "):
+        if bare == "-" or bare.startswith("- "):
             if item is not None:
                 steps.append(item)
-            item, bare = {}, bare[2:].strip()
+            item, bare = {}, bare[1:].strip()
         if item is None or ":" not in bare:
             continue
         key, _, value = bare.partition(":")
@@ -362,6 +370,8 @@ def follow(parent, label, command):
     in order. Returns the lines that tell the model what is left."""
     cwd = os.getcwd()
     steps, problems = after_steps(os.path.join(project_root(cwd), ".efficiency", "policy.md"))
+    if label in {step_label(s, s["when"]) for s in steps}:
+        return []   # a step the model re-ran under its own label: steps never chain
     steps = triggered(steps, label, command)
     lines = ["[efficiency] %s" % p for p in problems]
     if not steps:
@@ -401,8 +411,8 @@ def todo_text(label, records):
     items = []
     for n, r in enumerate(records, 1):
         if r.get("run"):
-            items.append("%d. run `python3 .efficiency/ship.py --label %s -- %s`"
-                         % (n, _quote(r["label"]), _quote(r["run"])))
+            items.append("%d. run `python3 .efficiency/ship.py --step %s -- %s`"
+                         % (n, r.get("id"), _quote(r["run"])))
         else:
             items.append("%d. %s — then `python3 .efficiency/ship.py --done %s`"
                          % (n, r.get("task"), r.get("id")))
@@ -526,17 +536,23 @@ def main(argv):
         return dismiss(argv[2])
     if argv[1:2] == ["--done"] and len(argv) == 3:
         return dismiss(argv[2], status="ok", ended=time.time())
-    label = "job"
+    label, after = "job", None
     args = argv[1:]
     if args[:1] == ["--label"] and len(args) >= 2:
         label, args = args[1], args[2:]
+    elif args[:1] == ["--step"] and len(args) >= 2:
+        # A step handed to the model, or a failed one it is retrying: the job
+        # takes the step's label, so its success closes it, and its `after`, so
+        # it can never trigger steps of its own.
+        step = read(os.path.join(jobs_dir(os.getcwd()), args[1] + ".json")) or {}
+        label, after, args = step.get("label") or "step", step.get("after") or args[1], args[2:]
     if args[:1] == ["--"]:
         args = args[1:]
     if not args:
         print(__doc__.strip().splitlines()[2], file=sys.stderr)
         return 2
     command = args[0] if len(args) == 1 else " ".join(_quote(a) for a in args)
-    return run(label, command)
+    return run(label, command, after=after)
 
 
 def _quote(arg):
