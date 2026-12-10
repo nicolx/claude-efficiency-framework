@@ -392,6 +392,163 @@ def queue_refusal(payload, project):
             "for the lock." % (holder.get("entry") or "a branch", base, holder.get("pid"), base))
 
 
+# ── a push that does not go through ship.py ──────────────────────────────────
+#
+# Measured 2026-12-10 (§ 30): three fresh sessions with the charter loaded and an
+# `after: when: push` step in the policy all ran `git push` directly, so the step
+# never fired — 0 of 3. The charter's instruction is read and not followed; a
+# refusal that hands over the exact command is followed. The test is on the
+# command as the shell will run it: `git push` at the start of a command, not
+# anywhere in the string, so the quoted command ship.py and integrate.py take,
+# a grep for the words, and a push inside a script all pass.
+
+SHELL_PUNCT = ";&|()\n"
+GIT_OPTS_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"}
+DRY = {"--dry-run", "-n", "--help", "-h"}
+PREFIXES = {"env", "command", "exec", "time", "nice", "nohup", "sudo"}
+
+
+def shell_tokens(command):
+    import shlex
+    lex = shlex.shlex(command, posix=True, punctuation_chars=SHELL_PUNCT)
+    lex.whitespace = " \t\r"
+    lex.whitespace_split = True
+    return list(lex)
+
+
+def git_subcommands(command, depth=0):
+    """The git subcommands this command runs, each with its arguments, as
+    [(subcommand, [args])]. Only git at a command's head counts: inside
+    `bash -c '...'` too, never inside any other quoted argument."""
+    found = []
+    tokens = shell_tokens(command)
+    head = True
+    i = 0
+    while i < len(tokens):
+        t = tokens[i]
+        if t and all(ch in SHELL_PUNCT for ch in t):
+            head, i = True, i + 1
+            continue
+        if not head:
+            i += 1
+            continue
+        if "=" in t and not t.startswith("=") and t.split("=", 1)[0].isidentifier():
+            i += 1   # VAR=value before the command
+            continue
+        name = os.path.basename(t)
+        if name in PREFIXES:
+            i += 1
+            continue
+        head = False
+        if name in ("bash", "sh", "zsh") and depth < 2:
+            j = i + 1
+            while j < len(tokens) and tokens[j].startswith("-") and "c" not in tokens[j]:
+                j += 1
+            if j + 1 < len(tokens) and tokens[j].startswith("-") and "c" in tokens[j]:
+                found += git_subcommands(tokens[j + 1], depth + 1)
+                i = j + 2
+                continue
+        if name == "git":
+            j = i + 1
+            while j < len(tokens) and tokens[j].startswith("-"):
+                j += 2 if tokens[j] in GIT_OPTS_WITH_VALUE else 1
+            if j < len(tokens):
+                args, k = [], j + 1
+                while k < len(tokens) and not all(ch in SHELL_PUNCT for ch in tokens[k]):
+                    args.append(tokens[k])
+                    k += 1
+                found.append((tokens[j], args))
+                i = k
+                continue
+        i += 1
+    return found
+
+
+def ship_policy(policy):
+    """`ship.background` from the policy frontmatter: the `background` key
+    under the top-level `ship:` block, and nowhere else."""
+    section = None
+    try:
+        with open(policy, errors="replace") as fh:
+            if fh.readline().strip() != "---":
+                return ""
+            for line in fh:
+                if line.strip() == "---":
+                    return ""
+                if not line.strip() or line.lstrip().startswith("#"):
+                    continue
+                key, _, value = line.partition(":")
+                if not line[0].isspace():
+                    section = key.strip()
+                elif section == "ship" and key.strip() == "background":
+                    return value.split(" #", 1)[0].strip().strip("\"'").lower()
+    except OSError:
+        return ""
+    return ""
+
+
+def ship_command_path(cwd, project):
+    """How the model should name ship.py from `cwd`: relatively when it sits in
+    cwd's own `.efficiency/`, which is the charter's spelling and what a
+    permission rule written for it matches; otherwise by its absolute path."""
+    if os.path.isfile(os.path.join(cwd, ".efficiency", "ship.py")):
+        return ".efficiency/ship.py"
+    path = cwd
+    while True:
+        candidate = os.path.join(path, ".efficiency", "ship.py")
+        if os.path.isfile(candidate):
+            return candidate
+        parent = os.path.dirname(path)
+        if parent == path:
+            break
+        path = parent
+    candidate = os.path.join(project, ".efficiency", "ship.py")
+    return candidate if os.path.isfile(candidate) else ".efficiency/ship.py"
+
+
+def ship_refusal(payload, project):
+    """A `git push` run directly, where the policy wants pushes shipped.
+
+    Only in a project that adopted the framework, and only when shipping in
+    the background is on (the default) or an `after:` step would be triggered
+    by this push. Anything that cannot be read leaves the push alone."""
+    if payload.get("tool_name") != "Bash":
+        return None
+    command = (payload.get("tool_input") or {}).get("command") or ""
+    if "push" not in command:
+        return None
+    policy = os.path.join(project, POLICY_FILE)
+    if not os.access(policy, os.R_OK):
+        return None   # no policy, or one this hook cannot read: nothing to enforce
+    try:
+        runs = git_subcommands(command)
+    except ValueError:
+        return None   # unbalanced quotes: the shell will refuse it anyway
+    pushes = [args for sub, args in runs if sub == "push" and not DRY.intersection(args)]
+    if not pushes:
+        return None
+    label = "commit+push" if any(sub == "commit" for sub, _ in runs) else "push"
+    sys.path.insert(0, HERE)
+    import ship
+    steps, _ = ship.after_steps(policy)
+    wanted = ship.triggered(steps, label, command)
+    background = ship_policy(policy) not in ("off", "false", "no")
+    if not background and not wanted:
+        return None
+    cwd = os.path.realpath(payload.get("cwd") or project)
+    quoted = "'" + command.replace("'", "'\\''") + "'"
+    suggestion = "python3 %s --label %s -- %s" % (ship_command_path(cwd, project), label, quoted)
+    why = ("the policy declares %d step(s) after a push, and they run only when ship.py runs the push"
+           % len(wanted)) if wanted else ("the policy ships in the background, and a push run "
+                                          "directly neither frees the conversation nor is recorded")
+    return ("Not run: this pushes directly, and %s. Run the same command through ship.py:\n\n"
+            "    %s\n\n"
+            "with the Bash tool's `run_in_background` — or in the foreground for a critical-tier "
+            "task, for anything the policy lists under `ship.foreground`, or when what you do next "
+            "depends on the outcome. Steps it hands back are part of the job: do them, and close a "
+            "task step with the `--done` command given." % (why, suggestion))
+
+
 def equip_subagent_worktree(payload, project):
     """Put ship.py into a subagent's own worktree, which SessionStart never sees.
 
@@ -443,6 +600,15 @@ def main():
         refuse(reason)
 
     reason = queue_refusal(payload, project)
+    if reason:
+        refuse(reason)
+
+    # Before the allow: a push this hook would let through unasked is still
+    # one that skips the steps the policy declared after it.
+    try:
+        reason = ship_refusal(payload, project)
+    except Exception:
+        reason = None   # rule 2: a defect here lets the push through, and the allow still runs
     if reason:
         refuse(reason)
 

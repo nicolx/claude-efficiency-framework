@@ -426,7 +426,155 @@ def case_after_policy_in_subdirectory():
     r.done()
 
 
-CASES = [case_after_parser, case_after_rerun_does_not_chain, case_after_prompt_before_notification,
+PRETOOL = os.path.join(HERE, "autopilot-pretool.py")
+AFTER_PUSH = 'after:\n  - when: push\n    task: "Note it"\n'
+
+
+def pretool(r, command, cwd=None, mode="default"):
+    """The PreToolUse hook on a Bash call, as Claude Code invokes it: its decision, or None."""
+    payload = {"hook_event_name": "PreToolUse", "session_id": "s", "tool_name": "Bash",
+               "tool_input": {"command": command}, "cwd": cwd or r.dir, "permission_mode": mode}
+    done = subprocess.run([sys.executable, PRETOOL], input=json.dumps(payload), capture_output=True,
+                          text=True, env=r.env, timeout=30)
+    try:
+        out = json.loads(done.stdout)["hookSpecificOutput"]
+        return out["permissionDecision"], out.get("permissionDecisionReason", "")
+    except (ValueError, KeyError):
+        return None, done.stdout + done.stderr
+
+
+def ship_policy_repo(ship_block="ship:\n  background: on\n", after=""):
+    return Repo(after=ship_block + after)
+
+
+def case_direct_push_is_routed_to_ship():
+    r = ship_policy_repo()
+    decision, reason = pretool(r, "git push origin main")
+    check("a direct `git push` is denied where the policy ships in the background",
+          decision == "deny", "decision=%r reason=%r" % (decision, reason))
+    check("the refusal gives the ship.py command with the original one inside it",
+          "python3 .efficiency/ship.py --label push -- 'git push origin main'" in reason
+          and "run_in_background" in reason and "ship.foreground" in reason, reason)
+    decision, reason = pretool(r, "git add -A && git commit -m 'it'\"'\"'s done' && git push")
+    check("a commit and push together is denied with the label commit+push, quoting intact",
+          decision == "deny" and "--label commit+push -- 'git add -A && git commit -m '\\''it'\\''"
+          in reason, reason)
+    for command in ("cd sub && git push", "(git fetch; git push)", "FOO=1 git -C . push origin HEAD",
+                    "bash -c 'git push origin HEAD'", "echo hi\ngit push",
+                    "env GIT_TRACE=1 git push"):
+        decision, reason = pretool(r, command)
+        check("a push as a command is recognised: %r" % command, decision == "deny", reason)
+    r.done()
+
+
+def case_deny_beats_auto_allow():
+    r = ship_policy_repo()
+    decision, _ = pretool(r, "git status")
+    allowed = decision == "allow"
+    decision, _ = pretool(r, "git push")
+    check("the refusal wins over the allow the same hook gives safe Bash commands",
+          allowed and decision == "deny", "status allowed=%r push=%r" % (allowed, decision))
+    r.done()
+
+
+def case_shipped_and_mentioned_pushes_pass():
+    r = ship_policy_repo(after=AFTER_PUSH)
+    for command in ("python3 .efficiency/ship.py --label push -- 'git push origin HEAD'",
+                    "python3 .efficiency/ship.py --step 20261210-000000-abcd 'git push'",
+                    "python3 .efficiency/ship.py --label push -- git push origin HEAD",
+                    "python3 .efficiency/integrate.py exclusive --label release -- 'git push --tags'",
+                    'grep "git push" README.md', "bash scripts/release.sh", "echo git push",
+                    "git push --dry-run origin main", "git log --grep push"):
+        decision, reason = pretool(r, command)
+        check("not a direct push, passes: %r" % command, decision != "deny", reason)
+    r.done()
+
+
+def case_push_passes_when_nothing_wants_it_shipped():
+    r = ship_policy_repo(ship_block="ship:\n  background: off\n")
+    decision, reason = pretool(r, "git push origin main")
+    check("with ship.background off and no after: step, a push passes",
+          decision != "deny", reason)
+    r.done()
+    r = ship_policy_repo(ship_block="ship:\n  background: off\n",
+                         after='after:\n  - when: deploy\n    task: "Tidy"\n')
+    decision, reason = pretool(r, "git push origin main")
+    check("an after: step for another label does not catch a push",
+          decision != "deny", reason)
+    r.done()
+    r = ship_policy_repo(ship_block="ship:\n  background: off\n", after=AFTER_PUSH)
+    decision, reason = pretool(r, "git push origin main")
+    check("with ship.background off, an after: step on push still routes it",
+          decision == "deny" and "1 step(s) after a push" in reason, reason)
+    r.done()
+    r = ship_policy_repo(ship_block="ship:\n  background: off\n",
+                         after='after:\n  - when: deploy\n    match: "origin prod"\n    run: "true"\n')
+    decision, reason = pretool(r, "git push origin prod")
+    check("an after: step whose match: is in the command routes it",
+          decision == "deny", reason)
+    r.done()
+    r = Repo(after="lanes:\n  background: off\nship:\n  background: on\n")
+    decision, reason = pretool(r, "git push")
+    check("only ship.background counts, not a `background:` key of another block",
+          decision == "deny", reason)
+    r.done()
+
+
+def case_push_passes_without_a_readable_policy():
+    r = Repo(policy=False)
+    decision, reason = pretool(r, "git push origin main")
+    check("without a policy a push passes", decision != "deny", reason)
+    r.done()
+    r = ship_policy_repo()
+    path = os.path.join(r.dir, ".efficiency", "policy.md")
+    os.chmod(path, 0)
+    decision, reason = pretool(r, "git push origin main")
+    os.chmod(path, 0o644)
+    check("with an unreadable policy a push passes", decision != "deny", reason)
+    r.done()
+    r = ship_policy_repo()
+    decision, reason = pretool(r, "git push 'unbalanced")
+    check("a command that does not parse passes", decision != "deny", reason)
+    r.done()
+
+
+def case_refusal_names_a_ship_py_that_exists():
+    r = ship_policy_repo()
+    sub = os.path.join(r.dir, "app")
+    os.makedirs(sub)
+    shipped = os.path.join(r.dir, ".efficiency", "ship.py")
+    shutil.copy(SHIP, shipped)
+    decision, reason = pretool(r, "git push", cwd=sub)
+    check("from a subdirectory the refusal names ship.py by its absolute path",
+          decision == "deny" and "python3 %s --label push" % os.path.realpath(shipped) in reason,
+          reason)
+    wt = os.path.join(r.dir, ".claude", "worktrees", "agent-x")
+    r.git("worktree", "add", "-q", wt, "-b", "agent-x")
+    payload_env = dict(r.env)
+    payload = {"hook_event_name": "PreToolUse", "session_id": "s", "tool_name": "Bash",
+               "tool_input": {"command": "git push"}, "cwd": wt, "agent_id": "x",
+               "permission_mode": "default"}
+    done = subprocess.run([sys.executable, PRETOOL], input=json.dumps(payload), capture_output=True,
+                          text=True, env=payload_env, timeout=30)
+    check("in a subagent's worktree ship.py is put in place and named relatively",
+          os.path.isfile(os.path.join(wt, ".efficiency", "ship.py"))
+          and "python3 .efficiency/ship.py --label push" in done.stdout, done.stdout)
+    r.done()
+
+
+def case_combined_label_triggers_its_parts():
+    r = Repo(after=AFTER_PUSH)
+    r.ship("true", label="commit+push")
+    check("a commit+push job fires a `when: push` step",
+          len(ship.open_todos(r.records())) == 1, "records=%r" % r.records())
+    r.done()
+
+
+CASES = [case_direct_push_is_routed_to_ship, case_deny_beats_auto_allow,
+         case_shipped_and_mentioned_pushes_pass, case_push_passes_when_nothing_wants_it_shipped,
+         case_push_passes_without_a_readable_policy, case_refusal_names_a_ship_py_that_exists,
+         case_combined_label_triggers_its_parts,
+         case_after_parser, case_after_rerun_does_not_chain, case_after_prompt_before_notification,
          case_after_policy_in_subdirectory, case_after_run_step, case_after_not_on_failure, case_after_success_not_swallowed,
          case_after_failed_step, case_after_match_on_command, case_after_steps_do_not_chain,
          case_after_unheard_and_malformed,

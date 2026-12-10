@@ -15,6 +15,33 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.31.0] — 2026-12-10
+
+### Added — a direct push is refused towards ship.py
+
+- `hooks/autopilot-pretool.py` denies a Bash call that runs `git push` itself, in a project that
+  adopted the framework, when `ship.background` is on (the default) or an `after:` step would fire
+  for that push. The reason gives the exact command to run instead, the original inside it:
+  `python3 .efficiency/ship.py --label push -- '<command>'`, or `--label commit+push` when the call
+  also commits, and restates when to run it in the foreground. The deny is decided before the
+  auto-allow the same hook grants safe commands.
+- Only `git` at the head of a command counts — after `&&`, `;`, `|`, `(`, a newline, `VAR=` or
+  `env`, and inside `bash -c`. The command ship.py and integrate.py take quoted, a `grep "git push"`,
+  a push inside a script, `--dry-run` and `--help` all pass. So does everything when the policy is
+  missing or unreadable, or the command does not parse (rule 2).
+- The suggested path is `.efficiency/ship.py` where that exists in the call's own directory — a
+  subagent's worktree gets one on its first call — and the absolute path from a subdirectory.
+- Measured in § 30 with the new `scripts/probes/ship-adoption.sh`: fresh sessions shipped the push
+  and closed its `after:` step **0 of 3** on 0.30.0, **3 of 3** with this.
+
+### Fixed
+
+- `hooks/ship.py`: a label joined with `+` matches `after:` steps by each of its parts, so a
+  `commit+push` job fires a `when: push` step. It matched the whole label only, and the label the
+  module's own docstring recommends fired nothing.
+- `scripts/lib/check-paths.py` keeps a glob such as `hooks/selftest*.py` whole and skips it as a
+  placeholder. It cut the match at `*` and failed the gate on the truncated stem, a path nobody wrote.
+
 ## [0.30.0] — 2026-12-10
 
 ### Changed — a release installs only what a consumer loads

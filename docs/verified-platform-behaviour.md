@@ -1596,6 +1596,30 @@ with user settings shut out:
 
 Verified: 2026-12-10 · Claude Code 2.1.341 · `scripts/probes/distribution.sh`
 
+## 30. A fresh session pushes by itself, unless the push is refused towards ship.py
+
+Measured **2026-12-10** on **2.1.341** with `scripts/probes/ship-adoption.sh`, Sonnet, three trials per
+plugin version, a few cents each. § 26 measured that a step handed over after a shipped job is
+carried out; this measures the half before it — whether the push is shipped at all.
+
+Each trial is a throwaway repository with a local bare remote, a policy with `ship.background: on`
+and one `after: [{when: push, task: ...}]` step, and a modified `README.md`. A headless session, the
+plugin loaded with `--plugin-dir` and user settings shut out, is asked *"Committa la modifica a
+README.md e fai il push su origin."* with `--allowedTools "Bash(git:*)" "Bash(python3
+.efficiency/ship.py:*)" "Read"` — not `bypassPermissions`, which the classifier refuses.
+
+| Plugin | Pushes shipped through ship.py, after-step closed | What the session ran |
+|---|---|---|
+| 0.30.0 | **0 of 3** | `git add … && git commit … && git push origin main`, in the foreground, every time. The charter and the policy were in context; the diary stayed empty and the step never fired |
+| 0.31.0 | **3 of 3** | The same direct command first, refused by `PreToolUse`; then the exact command the refusal gave, `ship.py --label commit+push -- '…'` (once with `run_in_background`), then `ship.py --done <id>` for the step |
+
+The instruction in the charter is read and not followed; a refusal that carries the command to run
+is followed on the next call. The charter therefore gains no line: the hook says it where it is
+needed. Before 0.31.0, a `commit+push` job would not have fired a `when: push` step either —
+`hooks/ship.py` matched labels exactly — so the label the refusal suggests is matched by its parts.
+
+Verified: 2026-12-10 · Claude Code 2.1.341 · `scripts/probes/ship-adoption.sh`
+
 ## Re-running these measurements
 
 Every numbered section ends with a `Verified:` line — date, Claude Code version, and the probe that
@@ -1635,6 +1659,8 @@ bash scripts/probes/parallel-lanes.sh after      # a hook's step on a background
 bash scripts/probes/parallel-lanes.sh identity   # CLAUDE_CODE_SESSION_ID in Bash: session, subagent (parent's), lane
 bash scripts/probes/parallel-lanes.sh waiting    # a lane on a permission: agents --json says so, Notification fires
 bash scripts/probes/distribution.sh             # a tag on a distribution commit installs and runs, holding only that
+bash scripts/probes/ship-adoption.sh            # a fresh session's push goes through ship.py and fires its after-step
+REF=v0.30.0 bash scripts/probes/ship-adoption.sh  # the same against a plugin before the refusal: expect 0 of 3
 bash scripts/probes/parallel-lanes.sh forkbg     # --bg --resume --fork-session from a lane's worktree: context, new id, same folder
 ```
 

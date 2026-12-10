@@ -3206,9 +3206,10 @@ def _():
 @case("auto-allow: an unsafe command gets silence, never a decision")
 def _():
     # Silence is what leaves the platform's own prompt in charge. A deny here
-    # would block the developer's yes as well.
+    # would block the developer's yes as well. Not a push: a direct push is
+    # refused towards ship.py (selftest_ship.py), which still asks for a forced one.
     p = Project(run_file=False).write_policy()
-    code, out = p.invoke_pretool(command="git push --force", mode="default")
+    code, out = p.invoke_pretool(command="git reset --hard HEAD~1", mode="default")
     check("auto-allow: an unsafe command gets silence, never a decision",
           code == 0 and out == {}, "code=%s out=%s" % (code, out))
     return p

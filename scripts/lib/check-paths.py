@@ -14,7 +14,9 @@ import os
 import re
 import sys
 
-PATTERN = re.compile(r"(?<![\w/.-])(?:hooks|skills|agents|templates|scripts|docs)/[\w./-]+")
+# `*` is taken into the match so a glob stays whole and is skipped as a
+# placeholder: stopping at it turned `hooks/selftest*.py` into `hooks/selftest`.
+PATTERN = re.compile(r"(?<![\w/.-])(?:hooks|skills|agents|templates|scripts|docs)/[\w./*-]+")
 PLACEHOLDER = set("<>*$")
 
 # The most load-bearing references are the ones a consuming session resolves at

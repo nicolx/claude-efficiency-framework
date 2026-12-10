@@ -350,9 +350,11 @@ def triggered(steps, label, command):
     """The steps a job with this label and command triggers, in declared order.
 
     The label is the model's choice, so `match` is the safety net for a deploy
-    launched under the wrong one."""
+    launched under the wrong one. A label joined with `+`, like `commit+push`,
+    is each of its parts: `when: push` fires on it."""
+    parts = set(label.split("+"))
     return [s for s in steps
-            if s["when"] == label or (s.get("match") and s["match"] in command)]
+            if s["when"] in parts or (s.get("match") and s["match"] in command)]
 
 
 def step_label(step, label):
