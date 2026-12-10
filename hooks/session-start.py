@@ -211,7 +211,7 @@ def isolation_line(project, plugin_root):
     try:
         sys.path.insert(0, os.path.join(plugin_root, "hooks"))
         import lanes
-        if not lanes.isolation_on(project) or not lanes.in_main_checkout(project):
+        if not lanes.in_main_checkout(project) or not lanes.isolation_in_force(project):
             return ""
         return "# Work in a worktree of your own\n\n%s\n\n---\n\n" % lanes.isolation_text(project)
     except Exception:

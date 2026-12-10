@@ -27,7 +27,9 @@ while this section has content, so it can never again describe work consumers al
 - `SessionStart` tells such a session to call `EnterWorktree` first, near the top of the injection.
   `PreToolUse` refuses an `Edit`/`Write` to a tracked or trackable file of the main checkout, the
   run file included, and `git commit` run there, with the same steps. Told alone, 2 of 3 sessions
-  moved; refused, 3 of 3.
+  moved; refused, 3 of 3. A moved session writing back into the main checkout by an absolute path
+  is refused too, and told the same file's path in its worktree. Nothing is refused until
+  `.efficiency/policy.md` is committed, so `/efficiency:init` can write a project's files.
 - On a moved session's first tool call in its worktree, `PreToolUse` brings the branch up to the
   local base (`EnterWorktree` cuts it from `origin/main`, without unpushed commits; only a branch
   with no work of its own, on a clean tree, is fast-forwarded), copies `ship.py`, `lanes.py` and
@@ -44,7 +46,9 @@ while this section has content, so it can never again describe work consumers al
 
 - **A moved session's autopilot judged the wrong tree.** After `EnterWorktree`, `CLAUDE_PROJECT_DIR`
   stays on the main checkout (§ 31), so the `Stop` and `PreToolUse` hooks read the main checkout's
-  run file and ran the gate there. They now resolve the session to its worktree, as for a lane.
+  run file and ran the gate there. They now resolve the session to its worktree, as for a lane —
+  and its subagents with it, through the move recorded on the session's first call there, so the
+  spend ceiling still holds inside them. A lane's worktree is never taken for a moved session's.
 
 ## [0.31.0] — 2026-12-10
 

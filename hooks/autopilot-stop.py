@@ -1032,7 +1032,7 @@ def session_worktree(payload, project):
     try:
         sys.path.insert(0, HERE)
         import lanes
-        return lanes.session_worktree(payload.get("cwd") or "", project)
+        return lanes.moved_session_worktree(payload, project)
     except Exception:
         return None
 

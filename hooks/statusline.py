@@ -284,7 +284,7 @@ def lanes_line(project, cols, warn, dim, off):
                                 cols), off)
 
 
-def shared_checkout_line(project, cols, warn, dim, off):
+def shared_checkout_line(payload, project, cols, warn, dim, off):
     """Red when the main checkout holds changes while other sessions are in it.
 
     That is the state in which commits mix and the integration queue pauses
@@ -295,9 +295,10 @@ def shared_checkout_line(project, cols, warn, dim, off):
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import lanes
         main = lanes.main_checkout(project)
-        if not lanes.isolation_on(main):
+        if not lanes.isolation_in_force(main):
             return ""
-        others = lanes.live_sessions(main, exclude=os.environ.get("CLAUDE_CODE_SESSION_ID", ""))
+        me = payload.get("session_id") or os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+        others = lanes.live_sessions(main, exclude=me)
         if not others:
             return ""
         cache = os.path.join(lanes.common_dir(main) or "", "efficiency", "main-dirty.json")
@@ -370,7 +371,7 @@ def main():
     if line:
         print(line)
 
-    line = shared_checkout_line(project, cols, warn, dim, off)
+    line = shared_checkout_line(payload, project, cols, warn, dim, off)
     if line:
         print(line)
 

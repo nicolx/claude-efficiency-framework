@@ -146,6 +146,8 @@ lanes:
   # one checkout mix each other's changes into their commits. A file edit or a
   # `git commit` in the main checkout is refused with the steps. A branch that
   # touches a critical path waits for your approval, as a critical lane does.
+  # Nothing is refused until this file is committed. Only you can turn it off:
+  # this file is in the main checkout, which a session may not edit.
   # off: every session works in the main checkout, as before.
   isolate_sessions: on
   # A lane runs unattended, so a permission prompt is dead time nobody sees

@@ -108,9 +108,62 @@ def session_worktree(cwd, project):
     return None
 
 
+def moves_dir(project):
+    common = common_dir(project)
+    return os.path.join(common, "efficiency", "sessions") if common else None
+
+
+def remember_move(session_id, wt, project):
+    """Record that `session_id` works in `wt`, so its subagents — whose cwd is
+    their own worktree, or none — resolve to it too."""
+    d = moves_dir(project)
+    if not d or not session_id or "/" in session_id:
+        return
+    path = os.path.join(d, session_id + ".json")
+    if (read(path) or {}).get("worktree") == wt:
+        return
+    try:
+        os.makedirs(d, exist_ok=True)
+        write(path, {"worktree": wt, "t": time.time()})
+    except OSError:
+        pass
+
+
+def is_lane_worktree(wt, project):
+    """A lane's worktree is governed by the lane (CLAUDE_PROJECT_DIR is set to
+    it, § 26), never by a session that happens to have a cwd there."""
+    return any(os.path.realpath(r.get("worktree") or "") == wt for r in records(project))
+
+
+def moved_session_worktree(payload, project):
+    """The worktree a session moved itself into, for its own calls and its
+    subagents'. Its own first call there records the move; until then, and for
+    a lane's worktree, nothing."""
+    d = moves_dir(project)
+    sid = payload.get("session_id") or ""
+    if d and sid and "/" not in sid:
+        wt = (read(os.path.join(d, sid + ".json")) or {}).get("worktree")
+        if wt and os.path.isdir(wt):
+            return wt
+    if payload.get("agent_id"):
+        return None
+    wt = session_worktree(payload.get("cwd") or "", project)
+    if not wt or is_lane_worktree(wt, project):
+        return None
+    return wt
+
+
 def isolation_on(project):
     """`lanes.isolate_sessions` in the policy: on unless it says off."""
     return (policy_value(project, "isolate_sessions") or "on").lower() not in ("off", "false", "no")
+
+
+def isolation_in_force(main):
+    """Adopted, committed, and not switched off. A policy that is not yet in
+    HEAD belongs to a project being set up, whose files must be writable."""
+    if not os.path.isfile(os.path.join(main, POLICY)) or not isolation_on(main):
+        return False
+    return git("ls-files", "--error-unmatch", "--", POLICY, cwd=main)[0] == 0
 
 
 def toplevel(cwd):
@@ -184,7 +237,12 @@ def tier_patterns(project, tier):
                 if indent == 0:
                     section, inside = body.split(":", 1)[0].strip(), False
                 elif section == "tiers" and not body.lstrip().startswith("-"):
-                    inside = body.strip().rstrip(":").strip() == tier
+                    key, _, rest = body.strip().partition(":")
+                    inside = key.strip() == tier
+                    rest = rest.strip()
+                    if inside and rest.startswith("["):   # critical: ["a/**", "b"]
+                        found += [x.strip().strip("\"'") for x in rest.strip("[]").split(",")]
+                        inside = False
                 elif section == "tiers" and inside:
                     found.append(body.lstrip()[1:].strip().strip("\"'"))
     except OSError:

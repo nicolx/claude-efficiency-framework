@@ -399,10 +399,6 @@ def case_main_checkout_edits_are_refused():
     check("a command that only names `git commit` is not", deny != "deny")
     r.done()
 
-    r = Repo(policy_extra="  isolate_sessions: off\n")
-    deny, _ = pretool(r, "Write", {"file_path": os.path.join(r.dir, "new.py")})
-    check("isolate_sessions: off leaves the main checkout open", deny != "deny")
-    r.done()
 
 
 def case_session_start_says_it_in_the_main_checkout_only():
@@ -554,13 +550,130 @@ def case_status_line_marks_a_shared_dirty_checkout():
     r.done()
 
 
+def case_review_findings_stay_fixed():
+    r = Repo(policy_extra="tiers:\n  critical: [\"core/**\", \"**/security/**\"]\n")
+    open(os.path.join(r.dir, "app.py"), "w").write("x = 1\n")
+    commit_all(r, "init")
+    wt = os.path.join(r.dir, ".claude", "worktrees", "feat")
+    r.git("worktree", "add", "-q", wt, "-b", "worktree-feat")
+    # A: back into the main checkout by an absolute path, after the move
+    deny, out = pretool(r, "Edit", {"file_path": os.path.join(r.dir, "app.py")}, cwd=wt)
+    check("a moved session editing the main checkout by absolute path is refused, pointed home",
+          deny == "deny" and os.path.join(wt, "app.py") in out, out)
+    # B: a commit on its own line, or indented
+    for cmd in ("git add -A\ngit commit -m x", "  git commit -m x", "cd . &&\n  git commit -m x"):
+        deny, _ = pretool(r, "Bash", {"command": cmd})
+        check("`git commit` is refused however the command is laid out: %r" % cmd, deny == "deny")
+    # MultiEdit and NotebookEdit are edit tools too
+    for tool, key in (("MultiEdit", "file_path"), ("NotebookEdit", "notebook_path")):
+        deny, _ = pretool(r, tool, {key: os.path.join(r.dir, "app.py")})
+        check("%s in the main checkout is refused" % tool, deny == "deny")
+    # C: a subagent of a moved session resolves to the session's worktree
+    pretool(r, "Bash", {"command": "ls"}, cwd=wt)   # the session's first call there records the move
+    agent_wt = os.path.join(r.dir, ".claude", "worktrees", "agent-a9")
+    r.git("worktree", "add", "-q", agent_wt, "-b", "agent-a9")
+    sys.path.insert(0, HERE)
+    import lanes
+    got = lanes.moved_session_worktree({"session_id": "S", "agent_id": "a9", "cwd": agent_wt}, r.dir)
+    check("a moved session's subagent is governed by the session's worktree",
+          got == os.path.realpath(wt), got)
+    # F: a lane's worktree is never a moved session's
+    r.open_lane("gamma")
+    lane_wt = os.path.realpath(os.path.join(r.dir, ".claude", "worktrees", "gamma"))
+    got = lanes.moved_session_worktree({"session_id": "OTHER", "cwd": lane_wt}, r.dir)
+    check("a session whose cwd is a lane's worktree is not resolved to it", got is None, got)
+    # D: the one-line list form of a tier
+    wt2 = os.path.join(r.dir, ".claude", "worktrees", "sec")
+    r.git("worktree", "add", "-q", wt2, "-b", "worktree-sec")
+    os.makedirs(os.path.join(wt2, "api", "security"))
+    open(os.path.join(wt2, "api", "security", "auth.py"), "w").write("x\n")
+    commit_all(r, "sec", cwd=wt2)
+    code, out = r.lanes("integrate", "--no-run", cwd=wt2)
+    check("a one-line `critical: [...]` list still holds a critical branch", "waits for approval" in out, out)
+    r.done()
+
+
+def case_isolation_waits_for_a_committed_policy():
+    r = Repo()
+    r.git("rm", "-q", "--cached", ".efficiency/policy.md")
+    r.git("commit", "-qm", "as before /efficiency:init")
+    deny, _ = pretool(r, "Write", {"file_path": os.path.join(r.dir, ".gitignore")})
+    check("a project being adopted (policy not committed) is never refused", deny != "deny")
+    commit_all(r, "adopt")
+    deny, _ = pretool(r, "Write", {"file_path": os.path.join(r.dir, ".gitignore")})
+    check("once the policy is committed, it is", deny == "deny")
+    r.done()
+
+    r = Repo(policy_extra="  isolate_sessions: off\n")
+    commit_all(r, "adopt")
+    deny, _ = pretool(r, "Write", {"file_path": os.path.join(r.dir, "new.py")})
+    check("isolate_sessions: off, committed, leaves the main checkout open", deny != "deny")
+    env = dict(r.env, EFFICIENCY_SHIP_DIR=os.path.join(r.root, "j"))
+    p = subprocess.run([sys.executable, SESSION_START], input=json.dumps({"cwd": r.dir}),
+                       capture_output=True, text=True, env=env, timeout=60)
+    check("and the session is not told to move", "Work in a worktree of your own" not in p.stdout)
+    r.done()
+
+
+def case_catch_up_leaves_a_dirty_tree_alone():
+    r = Repo()
+    open(os.path.join(r.dir, "a.txt"), "w").write("a\n")
+    commit_all(r, "one")
+    old = r.git("rev-parse", "HEAD").stdout.strip()
+    open(os.path.join(r.dir, "b.txt"), "w").write("b\n")
+    commit_all(r, "two")
+    wt = os.path.join(r.dir, ".claude", "worktrees", "feat")
+    r.git("worktree", "add", "-q", wt, "-b", "worktree-feat", old)
+    open(os.path.join(wt, "a.txt"), "w").write("changed\n")
+    pretool(r, "Bash", {"command": "ls"}, cwd=wt)
+    check("a moved session's worktree with uncommitted changes is not moved",
+          r.git("rev-parse", "HEAD", cwd=wt).stdout.strip() == old
+          and open(os.path.join(wt, "a.txt")).read() == "changed\n")
+    r.done()
+
+
+def case_status_line_red_only_when_it_should():
+    r = Repo()
+    commit_all(r, "init")
+    sessions = os.path.join(r.root, "sessions")
+    os.makedirs(sessions)
+    r.env["EFFICIENCY_SESSIONS_DIR"] = sessions
+    common = r.git("rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
+    cache = os.path.join(common, "efficiency", "main-dirty.json")
+
+    def session(sid, cwd, pid):
+        json.dump({"pid": pid, "sessionId": sid, "cwd": cwd, "kind": "interactive"},
+                  open(os.path.join(sessions, "%s.json" % sid), "w"))
+
+    def line(me):
+        if os.path.exists(cache):
+            os.remove(cache)
+        env = dict(r.env)
+        env.pop("CLAUDE_CODE_SESSION_ID", None)
+        return subprocess.run([sys.executable, STATUSLINE],
+                              input=json.dumps({"cwd": r.dir, "session_id": me}),
+                              capture_output=True, text=True, env=env, timeout=30).stdout
+    session("ME", r.dir, os.getppid())
+    session("OTHER", os.path.join(r.dir, ".claude", "worktrees", "x"), os.getppid())
+    open(os.path.join(r.dir, "wip.py"), "w").write("x\n")
+    check("its own session file, from the payload's session_id, does not count as another",
+          "🔴 main checkout" not in line("ME"))
+    session("THIRD", r.dir, os.getppid())
+    os.remove(os.path.join(r.dir, "wip.py"))
+    check("another session there but a clean main checkout: no red line",
+          "🔴 main checkout" not in line("ME"))
+    r.done()
+
+
 CASES = [case_open, case_waiting_and_status_line, case_close, case_abandon, case_git_hook,
          case_git_hook_respects_others, case_hook_refresh, case_subagent_worktree_is_equipped,
          case_worktree_setup, case_main_checkout_edits_are_refused,
          case_session_start_says_it_in_the_main_checkout_only,
          case_moved_session_is_equipped_and_caught_up, case_moved_session_runs_its_own_gate,
          case_moved_session_integrates_its_branch, case_queue_hands_a_session_branch_back,
-         case_status_line_marks_a_shared_dirty_checkout]
+         case_status_line_marks_a_shared_dirty_checkout, case_review_findings_stay_fixed,
+         case_isolation_waits_for_a_committed_policy, case_catch_up_leaves_a_dirty_tree_alone,
+         case_status_line_red_only_when_it_should]
 
 
 def run():

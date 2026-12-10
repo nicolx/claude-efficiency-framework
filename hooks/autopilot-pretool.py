@@ -551,7 +551,8 @@ def ship_refusal(payload, project):
 
 
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
-COMMIT = re.compile(r"(?:^|[;&|(]\s*)(?:\w+=\S*\s+)*git(?:\s+-[Cc]\s+\S+|\s+--?[\w-]+(?:=\S+)?)*\s+commit\b")
+COMMIT = re.compile(r"(?:^|[;&|(\n])\s*(?:\w+=\S*\s+)*git(?:\s+-[Cc]\s+\S+|\s+--?[\w-]+(?:=\S+)?)*"
+                    r"\s+commit\b", re.MULTILINE)
 
 
 def isolation_refusal(payload, project):
@@ -565,18 +566,17 @@ def isolation_refusal(payload, project):
     checkout, and `git commit` run there. A file git ignores cannot mix into
     anyone's commit, except the run file, which must live with the session that
     arms it. Paths outside the checkout, and worktrees under it, are not its
-    business."""
+    business. Nothing is refused until the policy is committed: a project
+    being adopted (/efficiency:init writing its files) is not yet governed."""
     tool = payload.get("tool_name")
     if tool not in EDIT_TOOLS and tool != "Bash":
         return None
     cwd = payload.get("cwd") or project
-    if session_worktree_of(payload, project):
-        return None
     sys.path.insert(0, HERE)
     import lanes
-    if not os.path.isfile(os.path.join(project, POLICY_FILE)) or not lanes.isolation_on(project):
-        return None
     main = os.path.realpath(lanes.main_checkout(project))
+    if not lanes.isolation_in_force(main):
+        return None
     if tool == "Bash":
         if not COMMIT.search((payload.get("tool_input") or {}).get("command") or ""):
             return None
@@ -598,17 +598,21 @@ def isolation_refusal(payload, project):
                 lanes.git("check-ignore", "-q", "--", rel, cwd=main)[0] == 0:
             return None
         what = "Not written"
-    return "%s. %s" % (what, lanes.isolation_text(project))
+        moved = session_worktree_of(payload, project)
+        if moved:
+            # Already in a worktree, writing back into the main checkout by an
+            # absolute path remembered from before the move.
+            return ("Not written: %s is in the main checkout, and this session works in %s. "
+                    "Edit %s instead." % (target, moved, os.path.join(moved, rel)))
+    return "%s. %s" % (what, lanes.isolation_text(main))
 
 
 def session_worktree_of(payload, project):
-    """The worktree this session moved into, if it did (§ 31). Not a subagent's:
-    a subagent's spend and run belong to the session that started it."""
-    if payload.get("agent_id"):
-        return None
+    """The worktree this session moved into, if it did (§ 31), for the session
+    and for its subagents alike: their spend and run belong to it."""
     sys.path.insert(0, HERE)
     import lanes
-    return lanes.session_worktree(payload.get("cwd") or "", project)
+    return lanes.moved_session_worktree(payload, project)
 
 
 def equip_subagent_worktree(payload, project):
@@ -629,8 +633,13 @@ def equip_subagent_worktree(payload, project):
         # of its own (§ 31), which SessionStart never sees either. On the first
         # call there, its branch is brought up to the local base and the
         # policy's worktree_setup starts, as for a lane.
-        own = session_worktree_of(payload, project)
-        if not own or os.path.exists(os.path.join(own, ".efficiency", "lanes.py")):
+        sys.path.insert(0, HERE)
+        import lanes
+        own = lanes.session_worktree(cwd, project)
+        if not own or lanes.is_lane_worktree(own, project):
+            return
+        lanes.remember_move(payload.get("session_id"), own, project)
+        if os.path.exists(os.path.join(own, ".efficiency", "lanes.py")):
             return
         if not os.path.exists(os.path.join(project, ".efficiency", "policy.md")):
             return
@@ -671,16 +680,20 @@ def main():
     project = os.path.realpath(project)
     equip_subagent_worktree(payload, project)
 
-    reason = isolation_refusal(payload, project)
-    if reason:
-        refuse(reason)
-
     # A session that moved into a worktree is governed from there: its run file
     # and its ceiling live with it, as a lane's do (§ 31).
+    main_project = project
     project = session_worktree_of(payload, project) or project
 
     # The ceiling first: a command safe enough to run unasked is still spend.
     reason = ceiling_refusal(payload, project)
+    if reason:
+        refuse(reason)
+
+    try:
+        reason = isolation_refusal(payload, main_project)
+    except Exception:
+        reason = None   # never fatal for its own defects
     if reason:
         refuse(reason)
 
