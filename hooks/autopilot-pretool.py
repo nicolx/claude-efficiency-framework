@@ -216,6 +216,10 @@ def ceiling_refusal(payload, project):
         return None
 
     priv = stop.Private(os.path.join(project, STATE_FILE))
+    if stop.bystander(priv, stop.fingerprint(run), payload.get("session_id") or ""):
+        # Another session's run. Its ceiling is measured on its transcript, and
+        # this session's calls are neither part of it nor bounded by it.
+        return None
     if priv.get("blocked"):
         # Already stopped. The developer may well be driving by hand now, and
         # refusing their tool calls would be this hook enforcing a verdict that

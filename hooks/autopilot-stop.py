@@ -322,7 +322,9 @@ class Private:
             "supervisor", "base_head", "seen_states", "progress_open_sig",
             "progress_at", "progress_since_checkpoint", "barren_checkpoints",
             "checkpoints", "supervisor_window_micro", "supervisor_spend_micro",
-            "continuations_tranche")
+            "continuations_tranche",
+            # the session the run belongs to — see "whose run it is"
+            "owner")
 
     def __init__(self, path):
         self.path = path
@@ -407,6 +409,44 @@ def fingerprint(run, legacy=False):
 def known_run(priv, run):
     """Has the hook already captured this run, under either fingerprint rule?"""
     return priv.get("fingerprint") in (fingerprint(run), fingerprint(run, legacy=True))
+
+
+# ── whose run it is ──────────────────────────────────────────────────────────
+#
+# A run file lives in a directory, and every session opened in that directory
+# fires this hook. Until 0.34 any of them was driven by it: a second session
+# opened for a read-only question was told, turn after turn, to repair the gate
+# and carry on someone else's tasks, and every refusal spent the real run's
+# continuations and measured spend from the wrong transcript. So a run has an
+# owner, a `session_id` (§ 32: stable across --resume, new on --fork-session,
+# the parent's on a subagent's calls), kept in the private state as
+# {"session": id, "fingerprint": fp or None}.
+#
+#   * autopilot-pretool.py claims it for the session that Writes or Edits the
+#     run file — arming, re-planning, or resuming it from another session — with
+#     fingerprint None: "being written, not yet seen".
+#   * The first Stop of the owner stamps the fingerprint it sees.
+#   * A run with no owner, or whose task list changed under a stamped owner with
+#     no tool claim (a run file written by a shell command), goes to the first
+#     session that ends a turn on it: the behaviour before 0.34, for that run only.
+#
+# Changing the owner never raises a ceiling, so it is not the model holding its
+# own leash (rule 3): it only says which session the leash is on.
+
+def run_owner(priv, fp):
+    """The session that owns the run with fingerprint `fp`, or None when nobody does."""
+    owner = priv.get("owner")
+    if not isinstance(owner, dict) or not owner.get("session"):
+        return None
+    if owner.get("fingerprint") and owner.get("fingerprint") != fp:
+        return None   # a different run than the one claimed: stale
+    return owner["session"]
+
+
+def bystander(priv, fp, session):
+    """Is `session` a different session than the one that owns this run?"""
+    owner = run_owner(priv, fp)
+    return bool(session and owner and owner != session)
 
 
 def open_signature(open_tasks, legacy=False):
@@ -1037,6 +1077,37 @@ def session_worktree(payload, project):
         return None
 
 
+def claim_main():
+    """PostToolUse on Write|Edit|MultiEdit: the session that wrote the run file owns it.
+
+    After the tool, not before it: a write the developer refused must not move
+    the run. Never fatal (rule 2), and silent: this is bookkeeping, not a verdict.
+    """
+    try:
+        payload = json.load(sys.stdin)
+        session = payload.get("session_id") or ""
+        target = (payload.get("tool_input") or {}).get("file_path") or ""
+        cwd = payload.get("cwd") or ""
+        project = os.environ.get("CLAUDE_PROJECT_DIR") or cwd
+        if not (session and target and project and os.path.isdir(project)):
+            allow_silently()
+        project = os.path.realpath(project)
+        project = session_worktree(payload, project) or project
+        run_path = os.path.join(project, RUN_FILE)
+        if os.path.realpath(os.path.join(cwd or project, target)) != os.path.realpath(run_path):
+            allow_silently()
+        if os.path.dirname(os.path.realpath(run_path)) != os.path.join(project, ".efficiency"):
+            allow_silently()   # confinement, as in main()
+        priv = Private(os.path.join(project, STATE_FILE))
+        if (priv.get("owner") or {}).get("session") != session:
+            priv.set("owner", {"session": session, "fingerprint": None})
+            priv.save()
+    except Exception as exc:   # rule 2
+        allow_with_note("efficiency autopilot: could not record which session owns %s (%s)."
+                        % (RUN_FILE, exc))
+    allow_silently()
+
+
 def main():
     # The supervisor's own session. It runs in an empty directory and would find
     # no run here anyway; this says so without looking.
@@ -1079,6 +1150,20 @@ def main():
     priv = Private(os.path.join(project, STATE_FILE))
     now = fingerprint(run)
 
+    # Another session's run: stand aside before touching a counter. Only a live
+    # run is worth a line; a finished or stopped one is nobody's business here.
+    # A payload without a session_id is judged as before 0.34: driven.
+    session = payload.get("session_id") or ""
+    if bystander(priv, now, session):
+        if run.get("status").upper() == "ACTIVE" and not priv.get("blocked"):
+            allow_with_note("efficiency autopilot: the run in %s belongs to another session "
+                            "(%s), so this one is not driven by it."
+                            % (RUN_FILE, run_owner(priv, now)[:8]))
+        allow_silently()
+    if session and priv.get("owner") != {"session": session, "fingerprint": now}:
+        priv.set("owner", {"session": session, "fingerprint": now})
+        priv.save()
+
     # A state file written before 0.21 fingerprinted the tier tags too. Same
     # run, older rule: carry its counters across rather than read the upgrade
     # as a re-plan. It captured no tiers, so every task keeps scaling by 1 —
@@ -1109,6 +1194,9 @@ def main():
         wave = current_wave(run, plan) if mode == "fast" else []
         priv.data = {
             "fingerprint": now,
+            # Not a counter: who the run belongs to survives the re-plan that
+            # resets everything else, because it was settled just above.
+            "owner": priv.get("owner"),
             "continuations_used": 0,
             "continuations_max": run.get_int("continuations_max", 0),
             "gate_retries": 0,
@@ -1533,4 +1621,6 @@ if __name__ == "__main__":
         sys.path.insert(0, HERE)
         import selftest
         sys.exit(selftest.run())
+    if "--claim" in sys.argv[1:]:
+        claim_main()
     main()

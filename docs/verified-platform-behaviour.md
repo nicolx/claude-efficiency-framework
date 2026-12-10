@@ -1668,6 +1668,26 @@ from the worktree pass.
 
 Verified: 2026-12-10 · Claude Code 2.1.341 · `scripts/probes/session-isolation.sh`
 
+## 32. What identifies a session to a hook, and what a resume keeps
+
+Measured **2026-12-10** on **2.1.341** with `scripts/probes/session-identity.sh`: three headless
+Haiku turns in one throwaway project, every `SessionStart`, `PreToolUse`, `Stop` and `SubagentStop`
+logged with its `session_id`, `transcript_path`, `agent_id` and `agent_type`.
+
+| Turn | `session_id` in every hook payload | `transcript_path` |
+|---|---|---|
+| fresh, `--session-id <uuid>` | the given uuid | `<uuid>.jsonl` |
+| its subagent's `PreToolUse` and `SubagentStop` | **the parent's**, with `agent_id` and `agent_type` set | the parent's |
+| `--resume <uuid>` | **the same uuid** | the same file |
+| `--resume <uuid> --fork-session` | **a new uuid** | a new file |
+
+So `session_id` tells two sessions in one directory apart, keeps telling them apart across a resume,
+and covers a session's subagents with it. This is what the autopilot keys a run's owner on: before,
+the run file was found by directory, and every session opened there was driven by it. A forked
+session is a different session, and takes a run over only by editing the run file.
+
+Verified: 2026-12-10 · Claude Code 2.1.341 · `scripts/probes/session-identity.sh`
+
 ## Re-running these measurements
 
 Every numbered section ends with a `Verified:` line — date, Claude Code version, and the probe that
@@ -1698,6 +1718,7 @@ bash scripts/probes/dialogue-language.sh env    # which locale signals reach a h
 bash scripts/probes/dialogue-language.sh drift  # does an injected language line hold over English work
 bash scripts/probes/keep-awake.sh procs   # claude's own caffeinate, and Bash commands as snapshot children
 bash scripts/probes/keep-awake.sh hook    # the shipped hook end to end: turn, background, release
+bash scripts/probes/session-identity.sh   # session_id across a subagent, --resume, --fork-session
 bash scripts/probes/keep-awake.sh sleeps  # every "sleeping now" in the diary, paired with the Sleep that followed
 bash scripts/probes/parallel-lanes.sh lifecycle  # --bg --worktree, hooks' project dir, rm, forked resume
 bash scripts/probes/parallel-lanes.sh survive    # jobs outlive `claude stop`; their notification does not

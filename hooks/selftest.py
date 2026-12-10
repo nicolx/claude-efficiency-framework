@@ -298,9 +298,9 @@ class Project:
                     "message": {"model": model, "usage": usage},
                 }) + "\n")
 
-    def invoke(self, extra_env=None):
+    def invoke(self, extra_env=None, session="selftest"):
         payload = {
-            "session_id": "selftest",
+            "session_id": session,
             "cwd": self.dir,
             "hook_event_name": "Stop",
             "stop_hook_active": False,
@@ -318,7 +318,7 @@ class Project:
             out = json.loads(done.stdout.strip().split("\n")[-1])
         return done.returncode, out
 
-    def invoke_pretool(self, tool="Bash", command="make build", mode="dontAsk"):
+    def invoke_pretool(self, tool="Bash", command="make build", mode="dontAsk", session="selftest"):
         """Invoke the mid-turn hook with a real PreToolUse payload.
 
         The default command is one the auto-allow never classifies as safe, so a
@@ -330,7 +330,7 @@ class Project:
         only that the hook agrees with the test.
         """
         payload = {
-            "session_id": "selftest",
+            "session_id": session,
             "cwd": self.dir,
             "hook_event_name": "PreToolUse",
             "tool_name": tool,
@@ -347,6 +347,20 @@ class Project:
         if done.stdout.strip():
             out = json.loads(done.stdout.strip().split("\n")[-1])
         return done.returncode, out
+
+    def invoke_claim(self, session, tool="Write", file_path=None):
+        """The PostToolUse claim, after a Write or Edit of `file_path` (the run file)."""
+        payload = {
+            "session_id": session,
+            "cwd": self.dir,
+            "hook_event_name": "PostToolUse",
+            "tool_name": tool,
+            "tool_input": {"file_path": file_path or self.run_path},
+        }
+        env = dict(os.environ, CLAUDE_PROJECT_DIR=self.dir)
+        done = subprocess.run([sys.executable, HOOK, "--claim"], input=json.dumps(payload),
+                              capture_output=True, text=True, env=env, timeout=60)
+        return done.returncode, done.stdout.strip()
 
     def decision(self, out):
         """The permission decision in a PreToolUse reply, or None for silence."""
@@ -3112,6 +3126,141 @@ def _():
     after = json.dumps(p.private(), sort_keys=True)
     check("mid-turn: the guard writes no counter and no ceiling of its own",
           before == after, "private state changed under a hook that must only read it")
+    return p
+
+
+# ── whose run it is ──────────────────────────────────────────────────────────
+#
+# A run file lives in a directory that several sessions share. Measured in a
+# consumer project: a second session opened for a read-only question was told at
+# every turn to repair the gate and carry on the first one's tasks, and each of
+# its refusals spent the real run's continuations. The run belongs to the session
+# that armed it (§ 32), and these cases hold that line.
+
+def _owned_by(p, session):
+    """Seed a stamped owner on the run as it stands."""
+    state = p.private()
+    state["owner"] = {"session": session, "fingerprint": state["fingerprint"]}
+    with open(os.path.join(p.dir, ".efficiency", "autopilot.json"), "w") as fh:
+        json.dump(state, fh)
+    return p
+
+
+@case("another session's run: not driven, no counter moved, one line saying why")
+def _():
+    p = _owned_by(Project(tasks="- [x] T1 done\n- [ ] T2 open").seed_private(continuations_used=3),
+                  "armer")
+    before = json.dumps(p.private(), sort_keys=True)
+    raw = p.raw()
+    code, out = p.invoke(session="bystander")
+    check("another session's run: not driven, no counter moved, one line saying why",
+          code == 0 and out.get("decision") != "block"
+          and "another session" in out.get("systemMessage", "")
+          and json.dumps(p.private(), sort_keys=True) == before and p.raw() == raw,
+          "out=%s private=%s" % (out, p.private()))
+    return p
+
+
+@case("another session's run: its owner is still driven, from the same counter")
+def _():
+    p = _owned_by(Project(tasks="- [x] T1 done\n- [ ] T2 open").seed_private(continuations_used=3),
+                  "armer")
+    p.invoke(session="bystander")
+    p.invoke(session="bystander")
+    code, out = p.invoke(session="armer")
+    check("another session's run: its owner is still driven, from the same counter",
+          out.get("decision") == "block" and p.private()["continuations_used"] == 4,
+          "decision=%s used=%s" % (out.get("decision"), p.private().get("continuations_used")))
+    return p
+
+
+@case("another session's run: stopped or finished, the bystander hears nothing")
+def _():
+    p = _owned_by(Project(tasks="- [ ] T1 open", status="DONE").seed_private(), "armer")
+    code, out = p.invoke(session="bystander")
+    check("another session's run: stopped or finished, the bystander hears nothing",
+          code == 0 and out == {}, "out=%s" % out)
+    return p
+
+
+@case("claim: writing the run file owns it before any Stop, so a bystander's turn cannot take it")
+def _():
+    # The race the PostToolUse claim exists for: a session arms a run and keeps
+    # working, and a second session in the same directory ends a turn first.
+    p = Project(tasks="- [ ] T1 open")
+    p.invoke_claim("armer")
+    code_b, out_b = p.invoke(session="bystander")
+    untouched = "fingerprint" not in p.private()
+    code_a, out_a = p.invoke(session="armer")
+    owner = p.private().get("owner") or {}
+    check("claim: writing the run file owns it before any Stop, so a bystander's turn cannot take it",
+          out_b.get("decision") != "block" and untouched and out_a.get("decision") == "block"
+          and owner.get("session") == "armer" and owner.get("fingerprint") == p.private()["fingerprint"],
+          "bystander=%s armer=%s owner=%s" % (out_b, out_a.get("decision"), owner))
+    return p
+
+
+@case("claim: resuming from another session hands the run over, counters intact")
+def _():
+    # A --fork-session resume has a new session_id (§ 32). The run skill's first
+    # edit of the run file is the hand-over; it must not reset anything.
+    p = _owned_by(Project(tasks="- [x] T1 done\n- [ ] T2 open").seed_private(continuations_used=3),
+                  "old")
+    p.invoke_claim("new", tool="Edit")
+    _, old = p.invoke(session="old")
+    _, new = p.invoke(session="new")
+    check("claim: resuming from another session hands the run over, counters intact",
+          old.get("decision") != "block" and new.get("decision") == "block"
+          and p.private()["continuations_used"] == 4,
+          "old=%s new=%s used=%s" % (old, new.get("decision"), p.private().get("continuations_used")))
+    return p
+
+
+@case("claim: writing any other file claims nothing")
+def _():
+    p = _owned_by(Project(tasks="- [ ] T1 open").seed_private(), "armer")
+    code, printed = p.invoke_claim("bystander", file_path=os.path.join(p.dir, "README.md"))
+    check("claim: writing any other file claims nothing",
+          code == 0 and printed == "" and p.private()["owner"]["session"] == "armer",
+          "code=%s printed=%r owner=%s" % (code, printed, p.private().get("owner")))
+    return p
+
+
+@case("owner: a run nobody claimed goes to the first session that ends a turn on it")
+def _():
+    # A state file from before 0.34, or a run file written by a shell command.
+    p = Project(tasks="- [ ] T1 open").seed_private()
+    _, first = p.invoke(session="first")
+    _, second = p.invoke(session="second")
+    check("owner: a run nobody claimed goes to the first session that ends a turn on it",
+          first.get("decision") == "block" and second.get("decision") != "block"
+          and p.private()["owner"]["session"] == "first",
+          "first=%s second=%s" % (first.get("decision"), second))
+    return p
+
+
+@case("owner: a new task list written with no claim is not held by the old run's owner")
+def _():
+    p = _owned_by(Project(tasks="- [ ] T1 open").seed_private(), "old")
+    text = p.raw().replace("- [ ] T1 open", "- [ ] N1 something else")
+    with open(p.run_path, "w") as fh:
+        fh.write(text)
+    _, out = p.invoke(session="new")
+    check("owner: a new task list written with no claim is not held by the old run's owner",
+          out.get("decision") == "block" and p.private()["owner"]["session"] == "new",
+          "out=%s owner=%s" % (out.get("decision"), p.private().get("owner")))
+    return p
+
+
+@case("mid-turn: another session's run does not refuse this session's calls")
+def _():
+    p = _owned_by(Project(tasks="- [ ] T1 open").seed_private(spend_max=1000), "armer")
+    p.write_transcript(OVER_CEILING)
+    _, other = p.invoke_pretool(session="bystander")
+    _, own = p.invoke_pretool(session="armer")
+    check("mid-turn: another session's run does not refuse this session's calls",
+          p.decision(other) != "deny" and p.decision(own) == "deny",
+          "bystander=%s armer=%s" % (p.decision(other), p.decision(own)))
     return p
 
 

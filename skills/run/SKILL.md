@@ -24,6 +24,12 @@ again. Resuming is either a re-plan of the task list, or the developer deleting
 `.efficiency/autopilot.json` themselves. Both are deliberate, which is
 the point.
 
+**A run belongs to the session that armed it.** Another session in the same
+directory is not driven by it. To resume an ACTIVE run from a different session —
+a new terminal, a `--fork-session` — your first Edit of `.efficiency/run.md`
+(a log line saying it was resumed here) hands it to this session. Do that only
+when the developer asked to resume, never because a run file happens to exist.
+
 **If there is no run file**, say so and point at `/efficiency:plan-run`. Do not
 improvise a run: an unapproved list executed autonomously is the failure this
 whole design is arranged to prevent.

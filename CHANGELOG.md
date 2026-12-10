@@ -15,6 +15,27 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.33.1] — 2026-12-10
+
+### Fixed — a run drives only the session that armed it
+
+- **A second session in the same folder is no longer driven by another session's run.** The Stop
+  hook found `.efficiency/run.md` in the directory and drove whichever session ended a turn there.
+  Reported from a consumer project: a session opened for a read-only discussion was told at every
+  turn to repair the gate and carry on tasks another session was editing, and each refusal spent the
+  real run's continuations and measured its spend from the wrong transcript. A run now has an owner,
+  a `session_id`, kept in `.efficiency/autopilot.json`; any other session gets one line saying the
+  run is someone else's, and nothing else. The mid-turn spend ceiling stands aside for it the same
+  way.
+- **Who owns it.** The session that Writes or Edits the run file, recorded by a new `PostToolUse`
+  hook (`Write|Edit|MultiEdit`) after the write succeeds, so a bystander's turn cannot take a run
+  armed a moment ago. A run nobody claimed — a state file from before this release, a run file
+  written by a shell command — goes to the first session that ends a turn on it, as before.
+- **Resuming from another session** (a new terminal, `--fork-session`): `/efficiency:run`'s first
+  edit of the run file hands it over. Counters and ceilings carry across untouched.
+- Measured first: `session_id` is stable across `--resume`, new on `--fork-session`, and the
+  parent's on a subagent's tool calls (`docs/verified-platform-behaviour.md` § 32).
+
 ## [0.33.0] — 2026-12-10
 
 ### Changed — `init` no longer turns the classifier against the project's own skills
