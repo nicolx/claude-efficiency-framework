@@ -41,7 +41,9 @@ colleague who has not heard this conversation:
 - the gate to run, and that it commits on its own branch and **never merges into the base branch
   itself**;
 - that when the work is committed and the gate is green, its **last step** is
-  `python3 .efficiency/lanes.py integrate`, which hands the branch to the integration queue;
+  `python3 .efficiency/lanes.py integrate --wait`, which hands the branch to the integration queue
+  and waits until it is merged, pushed and every `after:` step has run — a critical lane passes
+  the `efficiency:reviewer` agent first and adds `--reviewed`;
 - that its last commit's message body is the **handoff**: what was done, what was not, what the
   next person must know. Whoever closes the lane copies it into the registry, and it is what
   survives once the transcript is gone.
@@ -55,9 +57,10 @@ permission shows on the status line as **waiting for you**, and `claude attach <
 
 A developer who opens several terminals in this folder gets the same isolation without asking:
 with `lanes.isolate_sessions` on (the default), each session moves into its own worktree with
-`EnterWorktree` before its first change, and ends with `python3 .efficiency/lanes.py integrate`,
-which submits its current branch. Those sessions are not lanes — nothing opened them, nothing
-closes them, and a failed integration waits for them instead of forking a fix. The hooks say all of
+`EnterWorktree` before its first change, and ends with `python3 .efficiency/lanes.py integrate
+--wait`, which submits its current branch and returns once it has landed. Those sessions are not
+lanes — nothing opened them, nothing closes them, and a failed integration goes back to them
+instead of forking a fix. The hooks say all of
 this to the session at the moment it matters; nothing here needs doing for them.
 
 ## Watching, resuming
@@ -75,9 +78,10 @@ Every commit a lane makes is signed `Claude-Session:`, `Claude-Lane:` and `Claud
 repository's commit hook, if `/efficiency:init` installed it. `git log` then answers which session
 did what, and from which it is resumed.
 
-Open a lane with `--critical` when the routing policy puts its work in the critical tier: the queue
-then holds it until the developer runs `python3 .efficiency/integrate.py approve <branch>` in their
-own terminal. That command refuses to run without one, so you cannot give the approval yourself.
+Open a lane with `--critical` when the routing policy puts its work in the critical tier. Its
+branch, like any branch touching a path the policy declares critical, is refused at submit until
+the `efficiency:reviewer` agent has passed the diff and the lane submits again with `--reviewed`.
+That review is the whole approval: nothing waits for the developer.
 
 ## Integration
 
@@ -93,10 +97,12 @@ python3 .efficiency/integrate.py status
 
 - **A conflict or a red gate** concerns only that lane. The queue moves on, and a forked resume of
   the lane's own session is started to fix it (§ 28) and to integrate again. The attempts are
-  counted by the queue, not by the lane. Past `queue.fix_retries`, the lane waits for the developer.
+  counted by the queue, not by the lane. Past `queue.fix_retries`, the entry stops and says why:
+  fix it on its branch and integrate again, or `integrate.py drop <branch>` if it is abandoned.
 - **A failed push or a failed `after:` step** happened after the merge, so it concerns everyone: the
-  queue **freezes**. Report it and stop. Only the developer thaws it, in their own terminal, with
-  `python3 .efficiency/integrate.py thaw`; a deploy is never retried on its own.
+  queue **freezes**. Find the cause, fix it, and run `python3 .efficiency/integrate.py thaw --retry
+  --wait`, which pushes and runs the steps again — up to `queue.fix_retries` times. Plain `thaw`
+  when you completed the failed step yourself.
 
 A release or a deploy run outside the queue still takes its lock, so it never runs beside an
 integration:

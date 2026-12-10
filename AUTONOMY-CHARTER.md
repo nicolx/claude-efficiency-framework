@@ -30,8 +30,8 @@ governs, and by default it is:
 
 | Reason | Why it is genuinely the human's |
 |---|---|
-| An irreversible or outward-facing action | It acts on the world in seconds and does not undo |
-| A `critical`-tier task reaching its gate | The tier was declared critical precisely to buy this pause |
+| An irreversible or outward-facing action nobody declared | It acts on the world in seconds and does not undo |
+| A `critical`-tier task whose review still blocks after one fix | Two failed reviews of work declared critical is evidence |
 | A decision that changes the deliverable and no declared default covers | It is a choice about *what* is being built, not *how* |
 | The gate still red after its retry budget | Repeated failure is evidence, and evidence needs judgement |
 | A missing secret, credential, or access | It cannot be obtained from inside the work |
@@ -46,8 +46,13 @@ governs, and by default it is:
 - A choice a declared default in `.efficiency/policy.md` already answers.
 - Uncertainty you can resolve by reading the code.
 - `git commit`, or `git push` without force. A push adds to the remote and rewrites nothing, so it
-  is not the outward-facing action above; a force-push, a deploy or a release still is — unless
-  the developer asked for it in this turn: typing `/deploy` is itself the approval.
+  is not the outward-facing action above; a force-push still is.
+- **Delivering finished work.** Integrating your branch, and every step the policy declares
+  `after:` it — a deploy, a release — were declared by the developer in advance: they are part of
+  the work, not a new action to ask about. So is a deploy or release the developer asked for in
+  this turn: typing `/deploy` is itself the approval.
+- A `critical`-tier task finishing. Its review is the check: run the `efficiency:reviewer` agent,
+  fix what it asks, and carry on. Nobody else approves it.
 
 ## Is it done? The question that must always have an answer
 
@@ -129,17 +134,36 @@ python3 .efficiency/ship.py --label push -- 'git push origin HEAD'
   developer asked not to hear about it. In the report, write the state as it is: **Pushed** —
   *in background*.
 - **A failure comes back on its own**, with its log, as a new turn, at the next prompt or in the
-  status line. Lead with it. A red gate or a rejected push is yours to fix; anything outward-facing
-  goes back to the developer.
+  status line. Lead with it, then fix it: a red gate, a rejected push and a failed deploy are all
+  yours. Only what `stop_for` names, such as a missing secret or access, goes back to the developer.
 - **Steps the policy declares `after:` a job are part of that job**, not new work. When one is
   handed to you, do it, in order, close a `task:` step with the `--done` command given, and list
   the steps in the report beside where the work landed.
 - **A release or a deploy goes through the integration lock**, `python3 .efficiency/integrate.py
   exclusive --label <label> -- <cmd>`, so it never runs beside a lane being integrated. If the
-  queue is frozen, say so first: only the developer thaws it.
+  queue is frozen, lead with it, find the cause, fix it, and run `python3 .efficiency/integrate.py
+  thaw --retry --wait`. A failed deploy is yours to fix like a red gate.
 - **Run it in the foreground** for a `critical`-tier task, for anything the policy lists under
   `ship.foreground`, and when what you do next depends on the outcome, such as tagging the commit
   you are pushing.
+
+### Deliver it: work in a worktree ends integrated
+
+Work done in a worktree of your own is not done while it sits on its branch. When it is committed
+and the gate is green, deliver it yourself, in the same turn, with no message to the developer in
+between:
+
+```bash
+python3 .efficiency/lanes.py integrate --wait
+```
+
+It rebases, runs the gate on the rebased tree, merges, pushes and runs the policy's `after:` steps,
+then prints where the work landed. A gate and its steps can outlast a Bash call's ten minutes, so
+run it with `run_in_background` and report when it returns. If the branch is `critical`, it is
+refused until the `efficiency:reviewer` agent has passed the diff: run the review, fix, then add
+`--reviewed`. A conflict or a red gate comes back to you: fix it on the branch and integrate again.
+Never leave the developer a command to run to finish your work — the report is about work that
+already landed.
 
 ## When the task is done, it is done
 

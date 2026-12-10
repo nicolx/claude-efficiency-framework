@@ -62,7 +62,7 @@ class Repo:
         self.log = os.path.join(self.root, "claude.log")
         self.env = dict(os.environ)
         for k in ("CLAUDE_CODE_SESSION_ID", "EFFICIENCY_LANES_DIR", "EFFICIENCY_SHIP_DIR",
-                  "EFFICIENCY_QUEUE_DIR", "EFFICIENCY_QUEUE_HOLDER", "EFFICIENCY_QUEUE_ASSUME_TTY"):
+                  "EFFICIENCY_QUEUE_DIR", "EFFICIENCY_QUEUE_HOLDER"):
             self.env.pop(k, None)
         self.env.update({
             "PATH": self.bin + os.pathsep + os.environ.get("PATH", ""), "FAKE_LOG": self.log,
@@ -114,11 +114,8 @@ class Repo:
                 json.dump(rec, fh)
         return wt
 
-    def q(self, *args, cwd=None, tty=False):
-        env = dict(self.env)
-        if tty:
-            env["EFFICIENCY_QUEUE_ASSUME_TTY"] = "1"
-        p = subprocess.run([sys.executable, INTEGRATE] + list(args), cwd=cwd or self.dir, env=env,
+    def q(self, *args, cwd=None):
+        p = subprocess.run([sys.executable, INTEGRATE] + list(args), cwd=cwd or self.dir, env=self.env,
                            capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
         return p.returncode, p.stdout + p.stderr
 
@@ -255,9 +252,9 @@ def case_conflict_starts_a_fix_and_moves_on():
         r.q("submit", "worktree-c", "--no-run")
         r.q("run")
         e = r.entry("worktree-c")
-        check("past fix_retries the lane waits for a person, and no further fix is started",
+        check("past fix_retries the lane stops, and no further fix is started",
               e.get("status") == "waiting" and r.claude_calls().count("--fork-session") == n_calls
-              and "needs a person" in e.get("detail", ""), json.dumps(e)[:300])
+              and "stopped after" in e.get("detail", ""), json.dumps(e)[:300])
         check("…and main never received the conflicting work", "LANE" not in open(os.path.join(r.dir, "app.txt")).read())
         subprocess.run([sys.executable, LANES, "close", "c", "--abandon"], cwd=r.dir, env=r.env,
                        capture_output=True, text=True)
@@ -300,21 +297,43 @@ def case_freeze_and_thaw():
               r.frozen() and r.entry("worktree-p").get("status") == "frozen")
         check("…and nothing else integrates while it is frozen",
               r.entry("worktree-q").get("status") == "queued" and not os.path.exists(os.path.join(r.dir, "q.txt")))
-        code, out = r.q("thaw")
-        check("thaw refuses without a terminal — a model cannot unfreeze", code != 0 and r.frozen(), out)
+        r.lane("y", {"y.txt": "y\n"})
+        t0 = time.time()
+        code, out = r.q("submit", "worktree-y", "--wait")
+        check("--wait behind a frozen queue returns at once, naming the freeze",
+              code != 0 and "frozen after worktree-p" in out and time.time() - t0 < 30, out)
+        r.q("drop", "worktree-y")
         code, out = r.q("approve", "worktree-q")
-        check("approve refuses without a terminal", code != 0, out)
-        code, out = r.q("drop", "worktree-q")
-        check("drop refuses without a terminal", code != 0 and r.entry("worktree-q"), out)
+        check("approve refuses an entry that is not stopped", code != 0 and "not stopped" in out, out)
+        # Still rejected: a retry fails again and freezes again, and the
+        # retries are counted, so the agent cannot loop on a push forever.
+        code, out = r.q("thaw", "--retry", "--wait")
+        check("thaw --retry runs without a terminal, retries the push, and freezes again when it "
+              "fails again", code != 0 and r.frozen() and r.entry("worktree-p").get("thaw_retries") == 1,
+              out)
+        r.q("thaw", "--retry", "--wait")
+        code, out = r.q("thaw", "--retry")
+        check("past fix_retries, thaw --retry refuses and the queue stays frozen",
+              code != 0 and r.frozen() and "without --retry" in out, out)
         os.remove(hook)
-        code, out = r.q("thaw", tty=True)
+        r.set_entry("worktree-p", thaw_retries=0)
+        code, out = r.q("thaw", "--retry", "--wait")
+        check("the cause fixed, thaw --retry pushes what was merged and finishes the entry",
+              code == 0 and not r.frozen() and r.entry("worktree-p").get("status") == "done"
+              and r.git("rev-parse", "main") == subprocess.run(
+                  ["git", "--git-dir", r.remote, "rev-parse", "main"], capture_output=True,
+                  text=True).stdout.strip(), out)
         for _ in range(100):
             if r.entry("worktree-q").get("status") == "done":
                 break
             time.sleep(0.1)
-        check("a person's thaw resumes the queue, which integrates what waited",
-              not r.frozen() and r.entry("worktree-q").get("status") == "done"
-              and r.entry("worktree-p").get("status") == "done", out)
+        check("…and the queue resumes, integrating what waited",
+              r.entry("worktree-q").get("status") == "done", json.dumps(r.entry("worktree-q"))[:300])
+        r.lane("z", {"z.txt": "z\n"})
+        r.q("submit", "worktree-z", "--no-run")
+        code, out = r.q("drop", "worktree-z")
+        check("drop runs without a terminal and takes the entry out", code == 0 and not r.entry("worktree-z"),
+              out)
     finally:
         r.done()
 
@@ -351,21 +370,43 @@ def case_dirty_main_checkout_pauses():
         r.done()
 
 
-def case_critical_waits_for_a_person():
-    r = Repo()
+def case_critical_integrates_without_a_person():
+    r = Repo(policy_extra='tiers:\n  critical:\n    - "c.txt"\n')
     try:
         r.lane("k", {"k.txt": "k\n"}, lane_record={"tier": "critical"})
-        code, out = r.q("submit", "worktree-k", "--lane", "k", "--no-run")
-        r.q("run")
-        check("a critical lane is not integrated until a person approves it",
-              r.entry("worktree-k").get("status") == "waiting" and not os.path.exists(os.path.join(r.dir, "k.txt")),
-              out)
-        r.q("approve", "worktree-k", tty=True)
+        code, out = r.q("submit", "worktree-k", "--lane", "k", "--wait")
+        check("a critical lane is refused until its own review, which the refusal says how to run",
+              code != 0 and "efficiency:reviewer" in out and not r.entry("worktree-k"), out)
+        code, out = r.q("submit", "worktree-k", "--lane", "k", "--reviewed", "--wait")
+        check("…and once reviewed is integrated without anyone approving it, and --wait says so",
+              code == 0 and r.entry("worktree-k").get("status") == "done"
+              and os.path.exists(os.path.join(r.dir, "k.txt")) and "integrated into main" in out, out)
+        r.lane("c", {"c.txt": "c\n"})
+        code, out = r.q("submit", "worktree-c", "--reviewed", "--wait")
+        check("so is a reviewed branch touching a path the policy declares critical",
+              code == 0 and r.entry("worktree-c").get("status") == "done", out)
+        # An entry left waiting by an older version is put back without a terminal.
+        r.lane("o", {"o.txt": "o\n"})
+        r.q("submit", "worktree-o", "--no-run")
+        r.set_entry("worktree-o", status="waiting", detail="critical tier: a person approves")
+        code, out = r.q("approve", "worktree-o")
         for _ in range(100):
-            if r.entry("worktree-k").get("status") == "done":
+            if r.entry("worktree-o").get("status") == "done":
                 break
             time.sleep(0.1)
-        check("…and is, once approved", r.entry("worktree-k").get("status") == "done")
+        check("approve, without a terminal, puts a waiting entry back and it integrates",
+              code == 0 and r.entry("worktree-o").get("status") == "done", out)
+    finally:
+        r.done()
+
+
+def case_wait_reports_a_stop():
+    r = Repo()
+    try:
+        r.lane("r2", {"red.txt": "x\n"})
+        code, out = r.q("submit", "worktree-r2", "--wait")
+        check("--wait exits non-zero and says why when the entry stops before the merge",
+              code != 0 and "waiting" in out and "gate" in out, out)
     finally:
         r.done()
 
@@ -439,8 +480,9 @@ def case_surfaces():
                                capture_output=True, text=True).stdout
         second = subprocess.run([sys.executable, hook_py], input=payload, env=env,
                                 capture_output=True, text=True).stdout
-        check("the model is told of the freeze once, and told not to repair a deploy itself",
-              "FROZEN" in first and "do not try to repair" in first and "FROZEN" not in second,
+        check("the model is told of the freeze once, and told to fix it and thaw --retry itself",
+              "FROZEN" in first and "thaw --retry --wait" in first and "own terminal" not in first
+              and "FROZEN" not in second,
               first[:500])
     finally:
         r.done()
@@ -502,8 +544,8 @@ def case_exclusive_waits_for_the_lock():
 
 def run():
     cases = [case_two_lanes_integrate_in_order, case_lock, case_conflict_starts_a_fix_and_moves_on,
-             case_red_gate, case_freeze_and_thaw, case_after_step_failure_freezes,
-             case_dirty_main_checkout_pauses, case_critical_waits_for_a_person,
+             case_red_gate, case_freeze_and_thaw, case_after_step_failure_freezes, case_wait_reports_a_stop,
+             case_dirty_main_checkout_pauses, case_critical_integrates_without_a_person,
              case_resume_after_merge, case_uncommitted_lane_is_refused, case_lane_integrates_itself,
              case_surfaces, case_no_push_to_base_beside_the_queue, case_exclusive_waits_for_the_lock]
     for c in cases:

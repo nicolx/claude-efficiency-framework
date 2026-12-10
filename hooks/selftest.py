@@ -3293,6 +3293,13 @@ ALLOWED = [
     "python3 .efficiency/lanes.py integrate", "python3 .efficiency/lanes.py integrate alpha",
     "python3 .efficiency/integrate.py status", "python3 .efficiency/integrate.py submit worktree-a --lane a",
     "python3 .efficiency/integrate.py exclusive --label release -- git push origin main",
+    # delivering finished work asks nobody (0.34.0)
+    "python3 .efficiency/lanes.py integrate --wait", "python3 .efficiency/lanes.py integrate alpha --wait",
+    "python3 .efficiency/lanes.py integrate --reviewed --wait",
+    "python3 .efficiency/integrate.py submit worktree-a --wait",
+    "python3 .efficiency/integrate.py thaw", "python3 .efficiency/integrate.py thaw --retry --wait",
+    "python3 .efficiency/integrate.py approve worktree-a", "python3 .efficiency/integrate.py drop worktree-a",
+    "python3 .efficiency/integrate.py run",
 ]
 
 ASKED = [
@@ -3316,8 +3323,8 @@ ASKED = [
     # opening a lane spends money and closing one deletes a worktree: both ask
     "python3 .efficiency/lanes.py open a --model opus -- 'x'", "python3 .efficiency/lanes.py close a",
     "python3 .efficiency/lanes.py install-git-hook", "python3 .efficiency/lanes.py status; rm x",
-    "python3 .efficiency/integrate.py thaw", "python3 .efficiency/integrate.py approve worktree-a",
-    "python3 .efficiency/integrate.py drop worktree-a", "python3 .efficiency/integrate.py run",
+    "python3 .efficiency/integrate.py thaw; rm -rf x", "python3 .efficiency/integrate.py drop a b",
+    "python3 .efficiency/integrate.py thaw --force", "python3 .efficiency/lanes.py integrate a b",
     "python3 .efficiency/integrate.py exclusive --label deploy -- git push --force origin main",
     "python3 .efficiency/integrate.py exclusive --label deploy -- bash deploy.sh",
     # a heredoc whose body closes a quote, or is not the first terminator

@@ -146,7 +146,7 @@ routing:
   mechanical: { implement: haiku,  review: none, ask: never }
   standard:   { implement: sonnet, review: none, ask: never }
   sensitive:  { implement: sonnet, review: opus, ask: on_review_blocked }
-  critical:   { design: opus, implement: sonnet, review: opus, ask: before_done }
+  critical:   { design: opus, implement: sonnet, review: opus, ask: on_review_blocked }
 
 stop_for:                    # the ONLY legitimate interruptions
   - irreversible_or_outward_facing

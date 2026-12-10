@@ -208,24 +208,34 @@ def _segment(words, globbed):
             return "lanes.py status only reads"
         if args[1:2] == ["resume"] and len(args) == 3:
             return "lanes.py resume only prints a command"
-        # A lane handing its own finished branch to the queue: what the
-        # developer decided lanes do (critical ones then wait for approval,
-        # which no command here can give).
-        if args[1:2] == ["integrate"] and len(args) <= 3:
-            return "lanes.py integrate hands a lane's branch to the integration queue"
+        # A lane, or a session in its own worktree, handing its finished branch
+        # to the queue: delivering the work is part of the work.
+        flags = ("--wait", "--no-run", "--reviewed")
+        if args[1:2] == ["integrate"] and len([a for a in args[2:] if a not in flags]) <= 1 \
+                and all(a in flags or not a.startswith("-") for a in args[2:]):
+            return "lanes.py integrate hands a branch to the integration queue"
         return None
 
-    # The integration queue. Reading and submitting are the lane's part; the
-    # runner is started by submit. approve, thaw and drop need a terminal and
-    # refuse without one, so they are never allowed here either. `exclusive`
-    # waits for the lock and runs its command through ship.py: allowed only
-    # when that command would be.
+    # The integration queue. Every subcommand but `exclusive` touches only the
+    # queue's own files: submitting, putting a stopped entry back, thawing
+    # (with --retry, pushing again and re-running the policy's own `after:`
+    # steps, which the developer declared) and dropping an entry. Delivering
+    # finished work is the agent's job, so none of them asks. `exclusive` waits
+    # for the lock and runs its command through ship.py: allowed only when that
+    # command would be.
     if cmd in ("python3", "python") and args[:1] == [".efficiency/integrate.py"]:
         if args[1:2] == ["status"] and all(a == "--all" for a in args[2:]):
             return "integrate.py status only reads"
         if args[1:2] == ["submit"] and len(args) >= 3 and all(
-                a in ("--lane", "--no-run") or not a.startswith("-") for a in args[2:]):
+                a in ("--lane", "--no-run", "--wait", "--reviewed") or not a.startswith("-")
+                for a in args[2:]):
             return "integrate.py submit queues a branch"
+        if args[1:2] == ["thaw"] and all(a in ("--retry", "--wait") for a in args[2:]):
+            return "integrate.py thaw resumes the queue"
+        if args[1:2] in (["approve"], ["drop"]) and len(args) == 3 and not args[2].startswith("-"):
+            return "integrate.py %s edits one queue entry" % args[1]
+        if args[1:2] == ["run"] and len(args) == 2:
+            return "integrate.py run drains the queue"
         if args[1:2] == ["exclusive"]:
             rest = args[2:]
             if rest[:1] == ["--label"] and len(rest) >= 2:

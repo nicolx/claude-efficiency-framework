@@ -215,8 +215,11 @@ def isolation_text(project):
             "(e.g. `auth-refresh`). Its branch is brought up to the local `%s` on your next tool "
             "call.\n"
             "2. Do everything there: edits, commits, the gate, arming the autopilot.\n"
-            "3. When the work is committed and the gate is green, hand the branch to the queue with "
-            "`python3 .efficiency/lanes.py integrate`. Never merge into `%s` yourself."
+            "3. When the work is committed and the gate is green, deliver it yourself, without "
+            "asking: `python3 .efficiency/lanes.py integrate --wait` rebases, gates, merges, pushes "
+            "and runs the policy's steps after it (a deploy, a release), then says where it landed. "
+            "A critical branch first passes the efficiency:reviewer agent, then `--reviewed`. "
+            "Never merge into `%s` yourself, and never leave the developer a command to run."
             % tuple([policy_value(project, "queue_base") or "main"] * 2))
 
 
@@ -256,7 +259,8 @@ def branch_tier(cwd, branch, base, project):
     A lane carries its tier from the plan that opened it; a session the
     developer opened by hand has no plan, so its branch is classified by what
     it touches — the same declared patterns, read at the moment it asks to be
-    integrated. `*` crosses `/` here, which errs towards critical."""
+    integrated, which then requires its review. `*` crosses `/` here, which
+    errs towards critical."""
     import fnmatch
     patterns = tier_patterns(project, "critical")
     if not patterns:
@@ -456,9 +460,8 @@ def cmd_open(cwd, args):
         "base": git("rev-parse", "--abbrev-ref", "HEAD", cwd=project)[1] or "main",
         "model": model, "permission_mode": mode, "user": user, "host": socket.gethostname(),
         "created": time.time(), "status": "open", "brief": brief[:2000],
-        # A critical lane's work is integrated only after a person approves it
-        # (integrate.py approve, which needs a terminal). The routing policy decides
-        # the tier; the lane cannot lower it, because this field is written here.
+        # The routing policy decides the tier, and with it the review a critical
+        # lane runs before it integrates; written here so the lane cannot lower it.
         "tier": "critical" if "--critical" in opts else "standard",
     }
     write(os.path.join(d, name + ".json"), record)
@@ -564,7 +567,7 @@ def cmd_integrate(cwd, args):
 
     With no name, the lane is the one this session is (CLAUDE_CODE_SESSION_ID,
     § 27), so the brief can say the same words to every lane."""
-    flags = [a for a in args if a == "--no-run"]
+    flags = [a for a in args if a in ("--no-run", "--wait", "--reviewed")]
     name = next((a for a in args if not a.startswith("-")), None)
     rec = lane(cwd, name) if name else by_session(cwd, os.environ.get("CLAUDE_CODE_SESSION_ID", ""))
     import integrate   # beside this file

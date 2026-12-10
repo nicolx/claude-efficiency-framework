@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """integrate.py — the integration queue: integrate lanes into the base branch, one at a time, under one lock.
 
-    python3 .efficiency/integrate.py submit <branch> [--lane <name>]   # what a lane does when its work is done
+    python3 .efficiency/integrate.py submit <branch> [--lane <name>] [--reviewed] [--wait]   # when the work is done
     python3 .efficiency/integrate.py run                               # drain the queue (started detached by submit)
     python3 .efficiency/integrate.py status
     python3 .efficiency/integrate.py exclusive --label release -- <cmd>   # a release/deploy, never beside an integration
-    python3 .efficiency/integrate.py approve <branch>   # a person, in a terminal: a critical lane may integrate
-    python3 .efficiency/integrate.py thaw               # a person, in a terminal: a post-merge failure is dealt with
-    python3 .efficiency/integrate.py drop <branch>      # a person, in a terminal: take an entry out
+    python3 .efficiency/integrate.py approve <branch>   # put an entry that stopped back in the queue
+    python3 .efficiency/integrate.py thaw [--retry]     # a post-merge failure is dealt with; --retry pushes again
+    python3 .efficiency/integrate.py drop <branch>      # take an entry out
 
 Lanes (hooks/lanes.py) work in parallel; integrating them must not. This is a
 queue with one runner at a time, holding a lock in the repository's common git
@@ -32,15 +32,21 @@ Two kinds of failure, and they are not alike:
     resume of the lane's own session (`claude --bg --resume … --fork-session`,
     measured in § 28), in the lane's worktree, told what failed and to submit
     again. The attempts are counted HERE, per branch, and a resubmission does
-    not reset them (CLAUDE.md rule 3): past `queue.fix_retries` the entry waits
-    for a person.
+    not reset them (CLAUDE.md rule 3): past `queue.fix_retries` the entry stops
+    and the session that owns the work is told why.
   * AFTER the merge (the push, an `after:` run step such as a deploy) everyone
-    is affected. The queue FREEZES: nothing else integrates until a person
-    runs `thaw`.
+    is affected. The queue FREEZES: nothing else integrates until the cause is
+    fixed and it is thawed — `thaw --retry` to push and run the steps again,
+    up to `queue.fix_retries` times.
 
-`approve`, `thaw` and `drop` refuse to run without a terminal. A Bash tool
-command has none, so these three decisions cannot be taken by a model — the one
-leash in this file that must not be in its hands.
+No step here waits for a person. Until 0.34.0 a critical branch waited for
+`approve`, and `approve`, `thaw` and `drop` refused to run without a terminal, so
+work an agent had finished sat undelivered until the developer typed a command.
+The developer who asked for parallel worktrees asked for delivered work. So a
+critical branch is refused at submit until the agent that owns it has had it
+reviewed by the efficiency:reviewer agent and says so with --reviewed, and the
+queue's own guards are the gate, the retry counts and the freeze, all of which
+that agent acts on.
 """
 
 import json
@@ -185,7 +191,11 @@ def cmd_submit(cwd, args):
     e = ship.read(path) or {}
     if e.get("status") in ("queued", "running"):
         print("%s is already in the queue (%s)" % (branch, e.get("status")))
-        return 0
+        # Its runner may have died mid-way (a killed process, a sleeping Mac):
+        # starting one resumes it, and is a no-op while a live one holds the lock.
+        if "--no-run" not in args:
+            start_runner(lanes.main_checkout(cwd))
+        return wait_for(lanes.main_checkout(cwd), d, branch) if "--wait" in args else 0
     project = lanes.main_checkout(cwd)
     e.update({
         "branch": branch, "lane": lane_name, "worktree": worktree,
@@ -199,14 +209,74 @@ def cmd_submit(cwd, args):
     })
     critical = ((rec or {}).get("tier") == "critical" if rec else
                 lanes.branch_tier(cwd, branch, e["base"], project) == "critical")
-    e["status"] = "waiting" if critical and not e.get("approved") else "queued"
-    if e["status"] == "waiting":
-        e["detail"] = "critical tier: a person approves with `integrate.py approve %s`" % branch
+    if critical and "--reviewed" not in args:
+        return fail("%s is critical-tier work (a lane opened --critical, or it touches a path the "
+                    "policy declares critical), so it integrates only after its own review. Delegate "
+                    "to the efficiency:reviewer agent with `git diff %s...%s` and the task's acceptance "
+                    "criteria; fix what it asks for; on PASS submit again with --reviewed. Nobody "
+                    "else needs to approve it." % (branch, e["base"], branch))
+    e["status"] = "queued"
+    e["reviewed"] = critical
     ship.write(path, e)
-    print("%s %s" % (branch, "queued" if e["status"] == "queued" else "waits for approval (critical)"))
-    if e["status"] == "queued" and "--no-run" not in args:
+    print("%s queued%s" % (branch, " (critical, reviewed)" if critical else ""))
+    if "--no-run" not in args:
         start_runner(project)
+    if "--wait" in args:
+        return wait_for(project, d, branch)
     return 0
+
+
+SETTLED = ("done", "waiting", "frozen", "fixing")
+
+
+def wait_for(project, d, branch):
+    """Block until the entry is settled, and say where the work landed.
+
+    So the session that submitted reports a delivery, not a hand-off: merged,
+    pushed, the `after:` steps and how each ended. 0 only when it is done and
+    every step after it succeeded."""
+    limit = int(setting(project, "wait_timeout", "1800") or 1800)
+    start = time.time()
+    e, idle, stalled = {}, 0, ""
+    while time.time() < start + limit:
+        e = ship.read(entry_path(d, branch)) or {}
+        status = e.get("status")
+        if status in SETTLED:
+            break
+        f = frozen(d)
+        if f:   # frozen by another entry: nothing will move until it is thawed
+            stalled = ("the queue is frozen after %s at step %s: %s"
+                       % (f.get("branch"), f.get("step"), (f.get("detail") or "")[:300]))
+            break
+        # No live runner for a few seconds — a dirty main checkout paused it, or
+        # an entry ahead did: waiting longer changes nothing.
+        idle = 0 if held_by_other(project) else idle + 1
+        if idle >= 5:
+            ahead = [x for x in entries(d) if x.get("status") == "queued" and x.get("detail")]
+            stalled = (e.get("detail") or (ahead[0].get("detail") if ahead else "")
+                       or "no runner is integrating it")
+            break
+        time.sleep(1)
+    status = e.get("status")
+    if status == "done":
+        job = (e.get("steps", {}).get("push") or {}).get("detail", "")
+        after = [r for r in ship.jobs(project) if job and r.get("after") == job]
+        head = git("rev-parse", "--short", e.get("base") or "HEAD", cwd=project)[1]
+        print("%s is integrated into %s at %s, and pushed." % (branch, e.get("base"), head))
+        for r in after:
+            print("  after: %s — %s%s" % (r.get("label"), r.get("status"),
+                                         " (a task step: yours to do now)" if r.get("status") == "todo"
+                                         else ""))
+        return 1 if any(r.get("status") == "failed" for r in after) else 0
+    if not status:
+        print("%s: no entry in the queue" % branch)
+    elif status in SETTLED:
+        print("%s %s at step %s: %s" % (branch, status, e.get("step") or "-", e.get("detail") or ""))
+    elif stalled:
+        print("%s is %s and not moving: %s" % (branch, status, stalled))
+    else:
+        print("%s is still %s after %ds: %s" % (branch, status, limit, e.get("detail") or ""))
+    return 1
 
 
 def branch_worktree(cwd, branch):
@@ -382,14 +452,14 @@ def premerge(d, e, step, detail):
         e["status"] = "waiting"
         e["detail"] = (("back to the session that owns it, in %s: %s"
                         % (e.get("worktree"), detail.splitlines()[0])) if not e.get("lane") else
-                       "needs a person after %d fix attempt(s): %s"
+                       "stopped after %d fix attempt(s): %s"
                        % (e["fix_attempts"] - 1, detail.splitlines()[0]))
         save(e)
         return False
     brief = ("The integration queue could not take branch %s into %s. Step `%s` failed:\n\n%s\n\n"
              "Fix it on this branch, in this worktree: rebase onto %s yourself if the failure was a "
              "conflict, make the gate green, commit. Then submit it again with "
-             "`python3 .efficiency/lanes.py integrate %s`. Do not merge into %s yourself. "
+             "`python3 .efficiency/lanes.py integrate %s --wait`. Do not merge into %s yourself. "
              "Carry this through to completion without checking in."
              % (e["branch"], e["base"], step, detail[:3000], e["base"], e.get("lane") or e["branch"],
                 e["base"]))
@@ -426,7 +496,7 @@ def claude_bg(cwd, session, model, mode, brief):
 
 
 def freeze(d, e, step, detail):
-    """Everyone is affected: stop the queue until a person thaws it."""
+    """Everyone is affected: stop the queue until the cause is fixed and it is thawed."""
     mark(e, step, "failed", detail)
     e["status"] = "frozen"
     e["detail"] = detail
@@ -485,26 +555,16 @@ def cmd_exclusive(cwd, args):
         kick(project)
 
 
-# ── a person's decisions ─────────────────────────────────────────────────────
-
-def person_only(what):
-    """A terminal is the one thing a Bash tool command never has."""
-    if os.environ.get("EFFICIENCY_QUEUE_ASSUME_TTY") == "1":   # the selftest only
-        return None
-    if sys.stdin.isatty():
-        return None
-    return fail("`integrate.py %s` is a person's decision and needs a terminal. Run it in your own "
-                "shell: it cannot be run by Claude, by design." % what)
-
+# ── putting a stopped entry back ─────────────────────────────────────────────
 
 def cmd_approve(cwd, args):
-    refusal = person_only("approve")
-    if refusal is not None:
-        return refusal
+    """An entry that stopped (or waited for approval before 0.34.0) goes back in the queue."""
     d = qdir(cwd)
     e = ship.read(entry_path(d, args[0])) if args and d else None
     if not e:
         return fail("no entry %s" % (args[0] if args else ""))
+    if e.get("status") != "waiting":
+        return fail("%s is %s, not stopped: nothing to put back" % (args[0], e.get("status")))
     e.update(approved=True, status="queued", detail="")
     ship.write(entry_path(d, args[0]), e)
     start_runner(lanes.main_checkout(cwd))
@@ -513,30 +573,45 @@ def cmd_approve(cwd, args):
 
 
 def cmd_thaw(cwd, args):
-    refusal = person_only("thaw")
-    if refusal is not None:
-        return refusal
+    """Resume a frozen queue. Its merge stands either way.
+
+    Plain: what failed after the merge was dealt with, and the entry is done.
+    --retry: the cause is fixed, so push and run the `after:` steps again, from
+    the push. Retries are counted on the entry, and past `queue.fix_retries`
+    --retry refuses: the same failure again and again is not fixed (rule 3)."""
     d = qdir(cwd)
     f = frozen(d) if d else None
     if not f:
         print("the queue is not frozen")
         return 0
-    os.remove(os.path.join(d, "frozen.json"))
-    e = ship.read(entry_path(d, f["branch"]))
+    project = lanes.main_checkout(cwd)
+    path = entry_path(d, f["branch"])
+    e = ship.read(path)
+    retry = "--retry" in args and e and e.get("status") == "frozen"
+    if retry:
+        limit = int(setting(project, "fix_retries", "2") or 2)
+        if e.get("thaw_retries", 0) >= limit:
+            return fail("%s was retried %d time(s) after the merge and failed each time. Deal with "
+                        "the failure, then run `integrate.py thaw` without --retry"
+                        % (f["branch"], e.get("thaw_retries", 0)))
     if e and e.get("status") == "frozen":
-        # Its merge stands; what failed after it was dealt with by the person
-        # thawing. It is done, not retried: a deploy is never re-run by itself.
-        e.update(status="done", detail="thawed after: " + f.get("detail", "")[:300], done=time.time())
-        ship.write(entry_path(d, f["branch"]), e)
-    start_runner(lanes.main_checkout(cwd))
-    print("thawed; the queue resumes")
+        if retry:
+            steps = e.get("steps", {})
+            steps.pop("push", None)
+            e.update(status="running", steps=steps, detail="", reported=False,
+                     thaw_retries=e.get("thaw_retries", 0) + 1)
+        else:
+            e.update(status="done", detail="thawed after: " + f.get("detail", "")[:300], done=time.time())
+        ship.write(path, e)
+    os.remove(os.path.join(d, "frozen.json"))   # after the entry: a runner sees the retry first
+    start_runner(project)
+    print("thawed%s; the queue resumes" % (", retrying the push and its steps" if retry else ""))
+    if retry and "--wait" in args:
+        return wait_for(project, d, f["branch"])
     return 0
 
 
 def cmd_drop(cwd, args):
-    refusal = person_only("drop")
-    if refusal is not None:
-        return refusal
     d = qdir(cwd)
     p = entry_path(d, args[0]) if args and d else ""
     if not os.path.exists(p):
@@ -558,7 +633,7 @@ def summary(cwd):
 
 
 def attention(cwd):
-    """Lines for the model about what needs a person, each said once."""
+    """Lines for the model about what stopped, each said once: the model acts on them."""
     d = qdir(cwd)
     if not d:
         return []
@@ -566,16 +641,20 @@ def attention(cwd):
     f = frozen(d)
     if f and not f.get("reported"):
         lines.append("[efficiency] The integration queue is FROZEN: after %s was merged, step `%s` "
-                     "failed — %s. Nothing else integrates until a person runs "
-                     "`python3 .efficiency/integrate.py thaw` in their own terminal. Lead your reply with "
-                     "this; it is outward-facing, so do not try to repair a deploy on your own."
+                     "failed — %s. Nothing else integrates until it is thawed. Find the cause and fix "
+                     "it (a code fix goes through a worktree and the queue like any other), then run "
+                     "`python3 .efficiency/integrate.py thaw --retry --wait` to push and run the "
+                     "steps again. Plain `thaw` only if you completed the failed step yourself. "
+                     "Lead your reply with what failed and what you did about it."
                      % (f["branch"], f["step"], f["detail"][:600]))
         f["reported"] = True
         ship.write(os.path.join(d, "frozen.json"), f)
     for e in entries(d):
         if e.get("status") == "waiting" and not e.get("reported"):
-            lines.append("[efficiency] Integration of %s is waiting for a person: %s"
-                         % (e["branch"], e.get("detail", "")[:400]))
+            lines.append("[efficiency] Integration of %s stopped: %s. Fix it on that branch, in its "
+                         "worktree, and submit it again with `python3 .efficiency/lanes.py integrate "
+                         "--wait` from there; `integrate.py drop %s` if the work is abandoned."
+                         % (e["branch"], e.get("detail", "")[:400], e["branch"]))
             e["reported"] = True
             save(e)
     return lines

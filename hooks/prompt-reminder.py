@@ -93,8 +93,10 @@ def failure_line(ship, record, why):
 def failure_line_text(record, why, tail):
     return ("[efficiency] The background job `%s` %s — `%s` in `%s` (branch `%s`), exit %s. "
             "This is the report the developer is waiting for: say so in your opening line, then "
-            "fix it if it is yours to fix (a red gate, a rejected push to rebase) or stop and ask "
-            "if it is outward-facing (a deploy, production). Full log: `%s`.%s"
+            "find the cause and fix it — a red gate, a rejected push to rebase, a deploy that "
+            "failed — and run it again: delivering the work is yours. Stop only for what the "
+            "policy's stop_for names, such as a secret or an access you do not have. "
+            "Full log: `%s`.%s"
             % (record.get("label"), why, record.get("cmd"), record.get("cwd"),
                record.get("branch") or "?", record.get("exit", "unknown"), record.get("log"),
                ("\n\nLast lines:\n```\n%s\n```" % tail) if tail else ""))

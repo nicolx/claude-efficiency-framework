@@ -493,8 +493,11 @@ def case_moved_session_integrates_its_branch():
     open(os.path.join(wt2, "core", "engine.py"), "w").write("x\n")
     commit_all(r, "core", cwd=wt2)
     code, out = r.lanes("integrate", "--no-run", cwd=wt2)
-    check("a branch touching a critical path waits for the developer's approval",
-          "waits for approval" in out, out)
+    check("a branch touching a critical path is refused until its own review, not a person's",
+          code != 0 and "efficiency:reviewer" in out and "--reviewed" in out, out)
+    code, out = r.lanes("integrate", "--reviewed", "--no-run", cwd=wt2)
+    check("…and is queued once the session says it was reviewed",
+          code == 0 and "worktree-core queued (critical, reviewed)" in out, out)
     r.done()
 
 
@@ -589,7 +592,8 @@ def case_review_findings_stay_fixed():
     open(os.path.join(wt2, "api", "security", "auth.py"), "w").write("x\n")
     commit_all(r, "sec", cwd=wt2)
     code, out = r.lanes("integrate", "--no-run", cwd=wt2)
-    check("a one-line `critical: [...]` list still holds a critical branch", "waits for approval" in out, out)
+    check("a one-line `critical: [...]` list still classifies a critical branch",
+          code != 0 and "efficiency:reviewer" in out, out)
     r.done()
 
 

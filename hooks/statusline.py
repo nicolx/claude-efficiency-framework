@@ -326,11 +326,11 @@ def queue_line(project, cols, warn, dim, off):
     except Exception:
         return ""
     if frozen:
-        return "%s%s%s" % (warn, fit("🔴 integration frozen after %s (%s) · thaw it yourself: "
-                                     "python3 .efficiency/integrate.py thaw"
+        return "%s%s%s" % (warn, fit("🔴 integration frozen after %s (%s) · Claude fixes it, then "
+                                     "integrate.py thaw --retry"
                                      % (frozen.get("branch"), frozen.get("step")), cols), off)
     if waiting:
-        return "%s%s%s" % (warn, fit("🛣 integration waits for you: %s"
+        return "%s%s%s" % (warn, fit("🛣 integration stopped, back to its session: %s"
                                      % ", ".join(e["branch"] for e in waiting), cols), off)
     if running or queued:
         parts = ["integrating %s" % running[0]["branch"]] if running else []

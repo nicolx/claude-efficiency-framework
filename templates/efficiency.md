@@ -93,7 +93,7 @@ routing:
   mechanical: { implement: haiku,  review: none, ask: never }
   standard:   { implement: sonnet, review: none, ask: never }
   sensitive:  { implement: sonnet, review: opus, ask: on_review_blocked }
-  critical:   { design: opus, implement: sonnet, review: opus, ask: before_done }
+  critical:   { design: opus, implement: sonnet, review: opus, ask: on_review_blocked }
 
 # ── Parallelism ──────────────────────────────────────────────────────────────
 # Routing picks the model; this picks how many run at once. Fast mode buys the
@@ -145,7 +145,8 @@ lanes:
   # queue below when its work is committed and green. Without it, sessions in
   # one checkout mix each other's changes into their commits. A file edit or a
   # `git commit` in the main checkout is refused with the steps. A branch that
-  # touches a critical path waits for your approval, as a critical lane does.
+  # touches a critical path is integrated once the efficiency:reviewer agent
+  # has passed it, as a critical lane is.
   # Nothing is refused until this file is committed. Only you can turn it off:
   # this file is in the main checkout, which a session may not edit.
   # off: every session works in the main checkout, as before.
@@ -169,8 +170,10 @@ lanes:
 #   A failure BEFORE the merge (conflict, red gate) touches only that lane: a
 #   forked resume of its own session fixes it, up to fix_retries times.
 #   A failure AFTER the merge (push, deploy step) touches everyone: the queue
-#   freezes until a person runs `python3 .efficiency/integrate.py thaw`.
-# A lane opened with --critical waits for `integrate.py approve <branch>`.
+#   freezes until Claude fixes the cause and runs `integrate.py thaw --retry`.
+# A critical branch is accepted once the efficiency:reviewer agent passed it
+# (`--reviewed`). No step waits for a person: delivering is the agent's job.
+#   wait_timeout: how long `lanes.py integrate --wait` waits, in seconds (1800).
 queue:
   queue_base: main
   queue_remote: origin

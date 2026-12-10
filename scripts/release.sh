@@ -21,12 +21,36 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 
 DRY=no
-[ "${1:-}" = "--dry-run" ] && DRY=yes
+IF_BUMPED=no
+for arg in "$@"; do
+    case "$arg" in
+        --dry-run)   DRY=yes ;;
+        --if-bumped) IF_BUMPED=yes ;;
+        *) printf 'usage: release.sh [--dry-run] [--if-bumped]\n' >&2; exit 2 ;;
+    esac
+done
 
 bold() { printf '\033[1m%s\033[0m\n' "$1"; }
 die()  { printf '\033[31mrefused\033[0m — %s\n' "$1" >&2; exit 1; }
 
 command -v git >/dev/null 2>&1 || die "git is not on PATH"
+
+VERSION=$(cat VERSION 2>/dev/null) || die "cannot read VERSION"
+TAG="v$VERSION"
+
+# ── 0. --if-bumped: only when VERSION names a release not yet cut ───────────
+# The integration queue runs this after every integration (`after: when:
+# integrate` in .efficiency/policy.md), so a release is never a separate step
+# somebody has to remember to take. Most integrations do not bump VERSION —
+# docs, scripts, probes — and for them this is a quiet no-op, not a refusal:
+# a failing step would freeze the queue over work that is simply not a release.
+if [ "$IF_BUMPED" = yes ]; then
+    if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null \
+        || git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+        printf '%s is already released — VERSION was not bumped, nothing to cut\n' "$TAG"
+        exit 0
+    fi
+fi
 
 # ── 1. nothing uncommitted ──────────────────────────────────────────────────
 # A tag names a commit, not a working tree. Tagging with changes in flight ships
@@ -36,8 +60,6 @@ if [ -n "$(git status --porcelain)" ]; then
     die "the working tree is dirty. A tag names a commit; commit or stash first."
 fi
 
-VERSION=$(cat VERSION 2>/dev/null) || die "cannot read VERSION"
-TAG="v$VERSION"
 bold "== releasing $TAG"
 
 # ── 2. the gate ─────────────────────────────────────────────────────────────

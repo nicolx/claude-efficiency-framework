@@ -15,6 +15,44 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.34.0] — 2026-12-10
+
+### Changed — finished work is delivered by the agent, end to end
+
+Reported by the developer: 0.29–0.33 made parallel worktrees safe and then left delivery to them.
+A critical branch waited for `integrate.py approve`, a frozen queue for `thaw`, both refusing to run
+without a terminal, and a release was one more command after the merge. Work an agent had finished
+sat on its branch until someone typed. Nothing in delivery waits for a person now; quality comes
+from the agent's own review and the queue's guards.
+
+- **`lanes.py integrate --wait`** (and `integrate.py submit --wait`) blocks until the branch is
+  merged, pushed and every `after:` step has run, then prints where it landed and how each step
+  ended. Exit 0 only when all of it succeeded; otherwise the reason, for the session to fix. The
+  charter, the isolation text and the lanes skill tell a session to run it itself, in the same turn,
+  and never to leave the developer a command to finish its work. `queue.wait_timeout` (default
+  1800 s) bounds the wait.
+- **A critical branch is approved by its review, not by a person.** Submitting a lane opened
+  `--critical`, or a branch touching a path the policy declares critical, is refused until the
+  `efficiency:reviewer` agent has passed the diff and the session submits again with `--reviewed`.
+  The refusal says how. The default routing for `critical` is `ask: on_review_blocked`; the charter's
+  critical stop is now a review that still blocks after one fix.
+- **`approve`, `thaw` and `drop` run without a terminal**, and are allowed without a prompt.
+  `approve` puts a stopped entry back in the queue, including one left waiting by an older version.
+- **`integrate.py thaw --retry`** resumes a frozen entry from the push: it pushes again and re-runs
+  the `after:` steps. Retries are counted on the entry and refused past `queue.fix_retries`, so a
+  failure that keeps failing is not retried forever (rule 3). The freeze notice, the status line and
+  the failure report now tell the agent to find the cause, fix it and thaw. A failed deploy is the
+  agent's to fix like a red gate; it stops only for what `stop_for` names, such as missing access.
+- **Charter:** integrating finished work and the steps the policy declares `after:` it — a deploy, a
+  release — were declared by the developer in advance, so they are not an outward-facing action to
+  ask about.
+
+### Added — this repo releases itself on integration
+
+- `scripts/release.sh --if-bumped` is a quiet no-op when `v$VERSION` already exists, locally or on
+  origin, so it can run after every integration. `.efficiency/policy.md` declares it `after: when:
+  integrate`: integrating a branch that bumps `VERSION` cuts, pushes and verifies the release.
+
 ## [0.33.1] — 2026-12-10
 
 ### Fixed — a run drives only the session that armed it

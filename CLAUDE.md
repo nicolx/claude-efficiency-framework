@@ -83,6 +83,11 @@ So the rule has a second half. A version is not released by committing it:
 bash scripts/release.sh          # gate, changelog, tag, push, then verify the ref on origin
 ```
 
+Nobody runs it by hand any more. `.efficiency/policy.md` declares it `after: when: integrate` with
+`--if-bumped`, so integrating a branch that bumps `VERSION` releases it, and any other integration
+leaves it a no-op. Deliver a release the way you deliver any work: `python3 .efficiency/lanes.py
+integrate --wait` from your worktree.
+
 The tag it cuts points at a **distribution commit**, made by `scripts/lib/distribution.py`: the files
 a consumer installs and nothing else, as a child of HEAD. That file is where "what is distributed"
 is defined.

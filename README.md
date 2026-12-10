@@ -395,9 +395,11 @@ queue (`hooks/integrate.py`). Under one lock, the queue rebases the branch, runs
 rebased tree, fast-forwards the base in the main checkout, pushes, and runs the `after:` steps for
 `integrate`. A conflict or a red gate concerns only that lane: the queue moves on, and a forked
 resume of the lane's own session fixes it, a bounded number of times. A failed push or deploy
-happened after the merge, so it freezes the queue until you thaw it. Releases and deploys started
-by hand take the same lock. Critical lanes wait for your approval, which a model cannot give: it
-needs a terminal.
+happened after the merge, so it freezes the queue until Claude has fixed the cause and thawed it.
+Releases and deploys started by hand take the same lock. A critical branch is accepted once the
+`efficiency:reviewer` agent has passed it. Nothing in the queue waits for you: a session that
+finishes its work runs `lanes.py integrate --wait` itself and reports where the work landed —
+merged, pushed, and every `after:` step, a deploy or a release, already run.
 
 **Steps after a job.** *After a deploy, always tidy* is declared once, in the policy's `after:`
 list, and keyed to the job's label (or to its command, with `match:`). A `run:` step is a command

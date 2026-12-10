@@ -8,6 +8,13 @@ queue:
   # such as the release tag in flight); integration accepts that, not a failure.
   queue_gate: "bash scripts/qa.sh; test $? -eq 0 -o $? -eq 2"
 
+# Integrating a branch that bumps VERSION releases it: tag, push, verify on
+# origin. Any other integration is a no-op for this step. CLAUDE.md rule 6.
+after:
+  - when: integrate
+    run: "bash scripts/release.sh --if-bumped"
+    label: release
+
 budget:
   continuations: 40
   gate_retries: 2
@@ -36,7 +43,7 @@ routing:
   mechanical: { implement: haiku,  review: none, ask: never }
   standard:   { implement: sonnet, review: none, ask: never }
   sensitive:  { implement: sonnet, review: opus, ask: on_review_blocked }
-  critical:   { design: opus, implement: sonnet, review: opus, ask: before_done }
+  critical:   { design: opus, implement: sonnet, review: opus, ask: on_review_blocked }
 
 stop_for:
   - irreversible_or_outward_facing
