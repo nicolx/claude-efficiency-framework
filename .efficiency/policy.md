@@ -3,6 +3,10 @@ gate: "bash scripts/qa.sh"
 
 lanes:
   lane_permission_mode: auto
+queue:
+  # This gate exits 2 for "passed what could run" (skips it cannot run here,
+  # such as the release tag in flight); integration accepts that, not a failure.
+  queue_gate: "bash scripts/qa.sh; test $? -eq 0 -o $? -eq 2"
 
 budget:
   continuations: 40

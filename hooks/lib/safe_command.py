@@ -208,6 +208,34 @@ def _segment(words, globbed):
             return "lanes.py status only reads"
         if args[1:2] == ["resume"] and len(args) == 3:
             return "lanes.py resume only prints a command"
+        # A lane handing its own finished branch to the queue: what the
+        # developer decided lanes do (critical ones then wait for approval,
+        # which no command here can give).
+        if args[1:2] == ["integrate"] and len(args) <= 3:
+            return "lanes.py integrate hands a lane's branch to the integration queue"
+        return None
+
+    # The integration queue. Reading and submitting are the lane's part; the
+    # runner is started by submit. approve, thaw and drop need a terminal and
+    # refuse without one, so they are never allowed here either. `exclusive`
+    # waits for the lock and runs its command through ship.py: allowed only
+    # when that command would be.
+    if cmd in ("python3", "python") and args[:1] == [".efficiency/integrate.py"]:
+        if args[1:2] == ["status"] and all(a == "--all" for a in args[2:]):
+            return "integrate.py status only reads"
+        if args[1:2] == ["submit"] and len(args) >= 3 and all(
+                a in ("--lane", "--no-run") or not a.startswith("-") for a in args[2:]):
+            return "integrate.py submit queues a branch"
+        if args[1:2] == ["exclusive"]:
+            rest = args[2:]
+            if rest[:1] == ["--label"] and len(rest) >= 2:
+                rest = rest[2:]
+            if rest[:1] != ["--"] or len(rest) < 2:
+                return None
+            import shlex
+            inner = rest[1] if len(rest) == 2 else " ".join(shlex.quote(a) for a in rest[1:])
+            reason = classify(inner)
+            return ("integrate.py exclusive runs what would be allowed anyway: %s" % reason) if reason else None
         return None
 
     if cmd == "git":

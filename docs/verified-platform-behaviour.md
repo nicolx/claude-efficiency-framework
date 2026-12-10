@@ -27,6 +27,7 @@ Added: **2026-10-21** · Claude Code **2.1.306** — § 24, the dialogue languag
 Added: **2026-12-09** · Claude Code **2.1.341** — § 25, keeping a Mac awake while Claude works.
 Added: **2026-12-10** · Claude Code **2.1.341** — § 26, parallel lanes and what a finished command does.
 Added: **2026-12-10** · Claude Code **2.1.341** — § 27, who a command runs as, and a lane that waits.
+Added: **2026-12-10** · Claude Code **2.1.341** — § 28, a lane's context brought back in the background.
 
 The re-measurement is the point of the exercise, and it earned its keep on the first attempt: one
 finding had quietly stopped being true, and only running the probe again revealed it.
@@ -1546,6 +1547,31 @@ worktree is gone instead of trusting the message.
 
 Verified: 2026-12-10 · Claude Code 2.1.341 · `scripts/probes/parallel-lanes.sh`
 
+## 28. A lane's context, brought back in the background
+
+Measured **2026-12-10** on **2.1.341** with `scripts/probes/parallel-lanes.sh forkbg`, twice (once by
+hand, once by the committed probe). It underpins how the integration queue starts a lane's fix.
+
+A lane was opened with `claude --bg --worktree`, told a code word, left idle and stopped. Then, from
+**inside that lane's worktree**:
+
+```bash
+claude --bg --resume <lane sessionId> --fork-session -- "<brief>"
+```
+
+| Question | Answer |
+|---|---|
+| Does the fork keep the lane's context? | **Yes**: it wrote the code word it had never been told in this session |
+| Is it a new session? | **Yes**: a new id, so the original transcript is left as it was |
+| Where does it work? | **In the directory it was started from**, the lane's worktree. No new worktree is created |
+| Does it need the original to be running? | No: the original was stopped first |
+
+So a failure found after a lane has finished is fixed by the session that has the lane's context,
+on the lane's branch, unattended, with no person typing anything. `--resume` with `--bg` is not
+listed in `claude --help` as a combination, so this is the measurement that allows it.
+
+Verified: 2026-12-10 · Claude Code 2.1.341 · `scripts/probes/parallel-lanes.sh`
+
 ## Re-running these measurements
 
 Every numbered section ends with a `Verified:` line — date, Claude Code version, and the probe that
@@ -1583,6 +1609,7 @@ bash scripts/probes/parallel-lanes.sh notify     # a finished command opens a tu
 bash scripts/probes/parallel-lanes.sh subagent   # isolation: worktree — own cwd, the parent's CLAUDE_PROJECT_DIR
 bash scripts/probes/parallel-lanes.sh identity   # CLAUDE_CODE_SESSION_ID in Bash: session, subagent (parent's), lane
 bash scripts/probes/parallel-lanes.sh waiting    # a lane on a permission: agents --json says so, Notification fires
+bash scripts/probes/parallel-lanes.sh forkbg     # --bg --resume --fork-session from a lane's worktree: context, new id, same folder
 ```
 
 The probes print verdicts rather than raw numbers to interpret. `stop-cap.sh` says loudly when the hook

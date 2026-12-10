@@ -194,7 +194,7 @@ if git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1; then
             bad "$f is not gitignored — run state or a machine inventory would be committed"
         fi
     done
-    for f in .efficiency/statusline.py .efficiency/ship.py .efficiency/lanes.py .efficiency/midturn-cache.json; do
+    for f in .efficiency/statusline.py .efficiency/ship.py .efficiency/lanes.py .efficiency/integrate.py .efficiency/midturn-cache.json; do
         if [ -f "$ROOT/$f" ] && ! git -C "$ROOT" check-ignore -q "$f" 2>/dev/null; then
             note "$f is not gitignored — the plugin's hooks write it; it is not project work"
         fi

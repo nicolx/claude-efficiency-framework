@@ -184,7 +184,7 @@ def agents():
 
 def cmd_open(cwd, args):
     if len(args) < 4 or "--" not in args:
-        return fail("usage: lanes.py open <name> --model <model> -- \"<brief>\"")
+        return fail("usage: lanes.py open <name> --model <model> [--critical] -- \"<brief>\"")
     name = args[0]
     if not NAME.match(name):
         return fail("a lane name is lowercase letters, digits, '.', '_' or '-', at most 40")
@@ -223,6 +223,10 @@ def cmd_open(cwd, args):
         "base": git("rev-parse", "--abbrev-ref", "HEAD", cwd=project)[1] or "main",
         "model": model, "permission_mode": mode, "user": user, "host": socket.gethostname(),
         "created": time.time(), "status": "open", "brief": brief[:2000],
+        # A critical lane's work is integrated only after a person approves it
+        # (integrate.py approve, which needs a terminal). The routing policy decides
+        # the tier; the lane cannot lower it, because this field is written here.
+        "tier": "critical" if "--critical" in opts else "standard",
     }
     write(os.path.join(d, name + ".json"), record)
     print("lane %s open — session %s, branch %s, %s. `claude attach %s` to look in."
@@ -309,13 +313,27 @@ def cmd_close(cwd, args):
 # never in init's list until lanes found every lane "dirty" with it).
 FRAMEWORK_FILES = {".efficiency/run.md", ".efficiency/autopilot.json", ".efficiency/tools.md",
                    ".efficiency/statusline.py", ".efficiency/ship.py", ".efficiency/lanes.py",
-                   ".efficiency/midturn-cache.json", ".efficiency/.worktree-setup"}
+                   ".efficiency/midturn-cache.json", ".efficiency/.worktree-setup",
+                   ".efficiency/integrate.py"}
 
 
 def uncommitted(wt):
     _, out = git("status", "--porcelain", "--untracked-files=all", cwd=wt)
     paths = [line[3:].strip() for line in out.splitlines() if line.strip()]
     return [p for p in paths if p not in FRAMEWORK_FILES]
+
+
+def cmd_integrate(cwd, args):
+    """The lane's last step: hand its branch to the integration queue.
+
+    With no name, the lane is the one this session is (CLAUDE_CODE_SESSION_ID,
+    § 27), so the brief can say the same words to every lane."""
+    name = args[0] if args else None
+    rec = lane(cwd, name) if name else by_session(cwd, os.environ.get("CLAUDE_CODE_SESSION_ID", ""))
+    if not rec:
+        return fail("no lane %s" % (name or "for this session: name it, `lanes.py integrate <name>`"))
+    import integrate   # beside this file
+    return integrate.cmd_submit(cwd, [rec["branch"], "--lane", rec["name"]])
 
 
 def cmd_install_git_hook(cwd, args):
@@ -421,7 +439,8 @@ def main(argv):
         import selftest_lanes
         return selftest_lanes.run()
     commands = {"open": cmd_open, "status": cmd_status, "resume": cmd_resume,
-                "close": cmd_close, "install-git-hook": cmd_install_git_hook}
+                "close": cmd_close, "integrate": cmd_integrate,
+                "install-git-hook": cmd_install_git_hook}
     if len(argv) < 2 or argv[1] not in commands:
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 2

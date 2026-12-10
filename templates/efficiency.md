@@ -150,6 +150,28 @@ lanes:
   # fresh worktree has no dependencies installed. Empty: nothing runs.
   worktree_setup: ""
 
+# ── Integration queue ────────────────────────────────────────────────────────
+# A lane that finishes hands its branch to the queue (lanes.py integrate). One
+# runner at a time, under a lock, rebases it onto the base, runs the gate on the
+# rebased tree, fast-forwards the base in the MAIN checkout, pushes, and runs
+# the `after:` steps declared `when: integrate`. The main checkout is the
+# integration point: while lanes run, do not work in it — a dirty main checkout
+# pauses the queue.
+#   A failure BEFORE the merge (conflict, red gate) touches only that lane: a
+#   forked resume of its own session fixes it, up to fix_retries times.
+#   A failure AFTER the merge (push, deploy step) touches everyone: the queue
+#   freezes until a person runs `python3 .efficiency/integrate.py thaw`.
+# A lane opened with --critical waits for `integrate.py approve <branch>`.
+queue:
+  queue_base: main
+  queue_remote: origin
+  # What integration requires, if not the gate above (exit 0 is green).
+  queue_gate: ""
+  fix_retries: 2
+  # How long a release or deploy run through `integrate.py exclusive` waits
+  # for a running integration, in seconds, before giving up.
+  exclusive_wait: 1800
+
 # ── Steps after a job ────────────────────────────────────────────────────────
 # "After a deploy, always tidy." A step runs only after a job that SUCCEEDED,
 # in the order listed. `when` is the ship.py label that triggers it; `match`, if

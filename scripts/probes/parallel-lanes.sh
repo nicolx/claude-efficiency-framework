@@ -10,6 +10,7 @@
 #   bash scripts/probes/parallel-lanes.sh subagent   # cwd and CLAUDE_PROJECT_DIR in an isolation: worktree subagent
 #   bash scripts/probes/parallel-lanes.sh identity   # CLAUDE_CODE_SESSION_ID in Bash: main, subagent, lane (§ 27)
 #   bash scripts/probes/parallel-lanes.sh waiting    # a lane stuck on a permission: agents --json, Notification (§ 27)
+#   bash scripts/probes/parallel-lanes.sh forkbg     # --bg --resume --fork-session from a lane's worktree (§ 28)
 #
 # Run it from the root of a checkout Claude Code already trusts: background
 # sessions refuse an untrusted directory, and trust is not inherited from a
@@ -280,6 +281,37 @@ print('VERDICT agents --json shows a lane waiting on a permission:', 'yes' if x.
     git -C "$MAIN" worktree remove -f -f "$MAIN/.claude/worktrees/probe-lane-w" 2>/dev/null
     git -C "$MAIN" branch -D worktree-probe-lane-w >/dev/null 2>&1
     ;;
+forkbg)
+    # The integration queue starts a lane's fix this way: a forked resume of the
+    # lane's session, in the background, run from the lane's worktree. Does it
+    # keep the context, get a new id, and work in that worktree (not a new one)?
+    ID=$(cd "$REPO" && claude --bg --worktree probe-lane-f --model haiku --setting-sources project,local \
+        --permission-mode default -- "Remember the code word HERON-42. Use no tool. Reply: noted." 2>&1 \
+        | sed -n 's/.*backgrounded · //p'); LANES+=("$ID")
+    for _ in $(seq 1 45); do
+        claude agents --json --all | python3 -c "import json,sys;sys.exit(0 if any(a.get('id')=='$ID' and a.get('status')=='idle' for a in json.load(sys.stdin)) else 1)" && break
+        sleep 2
+    done
+    SID=$(claude agents --json --all | python3 -c "import json,sys;print(next((a.get('sessionId') for a in json.load(sys.stdin) if a.get('id')=='$ID'),''))")
+    claude stop "$ID" >/dev/null 2>&1
+    W="$MAIN/.claude/worktrees/probe-lane-f"
+    FID=$(cd "$W" && claude --bg --resume "$SID" --fork-session --model haiku --setting-sources project,local \
+        --permission-mode acceptEdits -- "Write the code word you were asked to remember, alone, into answer.txt in the current directory with the Write tool. Reply: done." 2>&1 \
+        | sed -n 's/.*backgrounded · //p'); LANES+=("$FID")
+    for _ in $(seq 1 45); do [ -f "$W/answer.txt" ] && break; sleep 2; done
+    sleep 2
+    CWD=$(claude agents --json --all | python3 -c "import json,sys;print(next((a.get('cwd') for a in json.load(sys.stdin) if a.get('id')=='$FID'),''))")
+    grep -q HERON-42 "$W/answer.txt" 2>/dev/null && echo "VERDICT a background forked resume keeps the context: yes" \
+        || echo "VERDICT a background forked resume keeps the context: NO"
+    [ -n "$FID" ] && [ "$FID" != "$ID" ] && echo "VERDICT it is a new session id: yes ($ID -> $FID)" \
+        || echo "VERDICT it is a new session id: NO"
+    [ "$CWD" = "$W" ] && echo "VERDICT it works in the worktree it was started from, creating none: yes" \
+        || echo "VERDICT it works in the worktree it was started from, creating none: NO ($CWD)"
+    rm -f "$W/answer.txt"
+    claude stop "$FID" >/dev/null 2>&1; claude rm "$FID" >/dev/null 2>&1; claude rm "$ID" >/dev/null 2>&1
+    git -C "$MAIN" worktree remove -f -f "$W" 2>/dev/null
+    git -C "$MAIN" branch -D worktree-probe-lane-f >/dev/null 2>&1
+    ;;
 *)
-    sed -n '2,21p' "$0"; exit 2 ;;
+    sed -n '2,22p' "$0"; exit 2 ;;
 esac

@@ -196,6 +196,7 @@ def refresh_statusline(project, plugin_root):
     copy_into(project, plugin_root, "statusline.py")
     copy_into(project, plugin_root, "ship.py")
     copy_into(project, plugin_root, "lanes.py")
+    copy_into(project, plugin_root, "integrate.py")
 
 
 def prepare_lane(project, plugin_root):

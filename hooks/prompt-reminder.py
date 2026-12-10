@@ -192,6 +192,13 @@ def main():
         return 0
 
     lines = list(shipped)
+    try:   # the integration queue: a freeze or a lane waiting is said once; a paused queue restarts
+        sys.path.insert(0, HERE)
+        import integrate
+        lines.extend(integrate.attention(project))
+        integrate.kick(project)
+    except Exception:
+        pass   # rule 2: a defect here never stands between the developer and their prompt
     try:
         sys.path.insert(0, os.path.join(HERE, "lib"))
         import language

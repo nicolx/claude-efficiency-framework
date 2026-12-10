@@ -283,6 +283,29 @@ def lanes_line(project, cols, warn, dim, off):
                                 cols), off)
 
 
+def queue_line(project, cols, warn, dim, off):
+    """The integration queue: frozen and waiting loudly, moving quietly."""
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import integrate
+        frozen, running, queued, waiting = integrate.summary(project)
+    except Exception:
+        return ""
+    if frozen:
+        return "%s%s%s" % (warn, fit("🔴 integration frozen after %s (%s) · thaw it yourself: "
+                                     "python3 .efficiency/integrate.py thaw"
+                                     % (frozen.get("branch"), frozen.get("step")), cols), off)
+    if waiting:
+        return "%s%s%s" % (warn, fit("🛣 integration waits for you: %s"
+                                     % ", ".join(e["branch"] for e in waiting), cols), off)
+    if running or queued:
+        parts = ["integrating %s" % running[0]["branch"]] if running else []
+        if queued:
+            parts.append("%d queued" % len(queued))
+        return "%s%s%s" % (dim, fit("⏳ " + " · ".join(parts), cols), off)
+    return ""
+
+
 def main():
     try:
         payload = json.load(sys.stdin)
@@ -311,6 +334,10 @@ def main():
         print(line)
 
     line = lanes_line(project, cols, warn, dim, off)
+    if line:
+        print(line)
+
+    line = queue_line(project, cols, warn, dim, off)
     if line:
         print(line)
 

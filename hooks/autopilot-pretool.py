@@ -321,7 +321,7 @@ def equip_subagent_worktree(payload, project):
     if not os.path.exists(os.path.join(project, ".efficiency", "policy.md")):
         return
     dst_dir = os.path.join(cwd, ".efficiency")
-    for name in ("ship.py", "lanes.py"):
+    for name in ("ship.py", "lanes.py", "integrate.py"):
         dst = os.path.join(dst_dir, name)
         if os.path.exists(dst):
             continue

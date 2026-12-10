@@ -133,6 +133,9 @@ python3 .efficiency/ship.py --label push -- 'git push origin HEAD'
 - **Steps the policy declares `after:` a job are part of that job**, not new work. When one is
   handed to you, do it, in order, close a `task:` step with the `--done` command given, and list
   the steps in the report beside where the work landed.
+- **A release or a deploy goes through the integration lock**, `python3 .efficiency/integrate.py
+  exclusive --label <label> -- <cmd>`, so it never runs beside a lane being integrated. If the
+  queue is frozen, say so first: only the developer thaws it.
 - **Run it in the foreground** for a `critical`-tier task, for anything the policy lists under
   `ship.foreground`, and when what you do next depends on the outcome, such as tagging the commit
   you are pushing.

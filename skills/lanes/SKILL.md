@@ -38,8 +38,10 @@ colleague who has not heard this conversation:
 
 - the tasks, each with its acceptance criteria, as a run would carry them;
 - **"Carry this through to completion without checking in"** — that line arms its autopilot;
-- the gate to run, and that it commits on its own branch through `.efficiency/ship.py` and
-  **never merges into the base branch**;
+- the gate to run, and that it commits on its own branch and **never merges into the base branch
+  itself**;
+- that when the work is committed and the gate is green, its **last step** is
+  `python3 .efficiency/lanes.py integrate`, which hands the branch to the integration queue;
 - that its last commit's message body is the **handoff**: what was done, what was not, what the
   next person must know. Whoever closes the lane copies it into the registry, and it is what
   survives once the transcript is gone.
@@ -64,16 +66,47 @@ Every commit a lane makes is signed `Claude-Session:`, `Claude-Lane:` and `Claud
 repository's commit hook, if `/efficiency:init` installed it. `git log` then answers which session
 did what, and from which it is resumed.
 
+Open a lane with `--critical` when the routing policy puts its work in the critical tier: the queue
+then holds it until the developer runs `python3 .efficiency/integrate.py approve <branch>` in their
+own terminal. That command refuses to run without one, so you cannot give the approval yourself.
+
+## Integration
+
+`lanes.py integrate` queues the branch and starts the runner in the background. One lane at a time,
+under a lock, the runner rebases it onto the base, runs the gate on the rebased tree, fast-forwards
+the base **in the main checkout**, pushes, runs the policy's `after:` steps for `integrate`, and
+closes the lane. While lanes run, leave the main checkout clean: a dirty one pauses the queue rather
+than merge onto someone's work.
+
+```bash
+python3 .efficiency/integrate.py status
+```
+
+- **A conflict or a red gate** concerns only that lane. The queue moves on, and a forked resume of
+  the lane's own session is started to fix it (§ 28) and to integrate again. The attempts are
+  counted by the queue, not by the lane. Past `queue.fix_retries`, the lane waits for the developer.
+- **A failed push or a failed `after:` step** happened after the merge, so it concerns everyone: the
+  queue **freezes**. Report it and stop. Only the developer thaws it, in their own terminal, with
+  `python3 .efficiency/integrate.py thaw`; a deploy is never retried on its own.
+
+A release or a deploy run outside the queue still takes its lock, so it never runs beside an
+integration:
+
+```bash
+python3 .efficiency/integrate.py exclusive --label release -- bash scripts/release.sh
+```
+
 ## Closing
+
+The queue closes a lane it has integrated. By hand:
 
 ```bash
 python3 .efficiency/lanes.py close <name>
 ```
 
-It refuses a lane whose branch is not yet in the base branch: merging is integration, and it is not
-this tool's job. Merge lanes **one at a time**, with the gate green after each, then close each one.
-Closing stops the session, removes its worktree and branch, checks they really are gone, and keeps
-the handoff and the session id in the registry.
+It refuses a lane whose branch is not yet in the base branch. Closing stops the session, removes its
+worktree and branch, checks they really are gone, and keeps the handoff and the session id in the
+registry.
 
 `close <name> --abandon` throws a lane's committed work away, for a lane whose result is not wanted.
 Only when the developer says so. Uncommitted changes still stop it, and the registry keeps the tip

@@ -15,6 +15,67 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.29.0] — 2026-12-10
+
+### Added — the integration queue: lanes integrate themselves, one at a time
+
+- `hooks/integrate.py`, deployed to `.efficiency/integrate.py` like its siblings. A lane's last step
+  is `lanes.py integrate`, which queues its branch and starts a detached runner. One runner at a
+  time holds a lock (`O_EXCL`, in the common git dir; a dead runner's lock is taken over and
+  reported). Its steps, each written down before the next:
+  1. check the main checkout is on the base and clean;
+  2. fast-forward the base from its remote;
+  3. rebase the lane;
+  4. run `queue.queue_gate` (or the gate) on the rebased tree;
+  5. `merge --ff-only` in the main checkout;
+  6. push through `ship.py --label integrate`, so the `after:` steps from 0.28.0 follow it;
+  7. close the lane.
+
+  A runner that dies is resumed at its step, not restarted: a merge is never redone.
+- Before the merge, a conflict or a red gate concerns only that lane. The rebase is aborted, the
+  queue moves on, and the fix starts unattended as `claude --bg --resume <lane session>
+  --fork-session` in the lane's worktree (§ 28). The queue counts the attempts, and a resubmission
+  does not reset them (rule 3). Past `queue.fix_retries` (default 2), the lane waits for a person.
+- After the merge, a failed push or a failed `after:` step freezes the queue. Nothing else
+  integrates, and no deploy is retried, until a person runs `integrate.py thaw`.
+- `thaw`, `approve` (for a lane opened with `lanes.py open --critical`) and `drop` refuse to run
+  without a terminal. A Bash tool command never has one, so these decisions cannot be taken by a
+  model.
+- `integrate.py exclusive --label L -- <cmd>` makes a release or a deploy started by hand wait for
+  the same lock, so it never runs beside an integration. The charter tells the model to use it.
+- A paused queue restarts at the next prompt. The status line shows `⏳ integrating …`, `🛣
+  integration waits for you` or `🔴 integration frozen`. The model is told of a freeze once,
+  and told not to repair a deploy itself.
+- The fence allows `integrate.py status`, `submit`, `lanes.py integrate`, and `exclusive` with a
+  command it would allow anyway.
+- The policy template gains a `queue:` block, with `queue_base`, `queue_remote`, `queue_gate`,
+  `fix_retries` and `exclusive_wait`. This repository sets `queue_gate` to accept the gate's
+  exit 2, "passed what could run".
+
+### Measured
+
+- § 28: a background forked resume started from a lane's worktree keeps the lane's context, gets a
+  new id, and works in that same worktree without creating another (`parallel-lanes.sh forkbg`).
+
+### Tests
+
+- `hooks/selftest_integrate.py`, 34 checks, on a real repository with a real bare remote:
+  - two lanes integrated in order;
+  - two racing runners integrating once;
+  - a conflict starting a fix while the queue moves on;
+  - retries exhausted;
+  - a red gate;
+  - freeze and thaw;
+  - an `after:` failure freezing the queue;
+  - a dirty main checkout pausing it;
+  - a critical lane's approval;
+  - a resume after the merge;
+  - a lane integrating itself and being closed;
+  - the exclusive lock;
+  - the status line and the prompt.
+
+  Three mutations (no terminal check, no retry limit, a lock without `O_EXCL`) each fail it.
+
 ## [0.28.0] — 2026-12-10
 
 ### Added — steps after a job: "after a deploy, always tidy"

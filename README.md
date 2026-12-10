@@ -382,8 +382,16 @@ parallel while you keep talking to this session. A registry in the repository's 
 records which session opened which lane; a lane stuck on a permission shows on the status line as
 *waiting for you*. With the commit hook `/efficiency:init` offers, every commit Claude makes is
 signed with `Claude-Session:`, plus `Claude-Lane:` and `Claude-Origin:` in a lane, read from the
-environment rather than written by the model; a person's commits are left alone. Merging lanes is
-still done one at a time, by hand.
+environment rather than written by the model; a person's commits are left alone.
+
+**Lanes integrate themselves, one at a time.** A finished lane hands its branch to the integration
+queue (`hooks/integrate.py`). Under one lock, the queue rebases the branch, runs the gate on the
+rebased tree, fast-forwards the base in the main checkout, pushes, and runs the `after:` steps for
+`integrate`. A conflict or a red gate concerns only that lane: the queue moves on, and a forked
+resume of the lane's own session fixes it, a bounded number of times. A failed push or deploy
+happened after the merge, so it freezes the queue until you thaw it. Releases and deploys started
+by hand take the same lock. Critical lanes wait for your approval, which a model cannot give: it
+needs a terminal.
 
 **Steps after a job.** *After a deploy, always tidy* is declared once, in the policy's `after:`
 list, and keyed to the job's label (or to its command, with `match:`). A `run:` step is a command
