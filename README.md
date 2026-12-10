@@ -252,9 +252,11 @@ committed setting is the project's *intent*, and `claude plugin install` on each
 *consent*. A repository that could enable a hook-running plugin by itself would be a repository that
 runs code the moment you clone it.
 
-**User scope is safer than it sounds, because the plugin is inert without `.efficiency/policy.md`.**
-Nothing fires, nothing is injected, nothing costs a token in a project that has not adopted it. So
-installing once for everything is not invasive — adoption stays a file, not a switch.
+**User scope is safer than it sounds, because the framework is inert without `.efficiency/policy.md`.**
+No charter, no routing, no autopilot, nothing costs a token in a project that has not adopted it. So
+installing once for everything is not invasive — adoption stays a file, not a switch. The one
+exception is deliberate: the keep-awake hook (macOS) reads no policy, so at user scope the Mac stays
+awake while Claude works in *any* project, which is what a machine-wide setting should do.
 
 **Recommendation:** `user` for your own projects — install once, then run `/efficiency:init` wherever
 you actually want it. **`project`** for shared repositories, so that cloning is enough.

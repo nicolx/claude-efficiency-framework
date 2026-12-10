@@ -21,6 +21,8 @@ while this section has content, so it can never again describe work consumers al
   fixtures read the real `~/.claude/settings.json`. `check_enabled.py` now takes
   `EFFICIENCY_USER_SETTINGS`, as it already took `EFFICIENCY_REGISTRY`, and the tests point both
   at the fixture.
+- The README called the plugin inert without `.efficiency/policy.md`. Since 0.25.0 the keep-awake hook
+  is the deliberate exception: it reads no policy and, at user scope, works in every project.
 
 ## [0.25.0] — 2026-12-09
 
