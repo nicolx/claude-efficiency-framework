@@ -199,6 +199,25 @@ def refresh_statusline(project, plugin_root):
     copy_into(project, plugin_root, "integrate.py")
 
 
+def isolation_line(project, plugin_root):
+    """Tell a session opened in the main checkout to move into a worktree.
+
+    The developer opens several sessions in the same folder; in one checkout
+    their edits and commits mix (§ 31). Said here, near the top, because the
+    harness shows the model a 2 KB preview of this injection; the PreToolUse
+    hook refuses the first edit with the same steps, which is what measured
+    3 of 3 where this alone measured 2 of 3. A lane, already in its worktree,
+    is never told."""
+    try:
+        sys.path.insert(0, os.path.join(plugin_root, "hooks"))
+        import lanes
+        if not lanes.isolation_on(project) or not lanes.in_main_checkout(project):
+            return ""
+        return "# Work in a worktree of your own\n\n%s\n\n---\n\n" % lanes.isolation_text(project)
+    except Exception:
+        return ""
+
+
 def prepare_lane(project, plugin_root):
     """Keep the commit-signing hook current, and set a new lane's worktree up.
 
@@ -211,16 +230,8 @@ def prepare_lane(project, plugin_root):
         sys.path.insert(0, os.path.join(plugin_root, "hooks"))
         import lanes
         lanes.refresh_hook(project)
-        setup = lanes.policy_value(project, "worktree_setup")
-        marker = os.path.join(project, ".efficiency", ".worktree-setup")
-        if (not setup or os.path.exists(marker)
-                or os.sep + os.path.join(".claude", "worktrees") + os.sep not in project + os.sep):
-            return
-        open(marker, "w").write(setup + "\n")
-        subprocess.Popen([sys.executable, os.path.join(plugin_root, "hooks", "ship.py"),
-                          "--label", "worktree setup", "--", setup],
-                         cwd=project, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+        if os.sep + os.path.join(".claude", "worktrees") + os.sep in project + os.sep:
+            lanes.start_worktree_setup(project, os.path.join(plugin_root, "hooks", "ship.py"))
     except Exception:
         return  # never fatal: an unset-up lane fails its gate loudly enough
 
@@ -353,7 +364,7 @@ def main():
     # harness shows this injection as a 2 KB preview of ~18 KB, and a line below
     # the cut is a line the model may never read; this one decides the language
     # of every reply in the session.
-    text = load_language().session_line(project) + text
+    text = load_language().session_line(project) + isolation_line(project, PLUGIN_ROOT) + text
 
     # The backlog is also published continuously, under the prompt, by a status
     # line — because announcing it here once is demonstrably not enough: this

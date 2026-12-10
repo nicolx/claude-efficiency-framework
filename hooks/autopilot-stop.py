@@ -1028,6 +1028,15 @@ def window_tranche(priv, run):
 
 # ── main ─────────────────────────────────────────────────────────────────────
 
+def session_worktree(payload, project):
+    try:
+        sys.path.insert(0, HERE)
+        import lanes
+        return lanes.session_worktree(payload.get("cwd") or "", project)
+    except Exception:
+        return None
+
+
 def main():
     # The supervisor's own session. It runs in an empty directory and would find
     # no run here anyway; this says so without looking.
@@ -1043,6 +1052,11 @@ def main():
         allow_with_note("efficiency autopilot: no project directory, standing aside.")
 
     project = os.path.realpath(project)
+    # A session that moved itself into a worktree keeps CLAUDE_PROJECT_DIR on
+    # the main checkout while its cwd follows it (§ 31). Its run file and its
+    # gate are the worktree's, as a lane's are: otherwise the gate would judge
+    # the main checkout — someone else's tree — and call this session's work green.
+    project = session_worktree(payload, project) or project
     run_path = os.path.join(project, RUN_FILE)
 
     # No run, no autopilot. The common case, and it must cost nothing.

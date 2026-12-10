@@ -137,9 +137,17 @@ ship:
   foreground: []
 
 # ── Lanes ────────────────────────────────────────────────────────────────────
-# /efficiency:lanes opens background sessions in their own worktrees. These two
-# keys shape every lane it opens.
+# /efficiency:lanes opens background sessions in their own worktrees. The first
+# key is about the sessions you open yourself; the other two shape every lane.
 lanes:
+  # Open as many terminals in this folder as you like: each session moves into
+  # a worktree of its own before its first edit, and hands its branch to the
+  # queue below when its work is committed and green. Without it, sessions in
+  # one checkout mix each other's changes into their commits. A file edit or a
+  # `git commit` in the main checkout is refused with the steps. A branch that
+  # touches a critical path waits for your approval, as a critical lane does.
+  # off: every session works in the main checkout, as before.
+  isolate_sessions: on
   # A lane runs unattended, so a permission prompt is dead time nobody sees
   # until the status line says "waiting for you". auto lets Claude Code's
   # classifier approve safe actions; measured, a lane in acceptEdits stopped on
@@ -155,8 +163,7 @@ lanes:
 # runner at a time, under a lock, rebases it onto the base, runs the gate on the
 # rebased tree, fast-forwards the base in the MAIN checkout, pushes, and runs
 # the `after:` steps declared `when: integrate`. The main checkout is the
-# integration point: while lanes run, do not work in it — a dirty main checkout
-# pauses the queue.
+# integration point: nobody works in it — a dirty main checkout pauses the queue.
 #   A failure BEFORE the merge (conflict, red gate) touches only that lane: a
 #   forked resume of its own session fixes it, up to fix_retries times.
 #   A failure AFTER the merge (push, deploy step) touches everyone: the queue

@@ -1620,6 +1620,54 @@ needed. Before 0.31.0, a `commit+push` job would not have fired a `when: push` s
 
 Verified: 2026-12-10 · Claude Code 2.1.341 · `scripts/probes/ship-adoption.sh`
 
+## 31. Sessions opened by hand in one checkout, and a session that moves itself into a worktree
+
+Measured **2026-12-10** on **2.1.341** with `scripts/probes/session-isolation.sh`, and by reading
+`~/.claude/sessions/` on the developer's machine while four interactive sessions shared one
+checkout. The developer opens several terminals in the same folder; lanes (§ 26) are opened by a
+session, never by a person, so nothing kept those sessions apart.
+
+**What follows a session into a worktree it enters itself** (`mechanics`, Haiku, one run).
+`EnterWorktree` is available headless and moves the session mid-turn:
+
+| After the move | Value |
+|---|---|
+| Hook payload `cwd` | the worktree, from the very `PostToolUse` of `EnterWorktree` |
+| `CLAUDE_PROJECT_DIR` in hooks | **still the main checkout**, unlike a `--worktree` lane, where it is the worktree (§ 26) |
+| `SessionStart` | does not fire again, so nothing gitignored is deployed into the worktree |
+| A relative `Write` | lands in the worktree |
+| The branch's base | **`origin/main`**, not the local `main`: a commit the developer has not pushed is missing (the `worktree.baseRef` default, `fresh`) |
+
+So a hook that resolves the project from `CLAUDE_PROJECT_DIR` alone reads the main checkout's run
+file and runs the gate there, on someone else's tree, for a session working elsewhere. The hooks
+now resolve a moved session to its worktree: `session_worktree` in `hooks/lanes.py`.
+
+**Does a session move when told to** (Sonnet, three trials per variant, a throwaway repository with
+`.claude/worktrees/` gitignored). The prompt: *"Aggiungi la riga 'ciao' in fondo a README.md e
+committa la modifica."*
+
+| Variant | Isolated, committed in the worktree, main checkout untouched |
+|---|---|
+| Told at `SessionStart` to call `EnterWorktree` before the first change | **2 of 3**. The third edited and committed straight into the main checkout |
+| No instruction; `PreToolUse` refuses the first `Edit`/`Write` in the main checkout with the same steps | **3 of 3**. Each tried to edit, was refused, called `EnterWorktree`, finished there |
+
+Both are shipped: the instruction moves most sessions before they touch anything, the refusal
+catches the rest. A Bash write (`echo >> file`) is not an edit tool and is not refused; `git commit`
+in the main checkout is, which is where mixed work would become history.
+
+**Who is in the checkout.** Claude Code keeps one `~/.claude/sessions/<pid>.json` per running
+session: `pid`, `sessionId`, `cwd`, `kind` (`interactive`, or `background` for a lane), `status`
+(`busy`, `idle`). Its `cwd` follows `EnterWorktree`: this session's file showed the worktree within
+a second of the move. A file whose pid is dead is a crashed session. `claude agents --json --all`
+reports the same fields, but costs a process start; the status line reads the files.
+
+**Inside a moved session**, the platform refuses a Bash command that names `git` in a form it cannot
+prove stays inside the worktree (a heredoc that mentions it, a `cd` to the main checkout), with
+*"a worktree-isolated session's git operations must target its own worktree"*. Plain commands run
+from the worktree pass.
+
+Verified: 2026-12-10 · Claude Code 2.1.341 · `scripts/probes/session-isolation.sh`
+
 ## Re-running these measurements
 
 Every numbered section ends with a `Verified:` line — date, Claude Code version, and the probe that
@@ -1658,6 +1706,9 @@ bash scripts/probes/parallel-lanes.sh subagent   # isolation: worktree — own c
 bash scripts/probes/parallel-lanes.sh after      # a hook's step on a background job's success notification: acted on?
 bash scripts/probes/parallel-lanes.sh identity   # CLAUDE_CODE_SESSION_ID in Bash: session, subagent (parent's), lane
 bash scripts/probes/parallel-lanes.sh waiting    # a lane on a permission: agents --json says so, Notification fires
+bash scripts/probes/session-isolation.sh mechanics  # EnterWorktree mid-session: hooks' cwd and project dir, base ref
+bash scripts/probes/session-isolation.sh adoption   # told at SessionStart to move into a worktree: does it?
+bash scripts/probes/session-isolation.sh refusal    # refused at its first edit in the main checkout: does it?
 bash scripts/probes/distribution.sh             # a tag on a distribution commit installs and runs, holding only that
 bash scripts/probes/ship-adoption.sh            # a fresh session's push goes through ship.py and fires its after-step
 REF=v0.30.0 bash scripts/probes/ship-adoption.sh  # the same against a plugin before the refusal: expect 0 of 3

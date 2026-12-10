@@ -51,6 +51,15 @@ The lane starts in the permission mode the policy names under `lanes.lane_permis
 improvised command with a `$` in it, § 27). A lane that still stops on a
 permission shows on the status line as **waiting for you**, and `claude attach <id>` answers it.
 
+## Sessions the developer opens by hand
+
+A developer who opens several terminals in this folder gets the same isolation without asking:
+with `lanes.isolate_sessions` on (the default), each session moves into its own worktree with
+`EnterWorktree` before its first change, and ends with `python3 .efficiency/lanes.py integrate`,
+which submits its current branch. Those sessions are not lanes — nothing opened them, nothing
+closes them, and a failed integration waits for them instead of forking a fix. The hooks say all of
+this to the session at the moment it matters; nothing here needs doing for them.
+
 ## Watching, resuming
 
 ```bash

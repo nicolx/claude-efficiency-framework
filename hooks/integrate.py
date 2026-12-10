@@ -197,7 +197,8 @@ def cmd_submit(cwd, args):
         "fix_attempts": e.get("fix_attempts", 0),   # never reset by a resubmission
         "steps": {}, "step": None, "detail": "", "reported": False,
     })
-    critical = (rec or {}).get("tier") == "critical"
+    critical = ((rec or {}).get("tier") == "critical" if rec else
+                lanes.branch_tier(cwd, branch, e["base"], project) == "critical")
     e["status"] = "waiting" if critical and not e.get("approved") else "queued"
     if e["status"] == "waiting":
         e["detail"] = "critical tier: a person approves with `integrate.py approve %s`" % branch
@@ -373,10 +374,15 @@ def premerge(d, e, step, detail):
     retries = int(setting(project, "fix_retries", "2") or 2)
     e["fix_attempts"] = e.get("fix_attempts", 0) + 1
     e["detail"] = detail
-    if e["fix_attempts"] > retries or not e.get("session") or not e.get("worktree") \
-            or not os.path.isdir(e.get("worktree") or ""):
+    # A branch that is not a lane belongs to a session the developer opened and
+    # is still talking to (§ 31): a forked fix would work in the same worktree
+    # beside it. It waits, and the status line says so.
+    if e["fix_attempts"] > retries or not e.get("lane") or not e.get("session") \
+            or not e.get("worktree") or not os.path.isdir(e.get("worktree") or ""):
         e["status"] = "waiting"
-        e["detail"] = ("needs a person after %d fix attempt(s): %s"
+        e["detail"] = (("back to the session that owns it, in %s: %s"
+                        % (e.get("worktree"), detail.splitlines()[0])) if not e.get("lane") else
+                       "needs a person after %d fix attempt(s): %s"
                        % (e["fix_attempts"] - 1, detail.splitlines()[0]))
         save(e)
         return False

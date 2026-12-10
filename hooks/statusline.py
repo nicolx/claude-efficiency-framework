@@ -43,6 +43,7 @@ import json
 import os
 import re
 import sys
+import time
 
 POLICY = os.path.join(".efficiency", "policy.md")
 BACKLOG = os.path.join(".efficiency", "backlog.md")
@@ -283,6 +284,38 @@ def lanes_line(project, cols, warn, dim, off):
                                 cols), off)
 
 
+def shared_checkout_line(project, cols, warn, dim, off):
+    """Red when the main checkout holds changes while other sessions are in it.
+
+    That is the state in which commits mix and the integration queue pauses
+    (§ 31). The sessions are read from Claude Code's own files, which costs
+    nothing; `git status` runs only when someone else is there, and at most
+    every 15 seconds."""
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import lanes
+        main = lanes.main_checkout(project)
+        if not lanes.isolation_on(main):
+            return ""
+        others = lanes.live_sessions(main, exclude=os.environ.get("CLAUDE_CODE_SESSION_ID", ""))
+        if not others:
+            return ""
+        cache = os.path.join(lanes.common_dir(main) or "", "efficiency", "main-dirty.json")
+        seen = lanes.read(cache) or {}
+        if time.time() - seen.get("t", 0) > 15:
+            seen = {"t": time.time(), "dirty": lanes.uncommitted(main)[:3]}
+            os.makedirs(os.path.dirname(cache), exist_ok=True)
+            lanes.write(cache, seen)
+        dirty = seen.get("dirty") or []
+    except Exception:
+        return ""
+    if not dirty:
+        return ""
+    return "%s%s%s" % (warn, fit("🔴 main checkout changed (%s) with %d other session(s) in it: "
+                                 "commits mix, the queue waits — work in a worktree"
+                                 % (", ".join(dirty), len(others)), cols), off)
+
+
 def queue_line(project, cols, warn, dim, off):
     """The integration queue: frozen and waiting loudly, moving quietly."""
     try:
@@ -334,6 +367,10 @@ def main():
         print(line)
 
     line = lanes_line(project, cols, warn, dim, off)
+    if line:
+        print(line)
+
+    line = shared_checkout_line(project, cols, warn, dim, off)
     if line:
         print(line)
 

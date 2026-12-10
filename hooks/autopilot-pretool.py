@@ -51,6 +51,7 @@ postponed by `CACHE_TTL_S` seconds.
 
 import importlib.util
 import json
+import re
 import os
 import subprocess
 import sys
@@ -549,6 +550,67 @@ def ship_refusal(payload, project):
             "task step with the `--done` command given." % (why, suggestion))
 
 
+EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
+COMMIT = re.compile(r"(?:^|[;&|(]\s*)(?:\w+=\S*\s+)*git(?:\s+-[Cc]\s+\S+|\s+--?[\w-]+(?:=\S+)?)*\s+commit\b")
+
+
+def isolation_refusal(payload, project):
+    """A change to the main checkout, from a session that should be in a worktree.
+
+    Measured (§ 31): told at SessionStart to move first, 2 of 3 sessions did and
+    one committed straight into the main checkout; refused at the first edit
+    with the steps, 3 of 3 moved and finished in their worktree. So the
+    instruction says it early and this says it where it is needed. Two things
+    are refused: an edit tool writing a tracked or trackable file of the main
+    checkout, and `git commit` run there. A file git ignores cannot mix into
+    anyone's commit, except the run file, which must live with the session that
+    arms it. Paths outside the checkout, and worktrees under it, are not its
+    business."""
+    tool = payload.get("tool_name")
+    if tool not in EDIT_TOOLS and tool != "Bash":
+        return None
+    cwd = payload.get("cwd") or project
+    if session_worktree_of(payload, project):
+        return None
+    sys.path.insert(0, HERE)
+    import lanes
+    if not os.path.isfile(os.path.join(project, POLICY_FILE)) or not lanes.isolation_on(project):
+        return None
+    main = os.path.realpath(lanes.main_checkout(project))
+    if tool == "Bash":
+        if not COMMIT.search((payload.get("tool_input") or {}).get("command") or ""):
+            return None
+        if not lanes.in_main_checkout(cwd):
+            return None
+        what = "Not committed"
+    else:
+        target = (payload.get("tool_input") or {}).get("file_path") \
+            or (payload.get("tool_input") or {}).get("notebook_path") or ""
+        if not target:
+            return None
+        target = os.path.realpath(os.path.join(cwd, target))
+        if not target.startswith(main + os.sep):
+            return None
+        rel = os.path.relpath(target, main)
+        if rel.split(os.sep)[:2] == [".claude", "worktrees"]:
+            return None
+        if rel != os.path.join(".efficiency", "run.md") and \
+                lanes.git("check-ignore", "-q", "--", rel, cwd=main)[0] == 0:
+            return None
+        what = "Not written"
+    return "%s. %s" % (what, lanes.isolation_text(project))
+
+
+def session_worktree_of(payload, project):
+    """The worktree this session moved into, if it did (§ 31). Not a subagent's:
+    a subagent's spend and run belong to the session that started it."""
+    if payload.get("agent_id"):
+        return None
+    sys.path.insert(0, HERE)
+    import lanes
+    return lanes.session_worktree(payload.get("cwd") or "", project)
+
+
 def equip_subagent_worktree(payload, project):
     """Put ship.py into a subagent's own worktree, which SessionStart never sees.
 
@@ -559,9 +621,24 @@ def equip_subagent_worktree(payload, project):
     and an `agent_id`, which is the one moment anything can copy it in. One
     `exists` per subagent tool call; nothing at all for the session's own."""
     cwd = payload.get("cwd") or ""
-    if not payload.get("agent_id") or not cwd:
+    if not cwd:
         return
     cwd = os.path.realpath(cwd)
+    if not payload.get("agent_id"):
+        # The session's own tool calls: only once it has moved into a worktree
+        # of its own (§ 31), which SessionStart never sees either. On the first
+        # call there, its branch is brought up to the local base and the
+        # policy's worktree_setup starts, as for a lane.
+        own = session_worktree_of(payload, project)
+        if not own or os.path.exists(os.path.join(own, ".efficiency", "lanes.py")):
+            return
+        if not os.path.exists(os.path.join(project, ".efficiency", "policy.md")):
+            return
+        sys.path.insert(0, HERE)
+        import lanes
+        lanes.catch_up(own, project)
+        lanes.start_worktree_setup(own, os.path.join(HERE, "ship.py"))
+        cwd = own
     marker = os.sep + os.path.join(".claude", "worktrees") + os.sep
     if cwd == project or marker not in cwd + os.sep:
         return
@@ -593,6 +670,14 @@ def main():
         permit()
     project = os.path.realpath(project)
     equip_subagent_worktree(payload, project)
+
+    reason = isolation_refusal(payload, project)
+    if reason:
+        refuse(reason)
+
+    # A session that moved into a worktree is governed from there: its run file
+    # and its ceiling live with it, as a lane's do (§ 31).
+    project = session_worktree_of(payload, project) or project
 
     # The ceiling first: a command safe enough to run unasked is still spend.
     reason = ceiling_refusal(payload, project)

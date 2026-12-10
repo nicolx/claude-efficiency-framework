@@ -83,6 +83,177 @@ def main_checkout(cwd):
     return os.path.dirname(common) if common else cwd
 
 
+WORKTREES = os.path.join(".claude", "worktrees")
+
+
+def session_worktree(cwd, project):
+    """The worktree under `project/.claude/worktrees/` that `cwd` is inside, or None.
+
+    A session that moved itself with EnterWorktree keeps CLAUDE_PROJECT_DIR on
+    the main checkout while its hooks' `cwd` follows it (§ 31). Its run file,
+    its gate and its spend belong to the worktree it works in, as a lane's do,
+    where the platform sets CLAUDE_PROJECT_DIR to the worktree itself (§ 26).
+    Path logic only — it runs before every tool call. A worktree's name may hold
+    `/`, so the worktree is the first directory on the way up with a `.git`."""
+    if not cwd or not project:
+        return None
+    root = os.path.join(os.path.realpath(project), WORKTREES)
+    path = os.path.realpath(cwd)
+    if not path.startswith(root + os.sep):
+        return None
+    while path != root and path.startswith(root + os.sep):
+        if os.path.exists(os.path.join(path, ".git")):
+            return path
+        path = os.path.dirname(path)
+    return None
+
+
+def isolation_on(project):
+    """`lanes.isolate_sessions` in the policy: on unless it says off."""
+    return (policy_value(project, "isolate_sessions") or "on").lower() not in ("off", "false", "no")
+
+
+def toplevel(cwd):
+    code, out = git("rev-parse", "--show-toplevel", cwd=cwd)
+    return os.path.realpath(out) if code == 0 and out else None
+
+
+def in_main_checkout(cwd):
+    """True when `cwd` is inside the repository's main checkout, not a linked worktree."""
+    top = toplevel(cwd)
+    return bool(top) and top == os.path.realpath(main_checkout(cwd))
+
+
+def live_sessions(main, exclude=""):
+    """Interactive Claude sessions working in the main checkout `main` right now.
+
+    Claude Code keeps one `~/.claude/sessions/<pid>.json` per running session,
+    with its current `cwd` — which follows EnterWorktree — and its kind (§ 31).
+    A file whose pid is gone is a crashed session, not a live one."""
+    d = os.environ.get("EFFICIENCY_SESSIONS_DIR") or os.path.expanduser("~/.claude/sessions")
+    main = os.path.realpath(main)
+    found = []
+    try:
+        names = os.listdir(d)
+    except OSError:
+        return found
+    for n in names:
+        if not n.endswith(".json"):
+            continue
+        s = read(os.path.join(d, n))
+        if not s or s.get("kind") != "interactive" or s.get("sessionId") == exclude:
+            continue
+        if os.path.realpath(s.get("cwd") or "") != main:
+            continue
+        try:
+            os.kill(int(s.get("pid")), 0)
+        except (OSError, TypeError, ValueError):
+            continue
+        found.append(s)
+    return found
+
+
+def isolation_text(project):
+    """What a session in the main checkout is told, at start and on refusal."""
+    return ("This session is in the repository's main checkout, which every session the developer "
+            "opens here shares, and where the integration queue merges. Work in a worktree of your "
+            "own instead:\n"
+            "1. Call the EnterWorktree tool with a short lowercase name about the work "
+            "(e.g. `auth-refresh`). Its branch is brought up to the local `%s` on your next tool "
+            "call.\n"
+            "2. Do everything there: edits, commits, the gate, arming the autopilot.\n"
+            "3. When the work is committed and the gate is green, hand the branch to the queue with "
+            "`python3 .efficiency/lanes.py integrate`. Never merge into `%s` yourself."
+            % tuple([policy_value(project, "queue_base") or "main"] * 2))
+
+
+def tier_patterns(project, tier):
+    """The path patterns the policy declares under `tiers: <tier>:`."""
+    found, section, inside = [], None, False
+    try:
+        with open(os.path.join(project, POLICY), errors="replace") as fh:
+            if fh.readline().strip() != "---":
+                return found
+            for line in fh:
+                if line.strip() == "---":
+                    break
+                body = line.split(" #", 1)[0].rstrip()
+                if not body.strip() or body.lstrip().startswith("#"):
+                    continue
+                indent = len(body) - len(body.lstrip())
+                if indent == 0:
+                    section, inside = body.split(":", 1)[0].strip(), False
+                elif section == "tiers" and not body.lstrip().startswith("-"):
+                    inside = body.strip().rstrip(":").strip() == tier
+                elif section == "tiers" and inside:
+                    found.append(body.lstrip()[1:].strip().strip("\"'"))
+    except OSError:
+        pass
+    return [p for p in found if p]
+
+
+def branch_tier(cwd, branch, base, project):
+    """`critical` when the branch changes a file the policy declares critical.
+
+    A lane carries its tier from the plan that opened it; a session the
+    developer opened by hand has no plan, so its branch is classified by what
+    it touches — the same declared patterns, read at the moment it asks to be
+    integrated. `*` crosses `/` here, which errs towards critical."""
+    import fnmatch
+    patterns = tier_patterns(project, "critical")
+    if not patterns:
+        return ""
+    code, out = git("diff", "--name-only", "%s...%s" % (base, branch), cwd=cwd)
+    if code != 0:
+        return "critical"   # cannot tell what it touches: the safe answer
+    for path in out.splitlines():
+        if any(fnmatch.fnmatch(path, p) for p in patterns):
+            return "critical"
+    return ""
+
+
+def start_worktree_setup(wt, ship_py):
+    """Run the policy's `worktree_setup` once in a new worktree — a lane's or a
+    moved session's — through ship.py, detached, so a slow `npm ci` neither
+    holds anything up nor loses its outcome if it fails."""
+    setup = policy_value(wt, "worktree_setup")
+    marker = os.path.join(wt, ".efficiency", ".worktree-setup")
+    if not setup or os.path.exists(marker):
+        return
+    try:
+        os.makedirs(os.path.dirname(marker), exist_ok=True)
+        open(marker, "w").write(setup + "\n")
+        subprocess.Popen([sys.executable, ship_py, "--label", "worktree setup", "--", setup],
+                         cwd=wt, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+    except OSError:
+        return
+
+
+def catch_up(wt, project):
+    """Bring a session's fresh worktree up to the local base, once.
+
+    EnterWorktree cuts the branch from origin's default branch (§ 31), so a
+    commit the developer has not pushed yet is missing from it. Only a branch
+    with no work of its own, on a clean tree, strictly behind the base, is
+    moved — a fast-forward, which cannot lose anything."""
+    code, private = git("rev-parse", "--absolute-git-dir", cwd=wt)
+    if code != 0 or not private:
+        return
+    marker = os.path.join(private, "efficiency-caught-up")   # the worktree's own git dir, not its tree
+    if os.path.exists(marker):
+        return
+    try:
+        open(marker, "w").write("")
+    except OSError:
+        return
+    base = policy_value(project, "queue_base") or "main"
+    if uncommitted(wt):
+        return
+    if git("merge-base", "--is-ancestor", "HEAD", base, cwd=wt)[0] == 0:
+        git("merge", "--ff-only", "-q", base, cwd=wt)
+
+
 def policy_value(project, key):
     """One `key: value` from the policy frontmatter, nested or not."""
     try:
@@ -335,12 +506,23 @@ def cmd_integrate(cwd, args):
 
     With no name, the lane is the one this session is (CLAUDE_CODE_SESSION_ID,
     § 27), so the brief can say the same words to every lane."""
-    name = args[0] if args else None
+    flags = [a for a in args if a == "--no-run"]
+    name = next((a for a in args if not a.startswith("-")), None)
     rec = lane(cwd, name) if name else by_session(cwd, os.environ.get("CLAUDE_CODE_SESSION_ID", ""))
-    if not rec:
-        return fail("no lane %s" % (name or "for this session: name it, `lanes.py integrate <name>`"))
     import integrate   # beside this file
-    return integrate.cmd_submit(cwd, [rec["branch"], "--lane", rec["name"]])
+    if rec:
+        return integrate.cmd_submit(cwd, [rec["branch"], "--lane", rec["name"]] + flags)
+    if name:
+        return fail("no lane %s" % name)
+    # Not a lane: a session the developer opened, which moved itself into a
+    # worktree (§ 31). Its branch is the one checked out here.
+    if in_main_checkout(cwd):
+        return fail("this is the main checkout, not a worktree: there is no branch of yours to "
+                    "integrate. Move into a worktree first (EnterWorktree), commit there, then run this")
+    code, branch = git("rev-parse", "--abbrev-ref", "HEAD", cwd=cwd)
+    if code != 0 or branch in ("", "HEAD"):
+        return fail("no branch checked out here")
+    return integrate.cmd_submit(cwd, [branch] + flags)
 
 
 def cmd_install_git_hook(cwd, args):

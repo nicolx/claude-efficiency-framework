@@ -15,6 +15,37 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.32.0] — 2026-12-10
+
+### Added — open as many terminals in one folder as you like
+
+- **Every session opened in the main checkout moves into a worktree of its own** before its first
+  change, and hands its branch to the integration queue when its work is committed and green. Until
+  now only lanes were isolated; sessions the developer opened by hand in the same folder mixed each
+  other's changes into their commits. New policy key `lanes.isolate_sessions`, default `on`; `off`
+  restores the old behaviour. Measured in § 31.
+- `SessionStart` tells such a session to call `EnterWorktree` first, near the top of the injection.
+  `PreToolUse` refuses an `Edit`/`Write` to a tracked or trackable file of the main checkout, the
+  run file included, and `git commit` run there, with the same steps. Told alone, 2 of 3 sessions
+  moved; refused, 3 of 3.
+- On a moved session's first tool call in its worktree, `PreToolUse` brings the branch up to the
+  local base (`EnterWorktree` cuts it from `origin/main`, without unpushed commits; only a branch
+  with no work of its own, on a clean tree, is fast-forwarded), copies `ship.py`, `lanes.py` and
+  `integrate.py` in, and starts the policy's `worktree_setup`.
+- `lanes.py integrate` with no lane submits the current branch of a moved session. A branch that
+  touches a path the policy declares `critical` waits for `integrate.py approve`, as a critical lane
+  does. A red gate or a conflict on such a branch waits for the session that owns it: no forked fix
+  session is started beside a developer who is still talking to it.
+- The status line shows 🔴 when the main checkout has changes while another live session is in it —
+  the state in which commits mix and the queue pauses. It reads `~/.claude/sessions/`, and runs
+  `git status` only when another session is there, at most every 15 s.
+
+### Fixed
+
+- **A moved session's autopilot judged the wrong tree.** After `EnterWorktree`, `CLAUDE_PROJECT_DIR`
+  stays on the main checkout (§ 31), so the `Stop` and `PreToolUse` hooks read the main checkout's
+  run file and ran the gate there. They now resolve the session to its worktree, as for a lane.
+
 ## [0.31.0] — 2026-12-10
 
 ### Added — a direct push is refused towards ship.py

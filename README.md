@@ -384,6 +384,12 @@ records which session opened which lane; a lane stuck on a permission shows on t
 signed with `Claude-Session:`, plus `Claude-Lane:` and `Claude-Origin:` in a lane, read from the
 environment rather than written by the model; a person's commits are left alone.
 
+**Open as many terminals as you like.** Every session you start in the project's folder moves into
+a worktree of its own before its first change, and hands its branch to the integration queue below
+when it is done. Several sessions in one checkout no longer mix each other's work into their
+commits; the status line turns red if the main checkout changes while another session is in it.
+`lanes.isolate_sessions: off` in the policy turns it off.
+
 **Lanes integrate themselves, one at a time.** A finished lane hands its branch to the integration
 queue (`hooks/integrate.py`). Under one lock, the queue rebases the branch, runs the gate on the
 rebased tree, fast-forwards the base in the main checkout, pushes, and runs the `after:` steps for
