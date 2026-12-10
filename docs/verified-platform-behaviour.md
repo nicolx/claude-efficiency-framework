@@ -25,6 +25,7 @@ Added: **2026-10-21** · Claude Code **2.1.306** — § 22, a hook asking a seco
 Added: **2026-10-21** · Claude Code **2.1.306** — § 23, checkpoints end to end.
 Added: **2026-10-21** · Claude Code **2.1.306** — § 24, the dialogue language.
 Added: **2026-12-09** · Claude Code **2.1.341** — § 25, keeping a Mac awake while Claude works.
+Added: **2026-12-10** · Claude Code **2.1.341** — § 26, parallel lanes and what a finished command does.
 
 The re-measurement is the point of the exercise, and it earned its keep on the first attempt: one
 finding had quietly stopped being true, and only running the probe again revealed it.
@@ -1451,6 +1452,57 @@ its marker under `~/.claude`, not in `$TMPDIR` — which a reboot empties.
 
 Verified: 2026-12-09 · Claude Code 2.1.341 · `scripts/probes/keep-awake.sh`
 
+## 26. Parallel lanes: background sessions, worktrees, and what a finished command does
+
+Measured **2026-12-10** on **2.1.341** with `scripts/probes/parallel-lanes.sh`, about a cent of Haiku
+per mode. It is the ground under parallel lanes and silent shipping, before either is built. The
+platform already does most of it, so the design starts from what is here.
+
+**`lifecycle` — a lane is a native background session in its own worktree.**
+
+| Fact | Result |
+|---|---|
+| `claude --bg --worktree <name>` starts a session detached from the terminal | **yes**. It creates `.claude/worktrees/<name>` on branch `worktree-<name>`, locked in git, and prints a short id |
+| `claude agents --json` lists the sessions | **yes**, interactive ones included, each with `sessionId`, `cwd`, `name`, `status`, and `kind`/`state` for background ones. A live registry of who is working where already exists |
+| Hooks in a lane see `CLAUDE_PROJECT_DIR` = the lane's worktree | **yes**, on every event. `.efficiency/` state is already per lane, unchanged |
+| `claude rm <id>` refuses a lane with uncommitted changes | **yes**: *"The worktree has uncommitted changes. Deleting it would lose them."* |
+| Otherwise it deletes the worktree **and its branch** | **yes**. Merge before `rm`, or the branch is gone |
+| The conversation outlives `rm`: `claude -p --resume <sessionId> --fork-session` from the main checkout | **yes**. It remembers what the lane did, and gets a new session id |
+
+Background sessions refuse an untrusted directory, and trust is **not** inherited from a parent
+folder: a repository nested in a trusted project was refused. The probe therefore runs from a trusted
+checkout and opens its lanes there.
+
+**`survive` — what outlives `claude stop`.** A lane left two 45 s jobs and was stopped mid-job: one
+`nohup … &` through an ordinary Bash call, one through `run_in_background`. **Both finished**,
+reparented to pid 1. The process is not the risk; **its outcome is**. The notification a
+`run_in_background` job owes its session has no session left to reach, so an outcome that matters
+must be written somewhere durable by the job itself.
+
+**`notify` — a finished background command opens a turn, success included.**
+
+- It arrives as a user message `<task-notification>` carrying `<status>completed</status>` or
+  `<status>failed</status>`, the `<output-file>` path, and a summary built from the model's own
+  `description` of the command, not from the command. `UserPromptSubmit` fires on it first.
+- A **successful** command opens a turn too. With nothing done about it, every green push costs one.
+- `UserPromptSubmit` returning `{"decision": "block"}` **swallows it**: no turn, no `Stop`, nothing
+  in the model's context — the model later said the job "hasn't reported yet". The terminal shows one
+  line, `UserPromptSubmit operation blocked by hook: <reason>`, which costs no tokens.
+- Recognise the job by its **output file**, which a hook can read, not by the summary, which the
+  model wrote. The probe swallows only a completed command whose output contains a marker.
+
+**`subagent` — a subagent with `isolation: worktree` is a lane of a different kind.** Its tool calls
+reach the parent's hooks with `cwd` = its own `.claude/worktrees/agent-<id>`, but
+`CLAUDE_PROJECT_DIR` = **the parent's** directory, and `agent_id` set. Its spend therefore lands on
+the parent's run, which is right; anything kept per lane must be keyed by `agent_id`, not by
+directory. A subagent worktree with
+no changes is removed when the subagent ends.
+
+Not measured here: whether a notification arriving while an autopilot run is live counts as a block
+without progress. A notification turn ends at `Stop` like any other.
+
+Verified: 2026-12-10 · Claude Code 2.1.341 · `scripts/probes/parallel-lanes.sh`
+
 ## Re-running these measurements
 
 Every numbered section ends with a `Verified:` line — date, Claude Code version, and the probe that
@@ -1482,6 +1534,10 @@ bash scripts/probes/dialogue-language.sh drift  # does an injected language line
 bash scripts/probes/keep-awake.sh procs   # claude's own caffeinate, and Bash commands as snapshot children
 bash scripts/probes/keep-awake.sh hook    # the shipped hook end to end: turn, background, release
 bash scripts/probes/keep-awake.sh sleeps  # every "sleeping now" in the diary, paired with the Sleep that followed
+bash scripts/probes/parallel-lanes.sh lifecycle  # --bg --worktree, hooks' project dir, rm, forked resume
+bash scripts/probes/parallel-lanes.sh survive    # jobs outlive `claude stop`; their notification does not
+bash scripts/probes/parallel-lanes.sh notify     # a finished command opens a turn; UserPromptSubmit can swallow it
+bash scripts/probes/parallel-lanes.sh subagent   # isolation: worktree — own cwd, the parent's CLAUDE_PROJECT_DIR
 ```
 
 The probes print verdicts rather than raw numbers to interpret. `stop-cap.sh` says loudly when the hook

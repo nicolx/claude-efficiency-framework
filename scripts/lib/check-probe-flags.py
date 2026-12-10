@@ -32,14 +32,20 @@ and the number recorded is a measurement of one machine, not of the platform.
 import glob
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 
 INVOCATION = re.compile(r"\bclaude\b")
 SESSION = re.compile(r"\bclaude -p\b")
 # Camel case is real here: --allowedTools, --disallowedTools. A character
 # class that stops at the first capital silently reports "--allowed" missing.
 FLAG = re.compile(r"(--[a-zA-Z][a-zA-Z0-9-]+)")
+# `claude agents --json` is a flag of the `agents` subcommand, absent from the
+# top-level parser: checking it there reports a live flag as dead. Only the
+# subcommands the probes actually use are listed; a new one is a one-word edit.
+SUBCOMMAND = re.compile(r"\bclaude (agents|attach|logs|rm|stop|kill|plugin|mcp)\b")
 
 
 def invocations(paths):
@@ -61,11 +67,13 @@ def invocations(paths):
 
 
 def flags_used(paths):
-    """Flags appearing inside a `claude ...` invocation."""
+    """(subcommand or "", flag) appearing inside a `claude ...` invocation."""
     found = {}
     for path, text in invocations(paths):
+        m = SUBCOMMAND.search(text)
+        sub = m.group(1) if m else ""
         for f in FLAG.findall(text):
-            found.setdefault(f, set()).add(os.path.basename(path))
+            found.setdefault((sub, f), set()).add(os.path.basename(path))
     return found
 
 
@@ -74,6 +82,25 @@ def unisolated(paths):
     return sorted({os.path.basename(path) for path, text in invocations(paths)
                    if SESSION.search(text) and not text.lstrip().startswith("#")
                    and "--setting-sources" not in text})
+
+
+def accepted_by(sub, flag):
+    """A subcommand's flag is looked up in that subcommand's own --help.
+
+    Parsing it the top-level way would run the subcommand — `claude rm --x`
+    with a real id is not something a gate should ever risk — and --help is
+    free and side-effect-free."""
+    if not sub:
+        return accepted(flag)
+    try:
+        p = subprocess.run(["claude", sub, "--help"], stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as e:
+        return None, str(e)
+    out = (p.stdout or "") + (p.stderr or "")
+    if re.search(r"(^|[\s,])%s\b" % re.escape(flag), out):
+        return True, ""
+    return False, "not in `claude %s --help`" % sub
 
 
 def accepted(flag):
@@ -107,14 +134,13 @@ def selftest():
         failures.append("an invented flag reads as present, so nothing would ever fail")
 
     sample = "claude -p x --allowedTools Write Read \\\n  --max-budget-usd 1 --permission-mode auto"
-    import tempfile
     tmp = tempfile.mkdtemp()
     try:
         d = os.path.join(tmp, "scripts", "probes")
         os.makedirs(d)
         with open(os.path.join(d, "sample.sh"), "w") as fh:
             fh.write(sample + "\n")
-        got = set(flags_used([os.path.join(d, "sample.sh")]))
+        got = {f for _, f in flags_used([os.path.join(d, "sample.sh")])}
         want = {"--allowedTools", "--max-budget-usd", "--permission-mode"}
         if not want <= got:
             failures.append("the reader missed %s" % ", ".join(sorted(want - got)))
@@ -125,15 +151,30 @@ def selftest():
         if unisolated([os.path.join(d, "isolated.sh")]):
             failures.append("a flag on a continuation line reads as missing")
     finally:
-        import shutil
         shutil.rmtree(tmp, ignore_errors=True)
+
+    live, _ = accepted_by("agents", "--json")
+    if live is not True:
+        failures.append("`claude agents --json` reads as absent, but it is accepted")
+    dead, _ = accepted_by("agents", "--definitely-not-a-real-flag")
+    if dead is not False:
+        failures.append("an invented subcommand flag reads as present")
+    tmp2 = tempfile.mkdtemp()
+    try:
+        sub_probe = os.path.join(tmp2, "sub.sh")
+        with open(sub_probe, "w") as fh:
+            fh.write("claude agents --json --all | head\n")
+        if ("agents", "--json") not in flags_used([sub_probe]):
+            failures.append("a subcommand's flag is read as a top-level one")
+    finally:
+        shutil.rmtree(tmp2, ignore_errors=True)
 
     if failures:
         for f in failures:
             print("selftest FAIL %s" % f, file=sys.stderr)
         return 1
     print("selftest: a live flag reads live, an invented one reads dead, camel case survives,"
-          " an unisolated session is caught")
+          " an unisolated session is caught, a subcommand's flag is checked against that subcommand")
     return 0
 
 
@@ -161,13 +202,14 @@ def main():
         return 1
 
     gone = []
-    for flag in sorted(used):
-        ok, detail = accepted(flag)
+    for sub, flag in sorted(used):
+        ok, detail = accepted_by(sub, flag)
+        name = ("%s %s" % (sub, flag)) if sub else flag
         if ok is None:
-            print("cannot run claude to check %s: %s" % (flag, detail), file=sys.stderr)
+            print("cannot run claude to check %s: %s" % (name, detail), file=sys.stderr)
             return 1
         if not ok:
-            gone.append("%s — used by %s — %s" % (flag, ", ".join(sorted(used[flag])), detail))
+            gone.append("%s — used by %s — %s" % (name, ", ".join(sorted(used[(sub, flag)])), detail))
 
     if gone:
         print("flags the probes depend on that this claude no longer accepts:", file=sys.stderr)

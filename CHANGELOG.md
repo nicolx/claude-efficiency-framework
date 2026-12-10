@@ -15,8 +15,22 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+### Measured — parallel lanes, before building them
+
+- § 26 of `docs/verified-platform-behaviour.md` and `scripts/probes/parallel-lanes.sh`. Most of
+  what parallel lanes need is already native on 2.1.341. `claude --bg --worktree` runs a session in
+  its own worktree, and its hooks see that worktree as the project. `claude agents --json` lists
+  every session. `claude rm` refuses a dirty lane and otherwise deletes worktree and branch, and the
+  conversation survives it for a forked resume. The two findings the design has to work around: a
+  finished background command opens a turn **even when it succeeds**, which `UserPromptSubmit` can
+  swallow; and a job that outlives its session loses its notification, so its outcome must be
+  written down by the job itself.
+
 ### Fixed
 
+- `scripts/lib/check-probe-flags.py` checked every flag against the top-level parser, so a
+  subcommand's own flag (`claude agents --json`) read as removed. A flag in a `claude <subcommand>`
+  invocation is now looked up in that subcommand's `--help`, and the selftest proves both halves.
 - `scripts/test-check-install.sh` failed on any machine with the plugin enabled at user scope: the
   fixtures read the real `~/.claude/settings.json`. `check_enabled.py` now takes
   `EFFICIENCY_USER_SETTINGS`, as it already took `EFFICIENCY_REGISTRY`, and the tests point both
