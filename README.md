@@ -365,9 +365,16 @@ hook: any open backlog items, the autonomy charter, the project's own policy —
 `stop_for`, declared defaults — and the list of operational tools this machine has. Around 3,000
 tokens, with nothing to `@`-include and no copy in your `CLAUDE.md` to keep in step.
 
-The same hook writes `.efficiency/statusline.py` into the project, because the status line command
-is not told where the plugin lives — measured. It is gitignored: it is a copy of plugin code, and it
-is refreshed whenever the plugin changes.
+The same hook writes `.efficiency/statusline.py` and `.efficiency/ship.py` into the project, because
+neither the status line command nor the model is told where the plugin lives — measured. Both are
+gitignored: they are copies of plugin code, refreshed whenever the plugin changes.
+
+**Shipping runs in the background.** Commit, push, PR and deploy go through `.efficiency/ship.py`
+with the Bash tool's `run_in_background`, and the conversation moves on. A success says nothing —
+the platform turns every finished background command into a new turn, and the prompt hook swallows
+the successful ones. A failure comes back with its log, and stays on the status line until a later
+run of the same job succeeds. The outcome is written to a diary in the repository's git directory,
+so it is not lost when the session that launched the job has ended.
 
 ## Using it
 

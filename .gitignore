@@ -3,3 +3,4 @@
 .efficiency/autopilot.json
 .efficiency/tools.md
 .efficiency/statusline.py
+.efficiency/ship.py

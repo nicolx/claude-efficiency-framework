@@ -194,10 +194,11 @@ if git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1; then
             bad "$f is not gitignored — run state or a machine inventory would be committed"
         fi
     done
-    if [ -f "$ROOT/.efficiency/statusline.py" ] \
-       && ! git -C "$ROOT" check-ignore -q .efficiency/statusline.py 2>/dev/null; then
-        note ".efficiency/statusline.py is not gitignored — it is a copy of plugin code, refreshed by the hook"
-    fi
+    for f in .efficiency/statusline.py .efficiency/ship.py; do
+        if [ -f "$ROOT/$f" ] && ! git -C "$ROOT" check-ignore -q "$f" 2>/dev/null; then
+            note "$f is not gitignored — it is a copy of plugin code, refreshed by the hook"
+        fi
+    done
     for f in .efficiency/policy.md .efficiency/backlog.md; do
         if [ ! -e "$ROOT/$f" ]; then
             note "$f does not exist yet"

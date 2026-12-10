@@ -123,6 +123,19 @@ parallel:
   # entirely: every wave is then one task, and fast mode cannot happen.
   max_agents: 10
 
+# ── Shipping ─────────────────────────────────────────────────────────────────
+# Commit, push, PR and deploy run in the background through .efficiency/ship.py,
+# so the conversation moves on while they run. A success is never reported; a
+# failure comes back with its log, as a new turn or at the next prompt, and stays
+# on the status line until a later run of the same job succeeds.
+ship:
+  # off: wait for every commit and push in the foreground, as before.
+  background: on
+  # Always waited on, whatever the tier: labels or commands whose outcome the
+  # next step depends on, e.g. [deploy, "npm publish"]. Critical-tier tasks are
+  # always shipped in the foreground.
+  foreground: []
+
 # ── Permission prompts ───────────────────────────────────────────────────────
 # The plugin's PreToolUse hook answers "allow" for Bash commands that cannot
 # destroy anything — git status/diff/log, add, commit, push without force,

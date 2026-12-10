@@ -2880,6 +2880,12 @@ def _():
     check("SessionStart deploys the status line script into the project",
           same and code == 0 and "4 open" in out,
           "deployed=%s code=%s out=%r" % (same, code, out))
+    # ship.py travels with it: the deployed status line imports it from beside
+    # itself, and the model runs it from there.
+    ship = os.path.join(p.dir, ".efficiency", "ship.py")
+    check("SessionStart deploys ship.py beside the status line",
+          os.path.exists(ship) and open(ship, "rb").read()
+          == open(os.path.join(HERE, "ship.py"), "rb").read(), "deployed=%s" % os.path.exists(ship))
     return p
 
 
@@ -3130,6 +3136,10 @@ ALLOWED = [
     "git checkout -b feature", "git switch main", "git stash", "git tag v1",
     "git -C sub status", "cd sub && git diff", "ls -la | grep foo",
     "grep -rn foo src 2>/dev/null", "ls *.md", "find . -name '*.py'",
+    # the background shipper, wrapping what would be allowed anyway
+    "python3 .efficiency/ship.py --label push -- 'git push origin HEAD'",
+    "python3 .efficiency/ship.py -- git add -A && git status",
+    "python3 .efficiency/ship.py --dismiss 20261210-090000-ab12",
 ]
 
 ASKED = [
@@ -3144,6 +3154,12 @@ ASKED = [
     "FOO=1 git status", "git -c core.pager=sh status", "git log --output=x",
     "find . -delete", "find . -exec rm {} ;", "find * -name x", "rg --pre=sh foo",
     "git status # rm x", "npm test", "python3 x.py",
+    # the background shipper never launders what it wraps
+    "python3 .efficiency/ship.py --label deploy -- './deploy.sh prod'",
+    "python3 .efficiency/ship.py -- 'git push --force'",
+    "python3 .efficiency/ship.py -- 'git push; rm -rf x'",
+    "python3 .efficiency/ship.py 'git push'", "python3 /tmp/ship.py -- 'git push'",
+    "python3 ../.efficiency/ship.py -- 'git push'",
     # a heredoc whose body closes a quote, or is not the first terminator
     "echo '$(cat <<'EOF'\n'; rm -rf x; echo '\nEOF\n)'",
     "git commit -m \"$(cat <<'EOF'\nx\nEOF\n; rm -rf y\nEOF\n)\"",

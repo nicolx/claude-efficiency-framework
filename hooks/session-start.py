@@ -190,8 +190,16 @@ def refresh_statusline(project, plugin_root):
     on age — a plugin upgrade must reach the status line the next session, and
     the file is small enough that comparing it costs nothing.
     """
-    src = os.path.join(plugin_root, "hooks", "statusline.py")
-    dst = os.path.join(project, STATUSLINE)
+    # ship.py travels with it, for the same reason and one more: the status line
+    # imports it to read the shipping diary, and the model runs it to ship in the
+    # background. Neither can name the plugin.
+    copy_into(project, plugin_root, "statusline.py")
+    copy_into(project, plugin_root, "ship.py")
+
+
+def copy_into(project, plugin_root, name):
+    src = os.path.join(plugin_root, "hooks", name)
+    dst = os.path.join(project, ".efficiency", name)
     try:
         wanted = open(src, "rb").read()
     except OSError:

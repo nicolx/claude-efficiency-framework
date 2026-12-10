@@ -17,6 +17,14 @@ It is deliberately small and deliberately conditional:
   * nothing once a run is armed, because then the reminder is noise;
   * one short line, not a restatement of the charter.
 
+It also handles background shipping (hooks/ship.py, § 26 of
+docs/verified-platform-behaviour.md). A finished background command arrives
+here as a `<task-notification>` prompt, success included. When it is a ship
+job that succeeded, it is swallowed: no turn, no tokens, one `✓` line in the
+terminal. When it failed, it goes through, with the job's log attached. And a
+ship job whose notification never arrived — its session ended first — is
+brought up at the next prompt instead, once.
+
 It also carries the dialogue language (hooks/lib/language.py), on every prompt
 and armed or not, for the same reason: a session drifts into English late, deep
 into English work, long after the session-start line was read.
@@ -61,6 +69,56 @@ def run_is_armed(path):
     return False
 
 
+def load_ship():
+    sys.path.insert(0, HERE)
+    import ship
+    return ship
+
+
+def failure_line(ship, record, why):
+    tail = ship.log_tail(record).strip()
+    return ("[efficiency] The background job `%s` %s — `%s` in `%s` (branch `%s`), exit %s. "
+            "This is the report the developer is waiting for: say so in your opening line, then "
+            "fix it if it is yours to fix (a red gate, a rejected push to rebase) or stop and ask "
+            "if it is outward-facing (a deploy, production). Full log: `%s`.%s"
+            % (record.get("label"), why, record.get("cmd"), record.get("cwd"),
+               record.get("branch") or "?", record.get("exit", "unknown"), record.get("log"),
+               ("\n\nLast lines:\n```\n%s\n```" % tail) if tail else ""))
+
+
+def shipping(prompt, project):
+    """(block_reason or None, lines for the model). Never raises."""
+    try:
+        ship = load_ship()
+    except Exception:
+        return None, []
+    lines = []
+    try:
+        hit = ship.from_notification(prompt)
+        if hit:
+            status, record = hit
+            ship.update(record["_path"], reported=True)
+            if status == "completed" and ship.state(record) == "ok":
+                return "✓ %s · %s" % (record.get("label"), record.get("branch") or "?"), []
+            lines.append(failure_line(ship, record, "failed"))
+        # Outcomes nobody was told about: the session that launched them ended first.
+        if project and os.path.exists(os.path.join(project, POLICY)):
+            here = os.path.realpath(project)
+            for r in ship.open_failures(ship.jobs(project)):
+                if r.get("reported"):
+                    continue
+                cwd = r.get("cwd") or ""
+                if os.path.isdir(cwd) and os.path.realpath(cwd) != here:
+                    continue   # another live lane's failure is that lane's to report
+                ship.update(r["_path"], reported=True)
+                why = ("was interrupted before it finished" if ship.state(r) == "interrupted"
+                       else "failed while no session was listening")
+                lines.append(failure_line(ship, r, why))
+    except Exception:
+        pass
+    return None, lines
+
+
 def main():
     try:
         payload = json.load(sys.stdin)
@@ -68,12 +126,20 @@ def main():
         return 0
 
     project = os.environ.get("CLAUDE_PROJECT_DIR") or payload.get("cwd") or ""
-    if not project or not os.path.isdir(project):
-        return 0
-    if not os.path.exists(os.path.join(project, POLICY)):
+    blocked, shipped = shipping(payload.get("prompt") or "", project)
+    if blocked:
+        print(json.dumps({"decision": "block", "reason": blocked}))
         return 0
 
-    lines = []
+    adopted = (project and os.path.isdir(project)
+               and os.path.exists(os.path.join(project, POLICY)))
+    if not adopted:
+        if shipped:   # a ship job's failure is reported wherever it lands
+            print(json.dumps({"hookSpecificOutput": {
+                "hookEventName": "UserPromptSubmit", "additionalContext": "\n\n".join(shipped)}}))
+        return 0
+
+    lines = list(shipped)
     try:
         sys.path.insert(0, os.path.join(HERE, "lib"))
         import language

@@ -15,6 +15,40 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.26.0] — 2026-12-10
+
+### Added — shipping runs in the background, and success says nothing
+
+A commit, a push, a PR or a deploy is waited on, not thought about, and the developer was waiting
+on every one of them. `hooks/ship.py` runs any of them with the Bash tool's `run_in_background`,
+and the conversation goes straight on to the report. Two measured facts shaped it (§ 26).
+
+- **Success is swallowed.** A finished background command opens a turn even when it succeeds. Each
+  job prints a marker first, and `hooks/prompt-reminder.py` recognises the notification by that
+  marker in its output file, never by the summary the model wrote. It blocks the notification when
+  the job succeeded: no turn, no tokens, one `✓ push · <branch>` line in the terminal. A failure
+  goes through, with the last lines of its log and what to do about it.
+- **The outcome is written down, not notified.** A job outlives its session, but its notification
+  does not. Every job writes start, exit code and log to a diary in the repository's **common** git
+  directory, so every worktree shares it and it survives a lane being removed. A failure, or a job
+  whose process died without an outcome, that no session heard about is brought up at the next
+  prompt in its own directory, once.
+- **The status line** shows `⏳` while jobs run and `🔴 failed in background: push (branch)` until a
+  later run of the same job in the same place succeeds, or `ship.py --dismiss <id>`. When all is
+  well, it shows nothing.
+- **The permission fence judges the wrapper by what it wraps.** `python3 .efficiency/ship.py -- 'git
+  push'` runs unasked because `git push` would; a deploy, a force-push or a chain with something
+  else in it still asks.
+- **The charter** says when to ship in the background and when not: `critical`-tier work, what the
+  policy lists under `ship.foreground`, and anything the next step depends on. The report states
+  the push as *in background*, and no confirmation follows.
+- `session-start.py` deploys `ship.py` into `.efficiency/` beside the status line, which imports it
+  as the diary's one reader. Gitignore `.efficiency/ship.py`, as `/efficiency:init` now says.
+
+`hooks/selftest_ship.py` runs ship.py, the prompt hook and the status line as real subprocesses in a
+real git repository with a worktree: 18 checks, in the gate. The autopilot is unchanged: a
+swallowed success never reaches `Stop`, and a failure turn is work, counted like any other turn.
+
 ### Measured — parallel lanes, before building them
 
 - § 26 of `docs/verified-platform-behaviour.md` and `scripts/probes/parallel-lanes.sh`. Most of

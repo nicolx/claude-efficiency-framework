@@ -158,6 +158,13 @@ if command -v python3 >/dev/null 2>&1; then
         bad "keep-awake selftest"
         printf '%s\n' "$out" | sed 's/^/        /'
     fi
+
+    if out=$(python3 hooks/ship.py --selftest 2>&1); then
+        ok "ship selftest: $(printf '%s' "$out" | tail -1)"
+    else
+        bad "ship selftest"
+        printf '%s\n' "$out" | sed 's/^/        /'
+    fi
 else
     skip "python checks" "python3 not found"
 fi

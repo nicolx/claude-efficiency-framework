@@ -225,6 +225,31 @@ def fit(text, limit):
     return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
 
 
+def shipping_line(project, cols, warn, dim, off):
+    """Background shipping, only when there is something to say.
+
+    A push that succeeded says nothing here, by design: success is the
+    expected case, and the developer asked not to be told about it. What is
+    shown is what is in flight and what failed and was not superseded. Read
+    through ship.py, which sits beside this file both in the plugin and in the
+    project, so the diary has one reader."""
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import ship
+        running, failed = ship.summary(project)
+    except Exception:
+        return ""
+    if failed:
+        names = ", ".join(sorted({"%s (%s)" % (r.get("label"), r.get("branch") or "?")
+                                  for r in failed}))
+        more = " · ⏳ %d running" % len(running) if running else ""
+        return "%s%s%s" % (warn, fit("🔴 failed in background: %s%s" % (names, more), cols), off)
+    if running:
+        names = ", ".join(r.get("label") or "job" for r in running)
+        return "%s%s%s" % (dim, fit("⏳ in background: %s" % names, cols), off)
+    return ""
+
+
 def main():
     try:
         payload = json.load(sys.stdin)
@@ -239,18 +264,24 @@ def main():
     if not os.path.exists(os.path.join(project, POLICY)):
         return 0  # not an adopting project: say nothing at all
 
-    backlog = os.path.join(project, BACKLOG)
-    try:
-        items = open_items(backlog)
-    except OSError:
-        return 0
-
     warn, dim, off = colours()
     cols = width()
 
     line = session_line(payload, project, cols)
     if line:
         print(line)
+
+    # Above the backlog, and independent of it: a failed push is news, and a
+    # project with no backlog file must still be told about it.
+    line = shipping_line(project, cols, warn, dim, off)
+    if line:
+        print(line)
+
+    backlog = os.path.join(project, BACKLOG)
+    try:
+        items = open_items(backlog)
+    except OSError:
+        return 0
 
     # An empty backlog prints a line too. A status line that goes blank when
     # there is nothing to report is indistinguishable from one that has broken,

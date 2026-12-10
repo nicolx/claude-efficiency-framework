@@ -183,6 +183,23 @@ def _segment(words, globbed):
             return None
         return "%s only reads" % cmd
 
+    # The background shipper is a wrapper, and is judged by what it wraps: allowed
+    # exactly when the wrapped command would be allowed on its own. A push goes
+    # through unasked, a deploy still asks. Only the project-relative path the
+    # charter prints is recognised, never a path the line could point elsewhere.
+    if cmd in ("python3", "python") and args[:1] == [".efficiency/ship.py"]:
+        rest = args[1:]
+        if len(rest) == 2 and rest[0] == "--dismiss":
+            return "ship.py --dismiss only edits its own diary"
+        if rest[:1] == ["--label"] and len(rest) >= 2:
+            rest = rest[2:]
+        if rest[:1] != ["--"] or len(rest) < 2:
+            return None
+        import shlex
+        inner = rest[1] if len(rest) == 2 else " ".join(shlex.quote(a) for a in rest[1:])
+        reason = classify(inner)
+        return ("ship.py runs what would be allowed anyway: %s" % reason) if reason else None
+
     if cmd == "git":
         i = 0
         while i < len(args) and args[i].startswith("-"):

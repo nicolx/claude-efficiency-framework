@@ -302,7 +302,7 @@ session**, not for the one that found it.
 ````
 
 **`.gitignore`** — add `.efficiency/run.md`, `.efficiency/autopilot.json`,
-`.efficiency/tools.md` and `.efficiency/statusline.py`.
+`.efficiency/tools.md`, `.efficiency/statusline.py` and `.efficiency/ship.py`.
 The policy travels with the repo; the run state and the hook's own counters do
 not.
 

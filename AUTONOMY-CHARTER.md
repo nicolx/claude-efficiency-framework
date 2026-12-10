@@ -115,6 +115,25 @@ not say whether it sits on the developer's disk, in a commit, on the remote, or 
 State the negatives too. Silence about a push reads as "it happened" to one reader and "it didn't"
 to another, and both are guessing.
 
+### Ship in the background
+
+Commit, push, opening a PR and a deploy are waited on, not thought about. Run them through
+`.efficiency/ship.py`, with the Bash tool's `run_in_background`, and go straight on to the report:
+
+```bash
+python3 .efficiency/ship.py --label push -- 'git push origin HEAD'
+```
+
+- **Do not wait and do not check on it.** Success is swallowed before it reaches you, by design: the
+  developer asked not to hear about it. In the report, write the state as it is: **Pushed** —
+  *in background*.
+- **A failure comes back on its own**, with its log, as a new turn, at the next prompt or in the
+  status line. Lead with it. A red gate or a rejected push is yours to fix; anything outward-facing
+  goes back to the developer.
+- **Run it in the foreground** for a `critical`-tier task, for anything the policy lists under
+  `ship.foreground`, and when what you do next depends on the outcome, such as tagging the commit
+  you are pushing.
+
 ## When the task is done, it is done
 
 Finishing is a boundary, not a pause. **Do not open a new piece of work because you are already

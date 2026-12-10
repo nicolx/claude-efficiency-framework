@@ -1,0 +1,356 @@
+#!/usr/bin/env python3
+"""ship.py — run a commit, push, PR or deploy in the background, and write down how it ended.
+
+    python3 .efficiency/ship.py --label push -- git push origin HEAD
+    python3 .efficiency/ship.py --label "commit+push" -- 'git commit -qm "..." && git push'
+    python3 .efficiency/ship.py --dismiss <id>      # a failure the developer has dealt with
+
+Launched with the Bash tool's `run_in_background`, it lets the conversation move
+on while the push runs. Two platform facts shape it — § 26 of
+docs/verified-platform-behaviour.md:
+
+  * a finished background command opens a turn **even when it succeeds**, so a
+    green push would cost a turn and an unwanted message. The notification is
+    recognised by the marker this script prints first, and
+    hooks/prompt-reminder.py swallows it when it succeeded;
+  * a job outlives its session, but its notification does not. So the outcome
+    is never left to the notification: this script writes it to a diary, and
+    the hooks and the status line read the diary.
+
+The diary lives in the repository's **common** git directory, `efficiency/jobs/`,
+so every worktree of the repository writes to the same one and it survives a
+lane's worktree being removed. Outside git it falls back to `.efficiency/jobs/`.
+
+The same file is the reader the hooks and the status line use: one format, one
+place (CLAUDE.md rule 7). session-start.py copies it into `.efficiency/` beside
+the status line, because neither the model nor the status line is told where
+the plugin lives. Nothing here imports anything outside the standard library,
+and the readers never shell out — the status line calls them on every render.
+
+The exit code is the command's own. A defect of the diary never changes it: a
+broken record costs a report, a changed exit code would lie about the push.
+"""
+
+import json
+import os
+import random
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+MARKER = "efficiency-ship"
+KEEP_DAYS = 7
+TAIL = 30   # log lines quoted back to the model when a job fails
+
+
+# ── where the diary is ───────────────────────────────────────────────────────
+
+def common_dir(project):
+    """The repository's common git directory, read from files only.
+
+    A worktree's `.git` is a file naming its private git dir, which holds a
+    `commondir` file pointing at the shared one. No `git` subprocess: the status
+    line calls this on every render."""
+    path = os.path.realpath(project or ".")
+    while True:
+        dotgit = os.path.join(path, ".git")
+        if os.path.isdir(dotgit):
+            return dotgit
+        if os.path.isfile(dotgit):
+            try:
+                line = open(dotgit).read().strip()
+            except OSError:
+                return None
+            if not line.startswith("gitdir:"):
+                return None
+            gitdir = line.split(":", 1)[1].strip()
+            if not os.path.isabs(gitdir):
+                gitdir = os.path.join(path, gitdir)
+            try:
+                rel = open(os.path.join(gitdir, "commondir")).read().strip()
+            except OSError:
+                return os.path.realpath(gitdir)
+            return os.path.realpath(rel if os.path.isabs(rel) else os.path.join(gitdir, rel))
+        parent = os.path.dirname(path)
+        if parent == path:
+            return None
+        path = parent
+
+
+def jobs_dir(project):
+    override = os.environ.get("EFFICIENCY_SHIP_DIR")   # the selftest's sandbox
+    if override:
+        return override
+    common = common_dir(project)
+    if common:
+        return os.path.join(common, "efficiency", "jobs")
+    return os.path.join(os.path.realpath(project or "."), ".efficiency", "jobs")
+
+
+def branch_of(cwd):
+    """The branch checked out in `cwd`, read from HEAD, or ''."""
+    path = os.path.realpath(cwd)
+    while True:
+        dotgit = os.path.join(path, ".git")
+        head = None
+        if os.path.isdir(dotgit):
+            head = os.path.join(dotgit, "HEAD")
+        elif os.path.isfile(dotgit):
+            try:
+                line = open(dotgit).read().strip()
+                gitdir = line.split(":", 1)[1].strip()
+                if not os.path.isabs(gitdir):
+                    gitdir = os.path.join(path, gitdir)
+                head = os.path.join(gitdir, "HEAD")
+            except (OSError, IndexError):
+                return ""
+        if head:
+            try:
+                ref = open(head).read().strip()
+            except OSError:
+                return ""
+            return ref[len("ref: refs/heads/"):] if ref.startswith("ref: refs/heads/") else ref[:8]
+        parent = os.path.dirname(path)
+        if parent == path:
+            return ""
+        path = parent
+
+
+# ── the record ───────────────────────────────────────────────────────────────
+
+def write(path, record):
+    """Atomic: a reader never sees half a record."""
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    with open(tmp, "w") as fh:
+        json.dump(record, fh)
+    os.replace(tmp, path)
+
+
+def read(path):
+    try:
+        with open(path) as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return None
+
+
+def update(path, **changes):
+    record = read(path)
+    if record is None:
+        return None
+    record.update(changes)
+    try:
+        write(path, record)
+    except OSError:
+        pass
+    return record
+
+
+def alive(record):
+    """Is the job's own process still there? Only answerable on its own host."""
+    if record.get("host") != socket.gethostname():
+        return True   # another machine's job: assume it is, rather than call it dead
+    try:
+        os.kill(int(record.get("pid", 0)), 0)
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def state(record):
+    """ok, failed, running, or interrupted — the last is derived, never written."""
+    s = record.get("status")
+    if s == "running" and not alive(record):
+        return "interrupted"
+    return s
+
+
+def jobs(project):
+    """Every record, newest first. Empty on any failure: the caller is a status line."""
+    d = jobs_dir(project)
+    try:
+        names = [n for n in os.listdir(d) if n.endswith(".json")]
+    except OSError:
+        return []
+    out = []
+    for n in names:
+        r = read(os.path.join(d, n))
+        if r:
+            r["_path"] = os.path.join(d, n)
+            out.append(r)
+    out.sort(key=lambda r: r.get("started", 0), reverse=True)
+    return out
+
+
+def open_failures(records):
+    """Failed or interrupted jobs nothing has superseded.
+
+    A failure stays open until a LATER job with the same label in the same
+    directory succeeds — the push that failed is closed by the push that worked —
+    or until it is dismissed. That is the whole lifecycle: no timer quietly
+    hides a red push."""
+    out, closed = [], set()
+    for r in sorted(records, key=lambda r: r.get("started", 0), reverse=True):
+        key = (r.get("label"), r.get("cwd"))
+        s = state(r)
+        if s == "ok":
+            closed.add(key)
+        elif s in ("failed", "interrupted") and key not in closed and not r.get("dismissed"):
+            out.append(r)
+    return out
+
+
+def summary(project):
+    records = jobs(project)
+    running = [r for r in records if state(r) == "running"]
+    return running, open_failures(records)
+
+
+def log_tail(record, n=TAIL):
+    try:
+        with open(record.get("log", ""), errors="replace") as fh:
+            return "".join(fh.readlines()[-n:])
+    except OSError:
+        return ""
+
+
+def prune(d):
+    """Records older than KEEP_DAYS go, open failures included: a week-old red
+    push nobody looked at is history, not news."""
+    cutoff = time.time() - KEEP_DAYS * 86400
+    try:
+        for n in os.listdir(d):
+            p = os.path.join(d, n)
+            if os.path.getmtime(p) < cutoff:
+                os.remove(p)
+    except OSError:
+        pass
+
+
+# ── the notification ─────────────────────────────────────────────────────────
+
+def from_notification(prompt):
+    """(status, record) when `prompt` is a <task-notification> for a ship job.
+
+    The job is recognised by the marker in its OUTPUT FILE, which this script
+    wrote, never by the notification's summary, which the model wrote."""
+    if "<task-notification>" not in prompt or "<output-file>" not in prompt:
+        return None
+    try:
+        out = prompt.split("<output-file>", 1)[1].split("</output-file>", 1)[0].strip()
+        status = prompt.split("<status>", 1)[1].split("</status>", 1)[0].strip()
+    except IndexError:
+        return None
+    try:
+        with open(out, errors="replace") as fh:
+            head = fh.read(4096)
+    except OSError:
+        return None
+    for line in head.splitlines()[:5]:
+        parts = line.split(" ", 2)
+        if len(parts) == 3 and parts[0] == MARKER:
+            record = read(parts[2])
+            if record is not None:
+                record["_path"] = parts[2]
+                return status, record
+    return None
+
+
+# ── running a job ────────────────────────────────────────────────────────────
+
+def run(label, command):
+    cwd = os.getcwd()
+    d = jobs_dir(cwd)
+    try:
+        os.makedirs(d, exist_ok=True)
+    except OSError:
+        d = None
+    job_id = "%s-%04x" % (time.strftime("%Y%m%d-%H%M%S"), random.getrandbits(16))
+    path = os.path.join(d, job_id + ".json") if d else None
+    record = {
+        "id": job_id, "label": label, "cmd": command, "cwd": cwd, "branch": branch_of(cwd),
+        "host": socket.gethostname(), "pid": os.getpid(), "started": time.time(),
+        "status": "running", "log": os.path.join(d, job_id + ".log") if d else "",
+    }
+    if path:
+        try:
+            write(path, record)
+            prune(d)
+        except OSError:
+            path = None
+    # The marker goes first, before any output of the command, so the hook finds
+    # it in the head of the output file.
+    print("%s %s %s" % (MARKER, job_id, path or "-"), flush=True)
+
+    def finish(code):
+        if path:
+            update(path, status="ok" if code == 0 else "failed", exit=code, ended=time.time())
+
+    def on_signal(signum, _frame):
+        finish(128 + signum)
+        sys.exit(128 + signum)
+
+    for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(s, on_signal)
+
+    try:
+        log = open(record["log"], "w") if record["log"] else None
+    except OSError:
+        log = None
+    proc = subprocess.Popen(command, shell=True, cwd=cwd, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+    for raw in proc.stdout:
+        line = raw.decode("utf-8", "replace")
+        sys.stdout.write(line)
+        sys.stdout.flush()
+        if log:
+            try:
+                log.write(line)
+                log.flush()
+            except OSError:
+                log = None
+    code = proc.wait()
+    if log:
+        log.close()
+    finish(code)
+    return code
+
+
+def dismiss(job_id):
+    d = jobs_dir(os.getcwd())
+    p = os.path.join(d, job_id + ".json")
+    if update(p, dismissed=True) is None:
+        print("no job %s in %s" % (job_id, d), file=sys.stderr)
+        return 1
+    return 0
+
+
+def main(argv):
+    if argv[1:2] == ["--selftest"]:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import selftest_ship
+        return selftest_ship.run()
+    if argv[1:2] == ["--dismiss"] and len(argv) == 3:
+        return dismiss(argv[2])
+    label = "job"
+    args = argv[1:]
+    if args[:1] == ["--label"] and len(args) >= 2:
+        label, args = args[1], args[2:]
+    if args[:1] == ["--"]:
+        args = args[1:]
+    if not args:
+        print(__doc__.strip().splitlines()[2], file=sys.stderr)
+        return 2
+    command = args[0] if len(args) == 1 else " ".join(_quote(a) for a in args)
+    return run(label, command)
+
+
+def _quote(arg):
+    import shlex
+    return shlex.quote(arg)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
