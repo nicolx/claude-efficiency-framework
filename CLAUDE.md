@@ -43,6 +43,13 @@ So: before building on a platform behaviour, probe it. Then record the result in
 `docs/verified-platform-behaviour.md` **with its date and method**, and add the probe to
 `scripts/probes/`. A number nobody can re-derive becomes folklore at the next release.
 
+Re-measuring is not a task for a person. When the gate says sections are due after a Claude Code
+upgrade, run `python3 scripts/lib/remeasure.py`: it runs the cheap headless probes under a spend cap
+and moves the `Verified:` line of each one that confirmed. A section it reports `CHANGED` is the
+platform telling you the document is wrong, and fixing it is the work. Every probe declares how to
+re-run it in a `# remeasure:` header line (or `manual`, which is never run); a new probe needs one.
+The behaviour suite in `evals/` is the same idea one level up: `bash scripts/evals.sh`.
+
 ### 2. The hook is never fatal for its own defects
 
 A broken hook must not stand between a developer and their work. On any internal failure it reports

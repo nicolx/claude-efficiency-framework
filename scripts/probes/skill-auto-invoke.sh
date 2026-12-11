@@ -1,4 +1,5 @@
 #!/bin/bash
+# remeasure: usd=0.90 exit=0,1 expect='misfired: 0\s+never fired: 0\s+inconclusive: 0\s+controls that fired: 0'
 # skill-auto-invoke.sh — does a plain request actually reach the skill meant for it?
 #
 # A skill is invoked in two ways: the developer types `/efficiency:<name>`, or

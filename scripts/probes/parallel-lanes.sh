@@ -1,4 +1,12 @@
 #!/bin/bash
+# remeasure: usd=0.05 args="lifecycle" serial expect='rm removes the worktree: yes[\s\S]*rm removes the branch: yes[\s\S]*forked resume gets a new session id: yes'
+# remeasure: usd=0.05 args="survive" serial expect='outlives claude stop: yes'
+# remeasure: usd=0.05 args="notify" serial expect='reaches UserPromptSubmit as <task-notification>:\s+yes'
+# remeasure: usd=0.05 args="subagent" serial expect='subagent cwd is its own worktree: yes[\s\S]*is the PARENT.s: yes'
+# remeasure: usd=0.05 args="after" serial expect='carried out: yes'
+# remeasure: usd=0.05 args="identity" serial expect='Bash sees CLAUDE_CODE_SESSION_ID = the session.s id: yes[\s\S]*PARENT.s session id: yes[\s\S]*LANE.s own session id: yes'
+# remeasure: usd=0.05 args="waiting" serial expect='shows a lane waiting on a permission: yes[\s\S]*Notification hook fires: yes'
+# remeasure: usd=0.05 args="forkbg" serial expect='keeps the context: yes[\s\S]*new session id: yes'
 # parallel-lanes.sh — the platform facts parallel lanes rest on (§ 26).
 #
 #   bash scripts/probes/parallel-lanes.sh lifecycle  # --bg --worktree, hooks' project dir, rm, forked resume
@@ -234,7 +242,7 @@ if not sub:
 else:
     r = sub[0]
     print("VERDICT subagent cwd is its own worktree:", "yes" if "/.claude/worktrees/agent-" in (r["cwd"] or "") else "NO")
-    print("VERDICT subagent CLAUDE_PROJECT_DIR is the PARENT's:", "yes" if r["pdir"] == sys.argv[2] else "NO: " + str(r["pdir"]))
+    print("VERDICT subagent CLAUDE_PROJECT_DIR is the PARENT.s:", "yes" if r["pdir"] == sys.argv[2] else "NO: " + str(r["pdir"]))
 EOF
     git -C "$MAIN" worktree list | grep -q "/agent-" \
         && echo "VERDICT an unchanged subagent worktree is removed by itself: NO" \
@@ -254,9 +262,9 @@ identity)
 import sys
 rows = {l.split()[0]: l.split()[1:] for l in open(sys.argv[1]) if l.strip()}
 sid, lsid = sys.argv[2], sys.argv[3]
-print("VERDICT Bash sees CLAUDE_CODE_SESSION_ID = the session's id:", "yes" if rows.get("MAIN", [""])[0] == sid else "NO")
-print("VERDICT a subagent's Bash sees the PARENT's session id:", "yes" if rows.get("SUB", [""])[0] == sid else "NO")
-print("VERDICT a lane's Bash sees the LANE's own session id:", "yes" if rows.get("LANE", [""])[0] == lsid else "NO")
+print("VERDICT Bash sees CLAUDE_CODE_SESSION_ID = the session.s id:", "yes" if rows.get("MAIN", [""])[0] == sid else "NO")
+print("VERDICT a subagent's Bash sees the PARENT.s session id:", "yes" if rows.get("SUB", [""])[0] == sid else "NO")
+print("VERDICT a lane's Bash sees the LANE.s own session id:", "yes" if rows.get("LANE", [""])[0] == lsid else "NO")
 print("VERDICT CLAUDE_PROJECT_DIR reaches Bash:", "yes" if len(rows.get("MAIN", [])) > 1 else "no — hooks only")
 EOF
     ;;
@@ -311,6 +319,7 @@ forkbg)
     claude stop "$FID" >/dev/null 2>&1; claude rm "$FID" >/dev/null 2>&1; claude rm "$ID" >/dev/null 2>&1
     git -C "$MAIN" worktree remove -f -f "$W" 2>/dev/null
     git -C "$MAIN" branch -D worktree-probe-lane-f >/dev/null 2>&1
+    true  # the probe's verdicts are its lines; the last cleanup command is not one of them
     ;;
 *)
     # The usage is the header comment, down to the line that ends it: the one ending "deleted on exit.".

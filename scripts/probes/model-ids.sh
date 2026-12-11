@@ -1,4 +1,5 @@
 #!/bin/bash
+# remeasure: usd=0.03 expect='verdict: PRICED'
 # model-ids.sh — measure which model id Claude Code resolves each routing alias
 # to, and whether the cost table prices it.
 #

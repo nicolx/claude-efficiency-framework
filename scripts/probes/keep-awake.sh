@@ -1,4 +1,6 @@
 #!/bin/bash
+# remeasure: usd=0.05 args="hook" serial expect='guardian turn[\s\S]*guardian background[\s\S]*turn ended: released[\s\S]*live guardians for this probe\s+\(none\)'
+# remeasure: usd=0.05 args="procs" serial expect='VERDICT no caffeinate child of claude seen\s+VERDICT Bash command is a direct child with shell-snapshots: yes'
 # keep-awake.sh — the platform facts hooks/keep-awake.py rests on (§ 25).
 #
 #   bash scripts/probes/keep-awake.sh procs        # what claude runs while it works

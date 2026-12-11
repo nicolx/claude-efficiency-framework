@@ -1,4 +1,5 @@
 #!/bin/bash
+# remeasure: usd=0.05 expect='verdict: DENIALS WERE HONOURED'
 # midturn-deny.sh — can a hook actually arrest a turn that is already running?
 #
 # midturn-transcript.sh established that spend is *measurable* mid-turn. That is only half

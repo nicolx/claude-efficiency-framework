@@ -1,4 +1,5 @@
 #!/bin/bash
+# remeasure: usd=0.40 expect='verdict: OK'
 # fanout.sh — does /efficiency:fanout actually fan out, and does it refuse when it should?
 #
 # Until 2026-10-18 the fanout skill had never been run by anyone, once. Its whole
@@ -109,6 +110,11 @@ EOF
     cat > "$dir/.efficiency/policy.md" <<EOF
 ---
 gate: "$gate"
+
+# This probe measures fan-out, not isolation (§ 31): since 0.34 a committed policy sends a session to
+# a worktree on its first edit, and the probe's own tests then run in the checkout it left.
+lanes:
+  isolate_sessions: off
 
 budget:
   continuations: 40

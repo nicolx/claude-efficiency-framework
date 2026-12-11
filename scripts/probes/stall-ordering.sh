@@ -1,4 +1,5 @@
 #!/bin/bash
+# remeasure: usd=0.05 expect='verdict: the FRAMEWORK stopped the run'
 # stall-ordering.sh — when a run genuinely stalls, which guard stops it first?
 #
 # Two anti-stall mechanisms sit on the same Stop event and neither knows about the

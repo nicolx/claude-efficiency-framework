@@ -1,4 +1,7 @@
 #!/bin/bash
+# remeasure: usd=0.05 args="stall 40" expect='invocations: (9|1\d)\s[\s\S]*the PLATFORM cap bound this run at (9|1\d)'
+# remeasure: usd=0.05 args="write 12" expect='The platform cap never fired'
+# remeasure: usd=0.05 args="read 12" expect='The platform cap never fired'
 # stop-cap.sh — re-measure the platform's Stop-hook block cap.
 #
 # The claims in docs/verified-platform-behaviour.md rest on this. Re-run it after a

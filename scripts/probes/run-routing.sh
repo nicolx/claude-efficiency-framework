@@ -1,4 +1,5 @@
 #!/bin/bash
+# remeasure: manual — costs a couple of dollars, over any automatic cap
 # run-routing.sh — does a run actually route work to the agents it promises?
 #
 # Model routing is this framework's headline contribution and was its least
@@ -58,6 +59,11 @@ printf 'def post_entry(payload):\n    return {"ok": True, "entry": payload}\n' >
 cat > "$DIR/.efficiency/policy.md" <<'EOF'
 ---
 gate: "python3 -m compileall -q src"
+
+# This probe measures routing, not isolation (§ 31): without this a committed policy sends the
+# session to a worktree on its first edit, away from the files the probe inspects afterwards.
+lanes:
+  isolate_sessions: off
 
 budget:
   continuations: 40

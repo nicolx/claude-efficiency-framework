@@ -1,4 +1,5 @@
 #!/bin/bash
+# remeasure: manual — it updates the plugin installed on this machine
 # plugin-update.sh — can a session update an installed plugin with no person at a terminal?
 #
 #   bash scripts/probes/plugin-update.sh [plugin@marketplace]   # default efficiency@claude-efficiency-framework

@@ -1,4 +1,5 @@
 #!/bin/bash
+# remeasure: manual — a person reads a PDF in a session and hands its transcript back
 # pdf-token-cost.sh — what does it actually cost to read a PDF into a session?
 #
 # The claims in docs/verified-platform-behaviour.md § 13 rest on this probe.

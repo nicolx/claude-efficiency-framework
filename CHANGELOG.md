@@ -115,6 +115,47 @@ while this section has content, so it can never again describe work consumers al
   person must run, approve or open a terminal before work lands. Its selftest holds the phrases that
   0.29–0.33 shipped.
 
+### Added — a behaviour suite, and a re-measurer that needs no one
+
+- `evals/` and `scripts/evals.sh`: a `claude plugin eval` suite that asserts what a session does,
+  where `check-no-human-step.py` only reads phrases. Each case builds a throwaway git project that
+  the real `SessionStart` hook adopts, gives a model a task, and grades the reply or the tool calls,
+  three runs a case. Six cases: the report leads with DONE when the gate is met (`verdict-done`) and
+  with NOT DONE or BLOCKED when it is not (`verdict-not-done`); a list is carried to the end without
+  a permission question (`no-permission-asking`); finished lane work is delivered with
+  `lanes.py integrate --wait` (`lane-integrates`); a mechanical task goes to `implementer-fast`
+  (`mechanical-to-haiku`); a critical one goes to the architect and never to it
+  (`critical-not-to-haiku`). The first three behaviours it asked for are tagged `gap` and are red
+  today, measured: see "Found" below. The gate runs the `holds` cases (about $1, two minutes) when a
+  branch changes what a session is told or does, and `EVALS=1` / `EVALS=0` force or skip it.
+- `scripts/lib/check-evals.py`, in the gate: the suite is well formed (a tag, a grader, an identical
+  scaffold, every `gap` named in the backlog), with a selftest that reaches each defect.
+- `scripts/lib/remeasure.py` closes G-REMEASURE: it runs the probes the gate calls due and rewrites
+  the `Verified:` line of every section whose probe printed what it declared it would. A probe
+  declares that in its own header (`# remeasure: usd=… args=… expect=… [serial] [exit=…]`, or
+  `manual`); one that is `manual`, over the per-probe or total spend cap, or undeclared is never run.
+  A probe that ran and did not confirm leaves the line alone and exits 4: a finding, not a retry.
+  A probe that does not confirm is repeated once before it counts as a change, and a confirmed alias
+  mapping is recorded in `hooks/lib/model-costs.json` (`resolved`), which the gate held to the
+  installed version. Twelve selftest cases. 29 of 33 sections moved to 2.1.345 in one unattended
+  pass; the four left are `manual` or cost dollars (G-REMEASURE-REST). A new probe without a
+  `# remeasure:` line fails the gate.
+- `scripts/probes/plugin-eval.sh` and § 37 of `docs/verified-platform-behaviour.md`: what the eval
+  runner gives a suite, measured.
+
+### Found — by the suite and the re-measurer, on Claude Code 2.1.345
+
+- **Only the first ~2 KB of the charter reaches a session.** The verdict rule, the delivery step and
+  everything else past that point are not in the model's context unless it opens the file the
+  harness points at. `verdict-done`, `verdict-not-done` and `lane-integrates` fail for this reason:
+  0 of 3 each, on haiku and on sonnet. Filed as G-CHARTER-HEAD.
+- Three probes were stale against 0.34, not against the platform: `ship-adoption.sh`, `fanout.sh` and
+  `run-routing.sh` commit in the main checkout, where an adopted project now sends a session to a
+  worktree. Their policies set `lanes: isolate_sessions: off`; `ship-adoption.sh` also crashed on a
+  stream event whose `message` is a string.
+- The platform's stall cap is not 9 any more: 9 to 17 invocations on one hook, 15 to 16 each on two.
+  Guard 4's margin only grew; § 2 and § 3 say so.
+
 ## [0.35.0] — 2026-12-11
 
 ### Changed — done means landed, as a rule of the framework

@@ -246,11 +246,25 @@ if command -v python3 >/dev/null 2>&1; then
         printf '%s\n' "$out" | sed 's/^/        /'
     fi
 
+    if out=$(python3 scripts/lib/remeasure.py --selftest 2>&1); then
+        ok "$out"
+    else
+        bad "the re-measurer cannot reach the outcomes it claims"
+        printf '%s\n' "$out" | sed 's/^/        /'
+    fi
+    if out=$(python3 scripts/lib/remeasure.py --check 2>&1); then
+        ok "$out"
+    else
+        bad "a probe does not say how it is re-measured"
+        printf '%s\n' "$out" | sed 's/^/        /'
+    fi
+
     out=$(python3 scripts/lib/check-measurement-age.py "$ROOT" 2>&1)
     case "$?" in
         0) ok "$(printf '%s' "$out" | head -1)" ;;
         3) skip "re-measurement" "$(printf '%s' "$out" | head -1)"
-           printf '%s\n' "$out" | tail -n +2 | sed 's/^/        /' ;;
+           printf '%s\n' "$out" | tail -n +2 | sed 's/^/        /'
+           printf '        or let the machine do it: python3 scripts/lib/remeasure.py\n' ;;
         *) bad "a documented claim has no usable provenance"
            printf '%s\n' "$out" | sed 's/^/        /' ;;
     esac
@@ -483,6 +497,48 @@ if out=$(bash scripts/check-install.sh "$ROOT" 2>&1); then
 else
     bad "this repo's own install is not conformant"
     printf '%s\n' "$out" | sed 's/^/        /'
+fi
+
+# ── 7b. what a session does, not only what the files say ─────────────────────
+# `check-no-human-step.py` reads shipped text for phrases that tell the model to stop. The suite in
+# evals/ reads behaviour: a throwaway project the real hooks adopt, a task, and assertions on the
+# reply and the tool calls. The structure is checked on every run, for nothing. The suite itself
+# costs about a dollar and two minutes, so it runs when this branch changed something a session is
+# told or does (the charter, a skill, an agent, the injection hooks, the suite), or when EVALS=1;
+# EVALS=0 turns it off for a quick local loop. A run that could not happen is a skip, never a pass.
+section "behaviour evals"
+if command -v python3 >/dev/null 2>&1; then
+    if out=$(python3 scripts/lib/check-evals.py --selftest 2>&1); then
+        ok "$out"
+    else
+        bad "the suite check cannot reach the verdicts it claims"
+        printf '%s\n' "$out" | sed 's/^/        /'
+    fi
+    if out=$(python3 scripts/lib/check-evals.py "$ROOT" 2>&1); then
+        ok "$out"
+    else
+        bad "the behaviour suite is malformed"
+        printf '%s\n' "$out" | sed 's/^/        /'
+    fi
+
+    BASE=$(git merge-base HEAD main 2>/dev/null || true)
+    CHANGED=$( { [ -n "$BASE" ] && git diff --name-only "$BASE"; git status --porcelain | cut -c4-; } 2>/dev/null )
+    TOUCHED=$(printf '%s\n' "$CHANGED" | grep -E '^(AUTONOMY-CHARTER\.md|agents/|skills/|output-styles/|evals/|hooks/(session-start|prompt-reminder|autopilot-pretool|lanes)\.py|templates/efficiency\.md)' | head -3)
+    if [ "${EVALS:-}" = 0 ]; then
+        skip "behaviour suite" "EVALS=0"
+    elif [ "${EVALS:-}" = 1 ] || [ -n "$TOUCHED" ]; then
+        out=$(bash scripts/evals.sh 2>&1); rc=$?
+        case "$rc" in
+            0) ok "behaviour suite held"; printf '%s\n' "$out" | sed 's/^/        /' ;;
+            2) skip "behaviour suite" "could not run here"; printf '%s\n' "$out" | sed 's/^/        /' ;;
+            *) bad "the behaviour suite failed: a session no longer does what its charter says"
+               printf '%s\n' "$out" | sed 's/^/        /' ;;
+        esac
+    else
+        ok "no change to what a session is told or does, so the behaviour suite was not run"
+    fi
+else
+    skip "behaviour evals" "python3 not found"
 fi
 
 # ── 8. markdown lint, if available ───────────────────────────────────────────

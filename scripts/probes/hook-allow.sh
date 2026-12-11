@@ -1,4 +1,5 @@
 #!/bin/bash
+# remeasure: usd=0.05 expect='\(a\) HOLDS[\s\S]*\(b\) HOLDS[\s\S]*\(c\) HOLDS'
 # hook-allow.sh — can a PreToolUse hook grant a permission the session would not?
 #
 # The framework stops asking for commands it classifies as safe by answering

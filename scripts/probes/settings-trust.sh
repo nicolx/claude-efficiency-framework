@@ -1,4 +1,5 @@
 #!/bin/bash
+# remeasure: usd=0.05 expect='fresh directory fired the hook: yes'
 # settings-trust.sh — re-measure that a freshly created directory's project
 # settings are silently ignored, while the identical hook passed via --settings
 # fires normally.

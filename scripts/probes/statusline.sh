@@ -1,4 +1,5 @@
 #!/bin/bash
+# remeasure: manual — needs a new session started by a person, to look at the bottom of it
 # statusline.sh — measure what a `statusLine` command actually gets, how often
 # it is re-run, and how many of the lines it prints are rendered.
 #

@@ -1,4 +1,7 @@
 #!/bin/bash
+# remeasure: usd=0.05 args="mechanics" serial expect='EnterWorktree works headless: yes[\s\S]*the write landed in the worktree: yes'
+# remeasure: usd=0.60 args="adoption" serial expect='isolated in a worktree, committed there, main checkout untouched: [23] of 3'
+# remeasure: usd=0.60 args="refusal" serial expect='isolated in a worktree, committed there, main checkout untouched: [23] of 3'
 # session-isolation.sh — can a session opened by hand in the main checkout move
 # itself into a worktree, and what follows it there? (§ 31)
 #

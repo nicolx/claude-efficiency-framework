@@ -9,3 +9,4 @@
 .efficiency/integrate.py
 .efficiency/.worktree-setup
 .efficiency/midturn-cache.json
+evals/results/

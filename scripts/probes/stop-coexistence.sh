@@ -1,4 +1,5 @@
 #!/bin/bash
+# remeasure: usd=0.10 args="both" expect='verdict: (UNCHANGED|WIDER)[^\n]*\n[\s\S]*verdict: UNCHANGED'
 # stop-coexistence.sh — does a project's own Stop hook still coexist with the autopilot?
 #
 # Two claims in docs/verified-platform-behaviour.md rest on a single run from
@@ -169,6 +170,11 @@ HOOK_SH
         echo "verdict: UNCHANGED — $A invocations each, the same total as one hook alone. The cap"
         echo "         still counts blocked turns, not blocks: two hooks share one of the eight"
         echo "         occasions rather than halving them. § 2 and § 3 row A2 hold."
+    elif [ "$A" -gt 9 ]; then
+        echo "verdict: WIDER — $A invocations each, more than the 9 one hook gets alone (2.1.345:"
+        echo "         15 to 16). Two hooks are not halving the cap and never were; if anything the"
+        echo "         platform gives them more room. Guard 4's margin in § 3 only grows. The figure"
+        echo "         in § 2 and § 3 row A2 is what moved, not the conclusion."
     elif [ "$A" -le 5 ]; then
         echo "verdict: THE CAP NOW COUNTS BLOCKS (alpha $A, beta $B — roughly half of 9). Two"
         echo "         hooks consume two occasions. Guard 4's two blocks of margin in § 3 are"

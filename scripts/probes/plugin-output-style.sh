@@ -1,4 +1,5 @@
 #!/bin/bash
+# remeasure: usd=0.10 expect='\| flag-bare \|[^\n]*\| 0/2 \|[\s\S]*\| flag-prefixed \|[^\n]*\| 2/2 \|'
 # plugin-output-style.sh — can a plugin ship an output style, under what name is
 # it selected, and does `--setting-sources` keep the developer's own style out?
 #

@@ -1,4 +1,5 @@
 #!/bin/bash
+# remeasure: usd=0.03 expect='keeps the session_id: True[\s\S]*gives a new session_id: True'
 # session-identity.sh — what identifies a session to a hook, and does it survive
 # a resume? (§ 32)
 #

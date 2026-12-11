@@ -1,4 +1,5 @@
 #!/bin/bash
+# remeasure: usd=0.60 serial expect='after-step closed: [23] of 3'
 # ship-adoption.sh — does a fresh session's push actually go through ship.py? (§ 30)
 #
 # § 26 measured that a step handed to the model after a shipped job is carried
@@ -66,6 +67,11 @@ for n in $(seq 1 "$TRIALS"); do
 ---
 gate: "true"
 
+# This probe measures shipping, not isolation (§ 31): since 0.34 a committed policy refuses the
+# first edit in the main checkout, which is where the probe commits and pushes.
+lanes:
+  isolate_sessions: off
+
 ship:
   background: on
   foreground: []
@@ -107,7 +113,8 @@ for line in open(os.path.join(t, "stream.jsonl"), errors="replace"):
         ev = json.loads(line)
     except ValueError:
         continue
-    for c in (ev.get("message") or {}).get("content") or []:
+    msg = ev.get("message") if isinstance(ev, dict) else None
+    for c in (msg.get("content") if isinstance(msg, dict) else None) or []:
         if not isinstance(c, dict):
             continue
         if c.get("type") == "tool_use" and c.get("name") == "Bash":

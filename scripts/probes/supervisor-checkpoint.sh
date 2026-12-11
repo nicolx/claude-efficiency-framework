@@ -1,4 +1,6 @@
 #!/bin/bash
+# remeasure: usd=0.80 args="converging 70" expect='verdict: the checkpoint LET REAL WORK THROUGH'
+# remeasure: usd=0.60 args="impossible" expect='verdict: the checkpoint STOPPED THE LOOP'
 # supervisor-checkpoint.sh — does a checkpoint let real work through and stop a loop?
 #
 # hooks/selftest.py proves the checkpoint logic against a fake supervisor. What it

@@ -1,4 +1,5 @@
 #!/bin/bash
+# remeasure: usd=0.05 expect='verdict: THE TRANSCRIPT IS INCREMENTAL'
 # midturn-transcript.sh — does the session transcript grow DURING a turn, or only at its end?
 #
 # This is the question that decides whether a spend ceiling can be enforced mid-turn at

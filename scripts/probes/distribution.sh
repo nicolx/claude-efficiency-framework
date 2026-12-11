@@ -1,4 +1,5 @@
 #!/bin/bash
+# remeasure: usd=0.05 serial expect='holds only the distribution: yes[\s\S]*injects the charter: yes[\s\S]*deployed its scripts: yes[\s\S]*skills load: yes'
 # distribution.sh — does a plugin install and run from a tag on a distribution
 # commit: a tree reduced to the shipped files, on no branch? (§ 29)
 #

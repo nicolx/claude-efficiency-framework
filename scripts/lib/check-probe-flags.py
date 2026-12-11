@@ -48,7 +48,7 @@ FLAG = re.compile(r"(--[a-zA-Z][a-zA-Z0-9-]+)")
 # `plugin` and `mcp` have subcommands of their own (`plugin marketplace add`,
 # `plugin install`), whose flags only their own --help lists.
 SUBCOMMAND = re.compile(r"\bclaude (agents|attach|logs|rm|stop|kill|(?:plugin|mcp)(?: marketplace)?"
-                        r"(?: (?:install|uninstall|add|remove|list|update|enable|disable))?)\b")
+                        r"(?: (?:install|uninstall|add|remove|list|update|enable|disable|eval))?)\b")
 
 
 def invocations(paths):

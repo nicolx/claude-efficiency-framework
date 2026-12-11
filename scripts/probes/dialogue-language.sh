@@ -1,4 +1,6 @@
 #!/bin/bash
+# remeasure: usd=0.01 args="env" expect='== no-lang[\s\S]*AppleLocale=\S+'
+# remeasure: usd=0.10 args="drift" expect='cell: start\s+turn 1: Italian[^\n]*\n\s+turn 2: Italian'
 # dialogue-language.sh — can a hook know the OS language, and does telling the model hold?
 #
 # The dialogue should be in the developer's language, not in English. Two things

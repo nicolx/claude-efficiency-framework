@@ -1,4 +1,5 @@
 #!/bin/bash
+# remeasure: usd=0.05 args="--live" expect='spend\.py is (0\.9\d|1\.0\d)x it'
 # transcript-shape.sh — inspect the shape of a session transcript and its subagents.
 #
 # The claims in docs/verified-platform-behaviour.md § 6 (Subagent turns are in

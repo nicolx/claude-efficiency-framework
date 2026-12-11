@@ -1,4 +1,5 @@
 #!/bin/bash
+# remeasure: usd=0.05 expect='verdict: SUBAGENT CALLS ARRIVE'
 # midturn-subagent.sh — does a SUBAGENT's tool call reach a PreToolUse hook, and which
 # transcript does its payload name?
 #

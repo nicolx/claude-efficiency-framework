@@ -1,4 +1,6 @@
 #!/bin/bash
+# remeasure: usd=0.05 args="nested" expect='nested rc:\s+0[\s\S]*nested structured: \{.verdict.'
+# remeasure: usd=0.05 args="prompt" expect='parent result:\s+.BANANA.'
 # supervisor-call.sh — can a Stop hook ask a second, cheaper model for a verdict?
 #
 # The spend ceiling is blind: it stops a task that is converging exactly as it

@@ -1,4 +1,5 @@
 #!/bin/bash
+# remeasure: manual — costs dollars and prints a grid of timings to read, not a verdict
 # parallel-crossover.sh — at what wave width does fanning out actually save time?
 #
 # The fast mode trades money for wall time: one subagent per task of a wave, all

@@ -75,14 +75,22 @@ def sections(text):
         yield m.group(1), m.group(2).strip(), text[m.end():end]
 
 
-def run(root, installed):
+def audit(root, installed):
+    """Read the document and say what is wrong or due, without printing anything.
+
+    Returns (count, defects, stale, manual, rerun). `stale` holds one dict per
+    section due a re-measurement: number, title, the version it was measured on,
+    why, whether it is `manual`, and the probes its line names. `scripts/lib/remeasure.py`
+    reads the same structure, so what the gate calls due and what the re-measurer
+    acts on are one list.
+    """
     root = root or "."
     path = os.path.join(root, DOC)
     try:
         text = open(path, errors="replace").read()
     except OSError as e:
         print("cannot read %s: %s" % (path, e), file=sys.stderr)
-        return 1
+        return None
 
     today = datetime.date.today()
     defects, stale, manual, rerun = [], [], [], []
@@ -117,14 +125,28 @@ def run(root, installed):
             continue
 
         age = (today - date).days
+        why = None
         if age > STALE_DAYS:
-            stale.append("%s — %d days old, on %s" % (name, age, version))
-            rerun += probes
+            why = "%d days old, on %s" % (age, version)
         elif not is_manual and installed and version != installed:
-            stale.append("%s — measured on %s, %s is installed" % (name, version, installed))
+            why = "measured on %s, %s is installed" % (version, installed)
+        if why:
+            stale.append({"num": num, "title": title, "name": name, "why": why,
+                          "manual": is_manual, "probes": probes, "version": version})
             rerun += probes
         if is_manual:
             manual.append("§" + num)
+
+    return count, defects, stale, manual, rerun
+
+
+def run(root, installed):
+    root = root or "."
+    got = audit(root, installed)
+    if got is None:
+        return 1
+    count, defects, stale, manual, rerun = got
+    stale = ["%s — %s" % (s["name"], s["why"]) for s in stale]
 
     if defects:
         print("sections whose provenance cannot be trusted:", file=sys.stderr)
