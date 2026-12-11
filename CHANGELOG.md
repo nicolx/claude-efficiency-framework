@@ -67,6 +67,33 @@ while this section has content, so it can never again describe work consumers al
   `/efficiency:run-report` appends a `reviewed` line to the log, which silences it until the next
   decision. Measured first (§ 34): a `systemMessage` without a `decision` wakes nothing.
 
+### Fixed — the queue stops doing work twice, and stops leaving worktrees behind
+
+- **A release inside the queue no longer gates a tree the queue just gated.** After a green queue
+  gate the queue writes the tree sha to `gate-proof.json`; `scripts/release.sh` asks
+  `integrate.py gate-proof` and skips its own `qa.sh` only when run by the queue and only for that
+  identical tree. By hand, or on another tree, it gates as before (G-DOUBLE-GATE).
+- **A session that moved into a worktree and integrated leaves nothing behind.** The runner now
+  sweeps, at the start of each run, the worktree and branch of work that has landed — merged into
+  the base, clean, not an open lane's, not queued — once no process has its working directory
+  inside (measured, § 35). `integrate.py prune` does the same on request (G-MOVED-SESSION-CLEANUP).
+
+### Fixed — a base the remote has moved past no longer freezes the queue for good
+
+- **`thaw --retry` after a lost push race now gets out by itself.** When the local base and its
+  remote have diverged — the queue's merge never reached the remote because someone pushed first —
+  the queue rebases its own unpushed commits onto the remote, gates the result, and pushes. A
+  conflict, a red gate (the base is put back as it was) or the `queue.fix_retries` bound
+  (`diverge_fixes` on the entry, never reset) still freezes it, saying which (G-DIVERGED-BASE).
+
+### Changed — a critical branch is accepted on the reviewer's record, not the submitter's word
+
+- A `SubagentStop` hook (`hooks/hooks.json` → `integrate.py --hook subagent-stop`) records the
+  `efficiency:reviewer` verdict against the commit the session was on, under the queue directory.
+  `integrate.py submit` accepts a critical branch only with a PASS for its **current** tip: a new
+  commit needs a new review, a PASS given over uncommitted changes is not recorded, and `--reviewed`
+  alone is refused. Payload measured in § 36 (G-REVIEWED-PROOF).
+
 ### Fixed
 
 - **A lane opened from a session that had moved into a worktree was created inside that

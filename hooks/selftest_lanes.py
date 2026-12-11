@@ -504,9 +504,16 @@ def case_moved_session_integrates_its_branch():
     commit_all(r, "core", cwd=wt2)
     code, out = r.lanes("integrate", "--no-run", cwd=wt2)
     check("a branch touching a critical path is refused until its own review, not a person's",
-          code != 0 and "efficiency:reviewer" in out and "--reviewed" in out, out)
+          code != 0 and "efficiency:reviewer" in out and "no efficiency:reviewer PASS" in out, out)
     code, out = r.lanes("integrate", "--reviewed", "--no-run", cwd=wt2)
-    check("…and is queued once the session says it was reviewed",
+    check("…the session's own word that it was reviewed is not enough",
+          code != 0 and "no efficiency:reviewer PASS is recorded" in out, out)
+    payload = {"hook_event_name": "SubagentStop", "agent_type": "efficiency:reviewer", "cwd": wt2,
+               "session_id": "s", "last_assistant_message": "PASS"}
+    subprocess.run([sys.executable, os.path.join(HERE, "integrate.py"), "--hook", "subagent-stop"],
+                   cwd=wt2, env=r.env, input=json.dumps(payload), capture_output=True, text=True)
+    code, out = r.lanes("integrate", "--no-run", cwd=wt2)
+    check("…and is queued once the reviewer's PASS for its tip is on record",
           code == 0 and "worktree-core queued (critical, reviewed)" in out, out)
     r.done()
 

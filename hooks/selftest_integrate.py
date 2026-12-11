@@ -149,6 +149,20 @@ class Repo:
     def frozen(self):
         return os.path.exists(os.path.join(self.dir, ".git", "efficiency", "queue", "frozen.json"))
 
+    def review(self, wt, text="Nothing else to say.\n\n**PASS**", agent="efficiency:reviewer"):
+        """What the platform tells a SubagentStop hook when the reviewer finishes (§ 36)."""
+        payload = {"hook_event_name": "SubagentStop", "agent_type": agent, "cwd": wt,
+                   "session_id": "s", "last_assistant_message": text}
+        return subprocess.run([sys.executable, INTEGRATE, "--hook", "subagent-stop"], cwd=wt,
+                              env=self.env, input=json.dumps(payload), capture_output=True, text=True).returncode
+
+    def freeze_record(self):
+        try:
+            with open(os.path.join(self.dir, ".git", "efficiency", "queue", "frozen.json")) as fh:
+                return json.load(fh)
+        except (OSError, ValueError):
+            return {}
+
     def done(self):
         shutil.rmtree(self.root, ignore_errors=True)
 
@@ -327,9 +341,7 @@ def case_freeze_and_thaw():
         code, out = r.q("thaw", "--retry", "--wait")
         check("the cause fixed, thaw --retry pushes what was merged and finishes the entry",
               code == 0 and not r.frozen() and r.entry("worktree-p").get("status") == "done"
-              and r.git("rev-parse", "main") == subprocess.run(
-                  ["git", "--git-dir", r.remote, "rev-parse", "main"], capture_output=True,
-                  text=True).stdout.strip(), out)
+              and r.remote_has("work of p"), out)   # not main == remote: the queue moves on to q at once
         for _ in range(100):
             if r.entry("worktree-q").get("status") == "done":
                 break
@@ -380,18 +392,47 @@ def case_dirty_main_checkout_pauses():
 def case_critical_integrates_without_a_person():
     r = Repo(policy_extra='tiers:\n  critical:\n    - "c.txt"\n')
     try:
-        r.lane("k", {"k.txt": "k\n"}, lane_record={"tier": "critical"})
+        wt = r.lane("k", {"k.txt": "k\n"}, lane_record={"tier": "critical"})
         code, out = r.q("submit", "worktree-k", "--lane", "k", "--wait")
         check("a critical lane is refused until its own review, which the refusal says how to run",
               code != 0 and "efficiency:reviewer" in out and not r.entry("worktree-k"), out)
         code, out = r.q("submit", "worktree-k", "--lane", "k", "--reviewed", "--wait")
-        check("…and once reviewed is integrated without anyone approving it, and --wait says so",
+        check("--reviewed is the submitting agent's word, and the queue does not take it",
+              code != 0 and "no efficiency:reviewer PASS is recorded" in out
+              and "does not stand in" in out and not r.entry("worktree-k"), out)
+        r.review(wt, text="One finding, src/x:3.\n\n**CHANGES REQUESTED**")
+        code, out = r.q("submit", "worktree-k", "--lane", "k", "--wait")
+        check("a reviewer verdict of CHANGES REQUESTED is not a PASS", code != 0 and not r.entry("worktree-k"), out)
+        r.review(wt, agent="reviewer")
+        code, out = r.q("submit", "worktree-k", "--lane", "k", "--wait")
+        check("a project's own agent called plain `reviewer` is not efficiency:reviewer", code != 0
+              and not r.entry("worktree-k"), out)
+        r.review(wt, agent="general-purpose")
+        code, out = r.q("submit", "worktree-k", "--lane", "k", "--wait")
+        check("a PASS from any other subagent is not the reviewer's", code != 0 and not r.entry("worktree-k"), out)
+        r.review(wt, text="It would PASS if the test existed.\n\nCHANGES REQUESTED")
+        code, out = r.q("submit", "worktree-k", "--lane", "k", "--wait")
+        check("only the last line of the report is the verdict", code != 0 and not r.entry("worktree-k"), out)
+        r.write("dirty.txt", "x\n", cwd=wt)
+        r.review(wt)
+        r.git("add", "-A", cwd=wt)
+        r.git("commit", "-q", "-m", "after the review", cwd=wt)
+        code, out = r.q("submit", "worktree-k", "--lane", "k", "--wait")
+        check("a PASS given with uncommitted changes, and a PASS for an older tip, are refused",
+              code != 0 and not r.entry("worktree-k"), out)
+        r.review(wt)
+        code, out = r.q("submit", "worktree-k", "--lane", "k", "--wait")
+        check("…and with a recorded PASS for its current tip it is integrated without anyone approving it",
               code == 0 and r.entry("worktree-k").get("status") == "done"
               and os.path.exists(os.path.join(r.dir, "k.txt")) and "integrated into main" in out, out)
-        r.lane("c", {"c.txt": "c\n"})
-        code, out = r.q("submit", "worktree-c", "--reviewed", "--wait")
-        check("so is a reviewed branch touching a path the policy declares critical",
+        wc = r.lane("c", {"c.txt": "c\n"})
+        r.review(wc)
+        code, out = r.q("submit", "worktree-c", "--wait")
+        check("so is a reviewed branch touching a path the policy declares critical, with no flag at all",
               code == 0 and r.entry("worktree-c").get("status") == "done", out)
+        check("a hook handed garbage records nothing and does not fail",
+              subprocess.run([sys.executable, INTEGRATE, "--hook", "subagent-stop"], cwd=r.dir, env=r.env,
+                             input="not json", capture_output=True, text=True).returncode == 0)
         # An entry left waiting by an older version is put back without a terminal.
         r.lane("o", {"o.txt": "o\n"})
         r.q("submit", "worktree-o", "--no-run")
@@ -549,12 +590,225 @@ def case_exclusive_waits_for_the_lock():
         r.done()
 
 
+def case_release_trusts_the_queue_gate():
+    """G-DOUBLE-GATE: a step after the integration is told the queue already gated
+    this tree, and only this tree, and only inside the queue."""
+    r = Repo()
+    try:
+        probe = os.path.join(r.root, "probe.sh")
+        out = os.path.join(r.root, "proof.out")
+        with open(probe, "w") as fh:
+            fh.write('python3 "%s" gate-proof > "%s" 2>&1; echo $? >> "%s"\n' % (INTEGRATE, out, out))
+        r.policy('after:\n  - when: integrate\n    run: "sh %s"\n    label: probe\n' % probe)
+        r.git("add", "-A")
+        r.git("commit", "-q", "-m", "policy")
+        r.git("push", "-q", "origin", "main")
+        r.lane("g", {"g.txt": "g\n"})
+        code, text = r.q("submit", "worktree-g", "--wait")
+        try:
+            said = open(out).read()
+        except OSError:
+            said = ""
+        check("a step after an integration is told the queue's gate was green on this tree",
+              code == 0 and said.strip().endswith("0") and "was green on tree" in said, text + said)
+        code, said = r.q("gate-proof")
+        check("run outside the queue, the proof is not trusted: the caller gates itself",
+              code == 1 and "gate it yourself" in said, said)
+        env = r.env
+        r.env = dict(env, EFFICIENCY_QUEUE_HOLDER="1")
+        code, said = r.q("gate-proof")
+        r.env = env
+        check("a release run by hand through `exclusive` (another holder, same tree) gates for itself",
+              code == 1 and "no queue gate on this tree" in said, said)
+        r.write("later.txt", "later\n")
+        r.git("add", "-A")
+        r.git("commit", "-q", "-m", "a different tree")
+        env = r.env
+        r.env = dict(env, EFFICIENCY_QUEUE_HOLDER="1")
+        code, said = r.q("gate-proof")
+        r.env = env
+        check("inside the queue but on a tree it did not gate, the proof is refused",
+              code == 1 and "no queue gate on this tree" in said, said)
+        with open(os.path.join(HERE, "..", "scripts", "release.sh")) as fh:
+            rel = fh.read()
+        check("release.sh asks for the proof before running its own gate",
+              "integrate.py gate-proof" in rel and rel.index("gate-proof") < rel.index("bash scripts/qa.sh"))
+    finally:
+        r.done()
+
+
+def case_prune_landed_worktrees():
+    """G-MOVED-SESSION-CLEANUP: a session's own worktree is removed once its work has
+    landed and nobody is in it — and only then."""
+    r = Repo()
+    try:
+        landed = r.lane("landed", {"landed.txt": "l\n"})
+        occupied_wt = r.lane("occupied", {"occupied.txt": "o\n"})
+        dirty = r.lane("dirty", {"dirty.txt": "d\n"})
+        unmerged = r.lane("unmerged", {"unmerged.txt": "u\n"})
+        openlane = r.lane("openlane", {"openlane.txt": "x\n"}, lane_record={})
+        sitter = subprocess.Popen(["sleep", "60"], cwd=occupied_wt)
+        try:
+            for n in ("landed", "occupied"):
+                code, out = r.q("submit", "worktree-" + n, "--wait")
+                check("%s: a session's branch (no lane) integrates" % n, code == 0, out)
+            # Merged by hand, base moved on, then work left uncommitted in it: the runner
+            # would have swept it clean, so it is made dirty after the last run.
+            r.git("merge", "-q", "--ff-only", "worktree-dirty")
+            r.write("next.txt", "n\n")
+            r.git("add", "-A")
+            r.git("commit", "-q", "-m", "base moves on")
+            r.write("scratch.txt", "not committed\n", cwd=dirty)
+            r.git("worktree", "add", "-q", os.path.join(r.dir, ".claude", "worktrees", "fresh"),
+                  "-b", "worktree-fresh")
+            # The runner sweeps at the start of every run, so by now it has already
+            # removed what it may; `prune` is the same sweep, asked for.
+            code, out = r.q("prune")
+            check("prune reports and succeeds", code == 0 and out.startswith("pruned"), out)
+            check("a landed worktree nobody is in is removed, with its branch",
+                  not os.path.isdir(landed) and not r.git("branch", "--list", "worktree-landed"), out)
+            check("a worktree with a process in it is kept", os.path.isdir(occupied_wt)
+                  and bool(r.git("branch", "--list", "worktree-occupied")), out)
+            check("a worktree with uncommitted work is kept", os.path.isdir(dirty), out)
+            check("a worktree whose branch is not merged is kept", os.path.isdir(unmerged)
+                  and bool(r.git("branch", "--list", "worktree-unmerged")), out)
+            check("an open lane's worktree is left to the lane", os.path.isdir(openlane), out)
+            check("a worktree just made, still at the base, is kept",
+                  os.path.isdir(os.path.join(r.dir, ".claude", "worktrees", "fresh")), out)
+        finally:
+            sitter.kill()
+            sitter.wait()
+        code, out = r.q("prune")
+        check("…and once the session has gone, the worktree it was in is removed",
+              not os.path.isdir(occupied_wt) and "worktree-occupied" in out, out)
+        check("…while the one with uncommitted work still stays", os.path.isdir(dirty), out)
+    finally:
+        r.done()
+
+
+def remote_moves_ahead(r, name, files):
+    """Someone else pushes to the remote's base, behind the queue's back."""
+    other = os.path.join(r.root, "other-" + name)
+    subprocess.run(["git", "clone", "-q", r.remote, other], check=True, env=r.env)
+    for rel, text in files.items():
+        r.write(rel, text, cwd=other)
+    r.git("add", "-A", cwd=other)
+    r.git("commit", "-q", "-m", "someone else: " + name, cwd=other)
+    r.git("push", "-q", "origin", "main", cwd=other)
+
+
+def reject_pushes(r):
+    hook = os.path.join(r.remote, "hooks", "pre-receive")
+    with open(hook, "w") as fh:
+        fh.write("#!/bin/sh\necho rejected by remote; exit 1\n")
+    os.chmod(hook, 0o755)
+    return hook
+
+
+def case_diverged_base_recovers():
+    """G-DIVERGED-BASE: the push failed after the merge, the remote moved on, and the queue
+    gets out of it by itself — rebase, gate, push — a counted number of times."""
+    r = Repo()
+    try:
+        hook = reject_pushes(r)
+        wt = r.lane("p", {"p.txt": "p\n"}, lane_record={})
+        r.q("submit", "worktree-p")
+        for _ in range(100):
+            if r.frozen():
+                break
+            time.sleep(0.1)
+        check("setup: the push is rejected after the merge and the queue freezes at push",
+              r.frozen() and r.freeze_record().get("step") == "push", json.dumps(r.freeze_record())[:300])
+        os.remove(hook)
+        remote_moves_ahead(r, "one", {"theirs.txt": "t\n"})
+        r.write("later.txt", "committed after the merge\n", cwd=wt)
+        r.git("add", "-A", cwd=wt)
+        r.git("commit", "-q", "-m", "later work", cwd=wt)
+        code, out = r.q("thaw", "--retry", "--wait")
+        check("thaw --retry on a base the remote has moved past rebases it, gates, pushes, and finishes",
+              code == 0 and not r.frozen() and r.entry("worktree-p").get("status") == "done"
+              and r.remote_has("work of p") and r.remote_has("someone else: one"), out)
+        check("…the attempt is counted on the entry", r.entry("worktree-p").get("diverge_fixes") == 1,
+              json.dumps(r.entry("worktree-p"))[:300])
+        check("…and a commit made on the branch since the merge is not reset away",
+              r.git("log", "-1", "--format=%s", "worktree-p") == "later work", r.git("branch", "-a"))
+    finally:
+        r.done()
+    # A conflict with what the remote gained: the queue says so and stays frozen, base untouched.
+    r = Repo()
+    try:
+        hook = reject_pushes(r)
+        r.lane("c", {"app.txt": "ours\n"})
+        r.q("submit", "worktree-c")
+        for _ in range(100):
+            if r.frozen():
+                break
+            time.sleep(0.1)
+        os.remove(hook)
+        before = r.git("rev-parse", "main")
+        remote_moves_ahead(r, "clash", {"app.txt": "theirs\n"})
+        code, out = r.q("thaw", "--retry", "--wait")
+        check("a rebase that conflicts freezes at fetch and names the files, base as it was",
+              code != 0 and r.frozen() and r.freeze_record().get("step") == "fetch"
+              and "conflicts in: app.txt" in (r.freeze_record().get("detail") or "")
+              and r.git("rev-parse", "main") == before and not r.git("status", "--porcelain"), out)
+    finally:
+        r.done()
+    # A rebase the gate refuses is undone, and the attempts are bounded.
+    r = Repo()
+    try:
+        hook = reject_pushes(r)
+        r.lane("g", {"g.txt": "g\n"})
+        r.q("submit", "worktree-g")
+        for _ in range(100):
+            if r.frozen():
+                break
+            time.sleep(0.1)
+        os.remove(hook)
+        before = r.git("rev-parse", "main")
+        remote_moves_ahead(r, "red", {"red.txt": "makes the gate fail\n"})
+        code, out = r.q("thaw", "--retry", "--wait")
+        check("a rebase whose gate is red is put back, and the queue stays frozen at fetch",
+              code != 0 and r.frozen() and r.freeze_record().get("step") == "fetch"
+              and "put back as it was" in (r.freeze_record().get("detail") or "")
+              and r.git("rev-parse", "main") == before, out + json.dumps(r.freeze_record())[:300])
+        r.set_entry("worktree-g", diverge_fixes=2, thaw_retries=0)
+        code, out = r.q("thaw", "--retry", "--wait")
+        check("past fix_retries the queue no longer rebases: it says it tried, and does not touch the base",
+              code != 0 and r.frozen() and "tried 2 time(s) already" in (r.freeze_record().get("detail") or "")
+              and r.git("rev-parse", "main") == before, json.dumps(r.freeze_record())[:300])
+    finally:
+        r.done()
+
+
+def case_local_commits_are_not_the_queues_to_rebase():
+    """A divergence met BEFORE this entry's merge is the developer's own unpushed commit:
+    the queue freezes there, as it always did, and rewrites nothing."""
+    r = Repo()
+    try:
+        r.write("mine.txt", "unpushed\n")
+        r.git("add", "-A")
+        r.git("commit", "-q", "-m", "my own unpushed commit")
+        remote_moves_ahead(r, "away", {"theirs.txt": "t\n"})
+        before = r.git("rev-parse", "main")
+        r.lane("z", {"z.txt": "z\n"})
+        code, out = r.q("submit", "worktree-z", "--wait")
+        check("diverged before the merge: frozen at fetch, the developer's commit not rewritten",
+              code != 0 and r.frozen() and r.git("rev-parse", "main") == before
+              and r.freeze_record().get("step") == "fetch", out)
+        check("…and no rebase was counted", not r.entry("worktree-z").get("diverge_fixes"))
+    finally:
+        r.done()
+
+
 def run():
     cases = [case_two_lanes_integrate_in_order, case_lock, case_conflict_starts_a_fix_and_moves_on,
              case_red_gate, case_freeze_and_thaw, case_after_step_failure_freezes, case_wait_reports_a_stop,
              case_dirty_main_checkout_pauses, case_critical_integrates_without_a_person,
              case_resume_after_merge, case_uncommitted_lane_is_refused, case_lane_integrates_itself,
-             case_surfaces, case_no_push_to_base_beside_the_queue, case_exclusive_waits_for_the_lock]
+             case_surfaces, case_no_push_to_base_beside_the_queue, case_exclusive_waits_for_the_lock, case_release_trusts_the_queue_gate,
+             case_prune_landed_worktrees, case_diverged_base_recovers,
+             case_local_commits_are_not_the_queues_to_rebase]
     for c in cases:
         try:
             c()

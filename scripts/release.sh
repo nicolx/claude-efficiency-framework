@@ -65,14 +65,23 @@ bold "== releasing $TAG"
 # ── 2. the gate ─────────────────────────────────────────────────────────────
 # qa.sh exits 2 for "passed what could run", which is a pass. Anything else is not.
 bold "== gate"
-bash scripts/qa.sh >/tmp/release-qa.$$ 2>&1
-QA=$?
-case "$QA" in
-    0|2) printf '  gate passed (exit %s)\n' "$QA" ;;
-    *)   cat /tmp/release-qa.$$ >&2; rm -f /tmp/release-qa.$$
-         die "the gate did not pass (exit $QA). A release is the one thing that cannot ship red." ;;
-esac
-rm -f /tmp/release-qa.$$
+# The integration queue gates the rebased tree before it merges, and this runs
+# right after on the same tree: a second ~2 minute qa.sh that cannot find
+# anything the first did not. Inside the queue, and only for the identical tree
+# sha, the queue's green gate stands. Run by hand, or on any other tree, this
+# gates as before (G-DOUBLE-GATE).
+if PROOF=$(python3 hooks/integrate.py gate-proof 2>/dev/null); then
+    printf '  %s — not run again\n' "$PROOF"
+else
+    bash scripts/qa.sh >/tmp/release-qa.$$ 2>&1
+    QA=$?
+    case "$QA" in
+        0|2) printf '  gate passed (exit %s)\n' "$QA" ;;
+        *)   cat /tmp/release-qa.$$ >&2; rm -f /tmp/release-qa.$$
+             die "the gate did not pass (exit $QA). A release is the one thing that cannot ship red." ;;
+    esac
+    rm -f /tmp/release-qa.$$
+fi
 
 # ── 2b. [Unreleased] must be empty ────────────────────────────────────
 # Repo-internal work does not bump VERSION, so it lands under [Unreleased] and

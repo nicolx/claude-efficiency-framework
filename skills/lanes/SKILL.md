@@ -80,8 +80,9 @@ did what, and from which it is resumed.
 
 Open a lane with `--critical` when the routing policy puts its work in the critical tier. Its
 branch, like any branch touching a path the policy declares critical, is refused at submit until
-the `efficiency:reviewer` agent has passed the diff and the lane submits again with `--reviewed`.
-That review is the whole approval: nothing waits for the developer.
+the `efficiency:reviewer` agent has passed the diff: a hook records its PASS against the branch's tip,
+and the queue accepts only that record (`--reviewed` alone is refused; a new commit needs a new
+review). That review is the whole approval: nothing waits for the developer.
 
 ## Integration
 

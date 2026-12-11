@@ -8,6 +8,7 @@
     python3 .efficiency/integrate.py approve <branch>   # put an entry that stopped back in the queue
     python3 .efficiency/integrate.py thaw [--retry]     # a post-merge failure is dealt with; --retry pushes again
     python3 .efficiency/integrate.py drop <branch>      # take an entry out
+    python3 .efficiency/integrate.py prune              # remove landed worktrees nobody is in (the runner does it too)
 
 Lanes (hooks/lanes.py) work in parallel; integrating them must not. This is a
 queue with one runner at a time, holding a lock in the repository's common git
@@ -17,7 +18,10 @@ stopped:
 
     check   the main checkout is on the base branch and clean — it is the
             integration point, and a merge never lands on someone's work
-    fetch   the base is brought up to its remote, fast-forward only
+    fetch   the base is brought up to its remote, fast-forward only; when it
+            has diverged (the push lost a race, the remote moved on) the local
+            commits are rebased onto the remote and gated, a counted number of
+            times (G-DIVERGED-BASE)
     rebase  the lane's branch onto the base, in the lane's own worktree
     gate    the policy's gate, on the rebased tree, in the lane's worktree
     merge   fast-forward the base in the main checkout
@@ -43,8 +47,9 @@ No step here waits for a person. Until 0.34.0 a critical branch waited for
 `approve`, and `approve`, `thaw` and `drop` refused to run without a terminal, so
 work an agent had finished sat undelivered until the developer typed a command.
 The developer who asked for parallel worktrees asked for delivered work. So a
-critical branch is refused at submit until the agent that owns it has had it
-reviewed by the efficiency:reviewer agent and says so with --reviewed, and the
+critical branch is refused at submit until the efficiency:reviewer agent has
+passed its current tip — recorded by a SubagentStop hook, not taken on the
+submitting agent's word (G-REVIEWED-PROOF) — and the
 queue's own guards are the gate, the retry counts and the freeze, all of which
 that agent acts on.
 """
@@ -220,14 +225,22 @@ def cmd_submit(cwd, args):
     })
     critical = ((rec or {}).get("tier") == "critical" if rec else
                 lanes.branch_tier(cwd, branch, e["base"], project) == "critical")
-    if critical and "--reviewed" not in args:
-        return fail("%s is critical-tier work (a lane opened --critical, or it touches a path the "
-                    "policy declares critical), so it integrates only after its own review. Delegate "
-                    "to the efficiency:reviewer agent with `git diff %s...%s` and the task's acceptance "
-                    "criteria; fix what it asks for; on PASS submit again with --reviewed. Nobody "
-                    "else needs to approve it." % (branch, e["base"], branch))
+    proof = None
+    if critical:
+        tip = git("rev-parse", branch, cwd=cwd)[1]
+        proof = review_proof(d, tip)
+        if not proof:
+            return fail("%s is critical-tier work (a lane opened --critical, or it touches a path the "
+                        "policy declares critical), so it integrates only after its own review, and "
+                        "the queue takes the reviewer's word, not yours: no efficiency:reviewer PASS "
+                        "is recorded for its current tip %s%s. Delegate to the efficiency:reviewer "
+                        "agent, from this branch's worktree, with `git diff %s...%s` and the task's "
+                        "acceptance criteria; fix what it asks for and commit (a new commit needs a "
+                        "new review); on PASS submit again. Nobody else needs to approve it."
+                        % (branch, tip[:8], " (--reviewed does not stand in for it)"
+                           if "--reviewed" in args else "", e["base"], branch))
     e["status"] = "queued"
-    e["reviewed"] = critical
+    e["reviewed"] = proof or False
     ship.write(path, e)
     print("%s queued%s" % (branch, " (critical, reviewed)" if critical else ""))
     if "--no-run" not in args:
@@ -235,6 +248,62 @@ def cmd_submit(cwd, args):
     if "--wait" in args:
         return wait_for(project, d, branch)
     return 0
+
+
+# ── the reviewer's verdict, recorded by a hook ───────────────────────────────
+
+# Only the prefixed name: a project's own agent called `reviewer` is not this one (§ 36).
+REVIEWERS = ("efficiency:reviewer",)
+VERDICTS = ("PASS", "CHANGES REQUESTED", "NEEDS A HUMAN")
+
+
+def verdict_of(text):
+    """The reviewer's verdict: the report ends with exactly one of the three
+    (agents/reviewer.md), so only its last non-empty line is read — a "would PASS
+    if" in the middle of a report is not a verdict."""
+    lines = [ln for ln in (text or "").strip().splitlines() if ln.strip()]
+    if not lines:
+        return None
+    last = lines[-1].strip().strip("*_`#>- ").upper()
+    return next((v for v in VERDICTS if last.startswith(v)), None)
+
+
+def reviews_dir(d):
+    return os.path.join(d, "reviews")
+
+
+def review_proof(d, tip):
+    """The recorded PASS for exactly this commit, or None. A later verdict on the
+    same commit replaces an earlier one, and a new commit has no verdict at all."""
+    rec = ship.read(os.path.join(reviews_dir(d), tip + ".json")) if d and tip else None
+    return rec if rec and rec.get("verdict") == "PASS" and rec.get("sha") == tip else None
+
+
+def hook_subagent_stop(payload):
+    """`SubagentStop`: when the reviewer agent finishes, write down its verdict and the
+    commit the session was on (G-REVIEWED-PROOF; the payload is § 36).
+
+    Never fatal: a hook that cannot record leaves the branch unreviewed, which
+    the queue then refuses and says why. A PASS given while the worktree has
+    uncommitted changes is not recorded — the reviewer read a diff that does not
+    match any commit the queue could be shown."""
+    if payload.get("hook_event_name") != "SubagentStop" or payload.get("agent_type") not in REVIEWERS:
+        return
+    cwd = payload.get("cwd") or ""
+    verdict = verdict_of(payload.get("last_assistant_message"))
+    d = qdir(cwd) if cwd and os.path.isdir(cwd) else None
+    if not d or not verdict:
+        return
+    code, tip = git("rev-parse", "HEAD", cwd=cwd)
+    if code != 0:
+        return
+    if verdict == "PASS" and lanes.uncommitted(cwd):
+        verdict = "PASS-WITH-UNCOMMITTED-CHANGES"
+    os.makedirs(reviews_dir(d), exist_ok=True)
+    ship.write(os.path.join(reviews_dir(d), tip + ".json"),
+               {"sha": tip, "verdict": verdict, "branch": git("rev-parse", "--abbrev-ref", "HEAD", cwd=cwd)[1],
+                "agent": payload.get("agent_type"), "session": payload.get("session_id") or "",
+                "at": time.time()})
 
 
 SETTLED = ("done", "waiting", "frozen", "fixing")
@@ -330,6 +399,10 @@ def cmd_run(cwd, args):
             print("took over a stale lock from pid %s (%s)" % (holder.get("pid"), holder.get("entry")))
         os.environ["EFFICIENCY_QUEUE_HOLDER"] = str(os.getpid())
         try:
+            try:
+                prune(project, d)
+            except Exception:   # a sweep must never stop an integration
+                pass
             todo = [e for e in entries(d) if e.get("status") == "running"] or \
                    [e for e in entries(d) if e.get("status") == "queued"]
             if not todo:
@@ -344,6 +417,82 @@ def cmd_run(cwd, args):
                 return 0
         finally:
             release(d)
+
+
+def occupied(wt):
+    """True when a process has its working directory inside `wt` — a session still
+    working there (measured, § 35). Unknown (no lsof) counts as occupied: a
+    worktree is only ever removed on evidence that nobody is in it."""
+    try:
+        p = subprocess.run(["lsof", "-a", "-d", "cwd", "-Fn"], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return True
+    lines = [ln for ln in p.stdout.splitlines() if ln.startswith("n")]
+    if p.returncode != 0 or not lines:
+        return True   # lsof always sees its own cwd: nothing listed means it could not look
+    root = os.path.realpath(wt)
+    for line in lines:
+        if line.startswith("n"):
+            path = line[1:]
+            if path == root or path.startswith(root + os.sep):
+                return True
+    return False
+
+
+def prune(project, d):
+    """Remove the worktree and branch of work that has landed and whose session has gone.
+
+    A session that moved itself into a worktree (§ 31) and integrated leaves both
+    behind — only a lane is closed by the queue (G-MOVED-SESSION-CLEANUP). Taken
+    only on evidence, every one of them required: the worktree is under
+    .claude/worktrees/, it is not an open lane's, its branch is merged into the
+    base (and was integrated, or has moved past it: a branch still AT the base is
+    a worktree just made), nothing uncommitted, nothing queued for it, and no
+    process has its working directory inside. Returns the branches removed."""
+    base = setting(project, "queue_base", None) or git("rev-parse", "--abbrev-ref", "HEAD", cwd=project)[1]
+    root = os.path.join(os.path.realpath(project), lanes.WORKTREES) + os.sep
+    open_lanes = {os.path.realpath(r.get("worktree") or "") for r in lanes.records(project)
+                  if r.get("status") == "open"}
+    queued = {e["branch"] for e in entries(d) if e.get("status") != "done"}
+    done = {e["branch"] for e in entries(d) if e.get("status") == "done"}
+    _, out = git("worktree", "list", "--porcelain", cwd=project)
+    removed, path, branch = [], None, None
+    for line in out.splitlines() + [""]:
+        if line.startswith("worktree "):
+            path, branch = line[9:], None
+        elif line.startswith("branch refs/heads/"):
+            branch = line[18:]
+        elif line == "" and path:
+            wt, br, path = os.path.realpath(path), branch, None
+            if not br or not wt.startswith(root) or wt in open_lanes or br in queued or br == base:
+                continue
+            if git("merge-base", "--is-ancestor", br, base, cwd=project)[0] != 0:
+                continue
+            if br not in done and git("rev-parse", br, cwd=project)[1] == git("rev-parse", base, cwd=project)[1]:
+                continue
+            if lanes.uncommitted(wt) or occupied(wt):
+                continue
+            if git("worktree", "remove", wt, cwd=project)[0] == 0:
+                git("branch", "-d", br, cwd=project)
+                removed.append(br)
+    return removed
+
+
+def cmd_prune(cwd, args):
+    project = lanes.main_checkout(cwd)
+    d = qdir(project)
+    if not d:
+        return fail("not inside a git repository")
+    os.makedirs(d, exist_ok=True)
+    ok, _ = acquire(d, entry="prune")
+    if not ok:
+        return fail("an integration is running; prune after it")
+    try:
+        gone = prune(project, d)
+    finally:
+        release(d)
+    print("pruned: %s" % (", ".join(gone) if gone else "nothing"))
+    return 0
 
 
 def mark(e, step, status, detail=""):
@@ -377,9 +526,12 @@ def integrate(project, d, e):
             return freeze(d, e, "fetch", "cannot fetch %s/%s: %s" % (remote, base, out))
         if git("merge-base", "--is-ancestor", "%s/%s" % (remote, base), base, cwd=project)[0] != 0:
             code, out = git("merge", "--ff-only", "-q", "%s/%s" % (remote, base), cwd=project)
+            if code != 0 and "merge" not in done:
+                return freeze(d, e, "fetch", "%s and %s/%s have diverged: %s" % (base, remote, base, out))
             if code != 0:
-                return freeze(d, e, "fetch", "%s and %s/%s have diverged: %s"
-                              % (base, remote, base, out))
+                stuck = rebase_onto_remote(project, d, e, remote, base, out)
+                if stuck:
+                    return freeze(d, e, "fetch", stuck)
     mark(e, "fetch", "ok")
 
     if "merge" not in done:
@@ -397,25 +549,15 @@ def integrate(project, d, e):
                                 % (branch, base, files.replace("\n", ", ") or "?", out))
         mark(e, "rebase", "ok")
 
-        # queue_gate, when set, is what integration requires; else the gate.
-        gate = setting(project, "queue_gate", "") or setting(project, "gate", "")
+        gate = queue_gate(project)
         if gate:
-            log = os.path.join(d, "gate-%s.log" % branch.replace("/", "__"))
-            try:
-                with open(log, "w") as fh:
-                    p = subprocess.run(gate, shell=True, cwd=wt, stdout=fh, stderr=subprocess.STDOUT,
-                                       timeout=GATE_TIMEOUT)
-                code = p.returncode
-            except subprocess.TimeoutExpired:
-                code = -1
-            except OSError as exc:
-                code = -1
-                open(log, "a").write(str(exc))
+            code, log = run_gate(d, e, gate, wt)
             # The autopilot's rule, one rule in one place: green is exit 0.
             if code != 0:
                 return premerge(d, e, "gate", "the gate `%s` exited %s on the rebased %s. Log: %s\n%s"
                                 % (gate, code, branch, log, ship.log_tail({"log": log}, 25)))
         mark(e, "gate", "ok")
+        record_gate_proof(d, e, wt, gate)
 
         code, out = git("merge", "--ff-only", "-q", branch, cwd=project)
         if code != 0:
@@ -446,6 +588,111 @@ def integrate(project, d, e):
     e["done"] = time.time()
     save(e)
     return False
+
+
+def queue_gate(project):
+    """queue_gate, when set, is what integration requires; else the gate."""
+    return setting(project, "queue_gate", "") or setting(project, "gate", "")
+
+
+def run_gate(d, e, gate, cwd):
+    """(exit code, log path) of the gate run in `cwd`."""
+    log = os.path.join(d, "gate-%s.log" % e["branch"].replace("/", "__"))
+    try:
+        with open(log, "w") as fh:
+            p = subprocess.run(gate, shell=True, cwd=cwd, stdout=fh, stderr=subprocess.STDOUT,
+                               timeout=GATE_TIMEOUT)
+        code = p.returncode
+    except subprocess.TimeoutExpired:
+        code = -1
+    except OSError as exc:
+        code = -1
+        open(log, "a").write(str(exc))
+    return code, log
+
+
+def rebase_onto_remote(project, d, e, remote, base, why):
+    """The base and its remote have diverged: what is ahead locally is the queue's own
+    merge that the push never delivered, because the remote moved first
+    (G-DIVERGED-BASE). Recovery, bounded: rebase the local base onto the remote,
+    gate the result, and leave the push to the step that follows. None when it
+    worked; otherwise why the queue must stay frozen.
+
+    Counted on the entry in `diverge_fixes`, never reset, against `queue.fix_retries`
+    (CLAUDE.md rule 3). Nothing already pushed is rewritten: only commits the
+    remote does not have are rebased."""
+    limit = int(setting(project, "fix_retries", "2") or 2)
+    if e.get("diverge_fixes", 0) >= limit:
+        return ("%s and %s/%s have diverged, and rebasing it onto the remote was tried %d time(s) "
+                "already: %s" % (base, remote, base, e.get("diverge_fixes", 0), why))
+    e["diverge_fixes"] = e.get("diverge_fixes", 0) + 1
+    save(e)
+    before = git("rev-parse", base, cwd=project)[1]
+    code, out = git("rebase", "%s/%s" % (remote, base), cwd=project, timeout=300)
+    if code != 0:
+        _, files = git("diff", "--name-only", "--diff-filter=U", cwd=project)
+        git("rebase", "--abort", cwd=project)
+        return ("%s and %s/%s have diverged, and rebasing %s onto the remote conflicts in: %s\n%s"
+                % (base, remote, base, base, files.replace("\n", ", ") or "?", out[-800:]))
+    gate = queue_gate(project)
+    if gate:
+        code, log = run_gate(d, e, gate, project)
+        if code != 0:
+            git("reset", "--hard", "-q", before, cwd=project)   # the base as it was: nothing half-done
+            return ("%s and %s/%s had diverged; %s rebased onto the remote, but the gate `%s` exited %s "
+                    "there, so the base was put back as it was. Log: %s\n%s"
+                    % (base, remote, base, base, gate, code, log, ship.log_tail({"log": log}, 25)))
+        record_gate_proof(d, e, project, gate)
+    # The branch was merged before the base was rebased: its commits are now other
+    # commits with the same changes. Bring it to the base, so that closing the
+    # lane and pruning still see it as landed.
+    wt = e.get("worktree")
+    # Only a branch still at what was merged: a commit made since is work, not a
+    # copy of what the base holds, and a reset would drop it.
+    if e.get("steps", {}).get("merge", {}).get("status") == "ok" and wt and os.path.isdir(wt) \
+            and not lanes.uncommitted(wt) \
+            and git("merge-base", "--is-ancestor", e["branch"], before, cwd=project)[0] == 0:
+        git("reset", "--hard", "-q", base, cwd=wt)
+    return None
+
+
+def record_gate_proof(d, e, wt, gate):
+    """Write down that the gate was green on this exact tree.
+
+    A release that follows the integration runs the same gate on the same tree,
+    ~2 minutes for nothing (G-DOUBLE-GATE). The merge is a fast-forward, so the
+    tree gated in the lane's worktree IS the tree the base now holds; a tree
+    sha is what makes the claim checkable rather than trusted."""
+    if not gate:
+        return
+    code, tree = git("rev-parse", "HEAD^{tree}", cwd=wt)
+    if code == 0:
+        ship.write(os.path.join(d, "gate-proof.json"),
+                   {"tree": tree, "gate": gate, "branch": e["branch"], "at": time.time(),
+                    "runner": str(os.getpid())})
+
+
+def cmd_gate_proof(cwd, args):
+    """`integrate.py gate-proof` — exit 0 when the queue already gated HEAD's tree.
+
+    For a step that would otherwise gate again (scripts/release.sh). Trusted only
+    inside the queue (EFFICIENCY_QUEUE_HOLDER, set for the `after:` steps) and
+    only for the identical tree; anywhere else the caller runs its own gate."""
+    if not os.environ.get("EFFICIENCY_QUEUE_HOLDER"):
+        print("not run by the queue: gate it yourself")
+        return 1
+    d = qdir(cwd)
+    proof = ship.read(os.path.join(d, "gate-proof.json")) if d else None
+    code, tree = git("rev-parse", "HEAD^{tree}", cwd=cwd)
+    # Written by the runner that is running this step: `exclusive` sets the same
+    # variable for a release run by hand, and must not inherit an old proof.
+    if not proof or code != 0 or proof.get("tree") != tree \
+            or proof.get("runner") != os.environ.get("EFFICIENCY_QUEUE_HOLDER"):
+        print("no queue gate on this tree: gate it yourself")
+        return 1
+    print("the queue's gate (%s) was green on tree %s, branch %s" % (proof.get("gate"), tree[:10],
+                                                                      proof.get("branch")))
+    return 0
 
 
 def premerge(d, e, step, detail):
@@ -695,8 +942,15 @@ def main(argv):
     if argv[1:2] == ["--selftest"]:
         import selftest_integrate
         return selftest_integrate.run()
+    if argv[1:3] == ["--hook", "subagent-stop"]:
+        try:
+            hook_subagent_stop(json.load(sys.stdin))
+        except Exception:   # never fatal for its own defects (CLAUDE.md rule 2)
+            pass
+        return 0
     commands = {"submit": cmd_submit, "run": cmd_run, "status": cmd_status, "approve": cmd_approve,
-                "thaw": cmd_thaw, "drop": cmd_drop, "exclusive": cmd_exclusive}
+                "thaw": cmd_thaw, "drop": cmd_drop, "exclusive": cmd_exclusive,
+                "gate-proof": cmd_gate_proof, "prune": cmd_prune}
     if len(argv) < 2 or argv[1] not in commands:
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 2

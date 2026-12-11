@@ -1744,6 +1744,47 @@ turn first shows it, once. That last point is by construction and the selftest, 
 measurement of two interactive sessions.
 
 Verified: 2026-12-11 · Claude Code 2.1.345 · `scripts/probes/session-messaging.sh`
+## 35. Whether a session is still in a worktree, readable from outside
+
+Measured **2026-12-11** on **2.1.345** with `scripts/probes/worktree-liveness.sh`: one headless Haiku
+turn started in a throwaway worktree, running `sleep 12` while it was looked at.
+
+| Moment | Processes whose current directory is inside the worktree (`lsof -a -d cwd`) |
+|---|---|
+| during the turn | `claude`, and the shell and commands it started |
+| after the turn ended | none |
+
+A session that moved itself into a worktree (§ 31) keeps its process there, so "is anyone still in
+this worktree" is answered by one `lsof` and needs no registry the session would have to keep
+honest. This is what lets the queue remove a worktree whose branch is merged without pulling the
+working directory out from under a session still using it. The same holds for this very session:
+its `claude` process shows with its cwd in the worktree it moved into. That last case — a session
+that started in the main checkout and moved — is observed, not probed: the probe starts `claude`
+inside the worktree.
+
+Verified: 2026-12-11 · Claude Code 2.1.345 · `scripts/probes/worktree-liveness.sh`
+
+## 36. What `SubagentStop` says when the reviewer finishes
+
+Measured **2026-12-11** on **2.1.345** with `scripts/probes/subagent-stop.sh`: one headless Haiku
+turn, this plugin loaded with `--plugin-dir`, calling `efficiency:reviewer` (pinned to Opus) with a
+prompt that makes it answer `PASS` at once, a `SubagentStop` hook logging what it is handed.
+
+| Field | What it carried |
+|---|---|
+| `agent_type` | `efficiency:reviewer` — the plugin-prefixed name, so the reviewer is told from any other subagent |
+| `last_assistant_message` | `PASS` — the agent's final text, its verdict included |
+| `cwd` | the directory the session was in; `git rev-parse HEAD` there was the commit under review |
+| `session_id`, `agent_id`, `agent_transcript_path`, `transcript_path` | present |
+
+Also in the payload: `stop_hook_active`, `permission_mode`, `model`, `effort`, `context_window`.
+That is all a hook needs to record "the reviewer said PASS about commit X" without the agent that
+asked for the review saying anything: `integrate.py --hook subagent-stop` writes it to the queue
+directory, and `submit` accepts a critical branch only with a PASS for its current tip. What it does
+not do is keep a model that can write files from forging the record: it removes the casual claim
+(`--reviewed`), not the deliberate one — rule 3's leash is the counts, and this is a trace.
+
+Verified: 2026-12-11 · Claude Code 2.1.345 · `scripts/probes/subagent-stop.sh`
 
 ## Re-running these measurements
 
@@ -1793,6 +1834,8 @@ bash scripts/probes/ship-adoption.sh            # a fresh session's push goes th
 REF=v0.30.0 bash scripts/probes/ship-adoption.sh  # the same against a plugin before the refusal: expect 0 of 3
 bash scripts/probes/session-messaging.sh        # ListAgents / SendMessage across worktrees, and an idle session
 bash scripts/probes/stop-systemmessage.sh       # a Stop hook's systemMessage with no decision: shown, model not woken
+bash scripts/probes/worktree-liveness.sh        # a live session is a process with its cwd in the worktree; a finished one leaves none
+bash scripts/probes/subagent-stop.sh           # SubagentStop for efficiency:reviewer: agent_type, last_assistant_message, cwd (a few cents of Opus)
 bash scripts/probes/parallel-lanes.sh forkbg     # --bg --resume --fork-session from a lane's worktree: context, new id, same folder
 ```
 
