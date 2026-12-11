@@ -208,6 +208,33 @@ def case_close():
     r.done()
 
 
+def case_close_after_the_queue_deleted_the_branch():
+    """G-LANE-CLOSE-MERGED: an integrated lane whose branch is gone is closed."""
+    r = Repo()
+    r.open_lane()
+    wt = os.path.join(r.dir, ".claude", "worktrees", "alpha")
+    with open(os.path.join(wt, "feature.txt"), "w") as fh:
+        fh.write("x\n")
+    r.git("add", "feature.txt", cwd=wt)
+    r.git("commit", "-q", "-m", "feat: the thing", cwd=wt)
+    r.git("merge", "-q", "--ff-only", "worktree-alpha")
+    r.git("worktree", "remove", "-f", "-f", wt)
+    r.git("branch", "-D", "worktree-alpha")
+    code, out = r.lanes("close", "alpha")
+    check("close still refuses a lane with no branch and no evidence it landed",
+          code != 0 and "left to check" in out, out)
+    qdir = os.path.join(r.root, "queue")
+    os.makedirs(qdir)
+    with open(os.path.join(qdir, "entry-worktree-alpha.json"), "w") as fh:
+        json.dump({"branch": "worktree-alpha", "lane": "alpha", "status": "done"}, fh)
+    env = r.env
+    env["EFFICIENCY_QUEUE_DIR"] = qdir
+    code, out = r.lanes("close", "alpha")
+    check("close accepts a lane whose queue entry is done although the branch was deleted",
+          code == 0 and r.record("alpha")["status"] == "closed", out)
+    r.done()
+
+
 def case_abandon():
     r = Repo()
     r.open_lane("beta")
@@ -686,7 +713,7 @@ def case_status_line_red_only_when_it_should():
     r.done()
 
 
-CASES = [case_open, case_waiting_and_status_line, case_close, case_abandon, case_git_hook,
+CASES = [case_open, case_waiting_and_status_line, case_close, case_close_after_the_queue_deleted_the_branch, case_abandon, case_git_hook,
          case_git_hook_respects_others, case_hook_refresh, case_subagent_worktree_is_equipped,
          case_worktree_setup, case_main_checkout_edits_are_refused,
          case_session_start_says_it_in_the_main_checkout_only,

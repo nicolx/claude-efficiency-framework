@@ -499,6 +499,8 @@ def case_lane_integrates_itself():
         check("`lanes.py integrate` with no name, inside a lane, submits it and the runner integrates it",
               r.entry("worktree-self").get("status") == "done" and r.remote_has("work of self"),
               p.stdout + p.stderr + json.dumps(r.entry("worktree-self"))[:300])
+        check("…the entry keeps the tip it merged, so close can verify a deleted branch",
+              bool(r.entry("worktree-self").get("tip")), json.dumps(r.entry("worktree-self"))[:300])
         check("…and the lane is closed afterwards",
               not os.path.isdir(wt) and "claude rm idself" in r.claude_calls(), r.claude_calls()[-300:])
     finally:

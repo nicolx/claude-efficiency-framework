@@ -562,6 +562,8 @@ def integrate(project, d, e):
         code, out = git("merge", "--ff-only", "-q", branch, cwd=project)
         if code != 0:
             return premerge(d, e, "merge", "%s does not fast-forward onto %s: %s" % (branch, base, out))
+        # What close needs once the branch is gone (G-LANE-CLOSE-MERGED).
+        e["tip"] = git("rev-parse", branch, cwd=project)[1]
         mark(e, "merge", "ok")
 
     if "push" not in done:

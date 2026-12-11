@@ -165,6 +165,12 @@ while this section has content, so it can never again describe work consumers al
 - The platform's stall cap is not 9 any more: 9 to 17 invocations on one hook, 15 to 16 each on two.
   Guard 4's margin only grew; § 2 and § 3 say so.
 
+### Fixed — an integrated lane closes (G-LANE-CLOSE-MERGED)
+
+- `lanes.py close` no longer refuses a lane whose branch the queue already deleted: the queue entry
+  (`done`, now carrying the `tip` it merged) is the evidence the work is on the base, so an
+  integrated lane stops being listed as `not running` for ever.
+
 ## [0.35.0] — 2026-12-11
 
 ### Changed — done means landed, as a rule of the framework

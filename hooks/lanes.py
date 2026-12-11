@@ -502,6 +502,29 @@ def cmd_resume(cwd, args):
     return 0
 
 
+def integrated_tip(cwd, r):
+    """The tip of a lane's branch as the integration queue merged it, or None.
+
+    The queue deletes the branch after merging it, so `close` can find nothing
+    to check; its own entry for the branch (status `done`, with the tip it
+    merged) is the evidence the work is on the base (G-LANE-CLOSE-MERGED)."""
+    d = os.environ.get("EFFICIENCY_QUEUE_DIR")
+    if not d:
+        common = common_dir(cwd)
+        d = os.path.join(common, "efficiency", "queue") if common else None
+    try:
+        names = os.listdir(d)
+    except (OSError, TypeError):
+        return None
+    for n in sorted(names):
+        if n.startswith("entry-") and n.endswith(".json"):
+            e = read(os.path.join(d, n)) or {}
+            if e.get("status") == "done" and (e.get("branch") == r.get("branch")
+                                              or (e.get("lane") and e.get("lane") == r.get("name"))):
+                return e.get("tip") or git("rev-parse", r["base"], cwd=cwd)[1] or None
+    return None
+
+
 def cmd_close(cwd, args):
     r = lane(cwd, args[0]) if args else None
     if not r:
@@ -511,9 +534,13 @@ def cmd_close(cwd, args):
     abandon = "--abandon" in args[1:]
     code, tip = git("rev-parse", r["branch"], cwd=cwd)
     tip = tip if code == 0 else r.get("tip", "")
+    queued = None
+    if not tip:
+        queued = integrated_tip(cwd, r)
+        tip = queued or ""
     if not tip:
         return fail("lane %s has no branch %s left to check" % (r["name"], r["branch"]))
-    merged = git("merge-base", "--is-ancestor", tip, r["base"], cwd=cwd)[0] == 0
+    merged = bool(queued) or git("merge-base", "--is-ancestor", tip, r["base"], cwd=cwd)[0] == 0
     if not merged and not abandon:
         return fail("lane %s: %s is not merged into %s yet. Merge it first — integration is "
                     "the release queue's job, not close's — or, to throw its work away, "
