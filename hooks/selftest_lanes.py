@@ -144,6 +144,16 @@ def case_open():
     check("a lane that is already open is not opened twice", code != 0 and "already open" in out, out)
     code, out = r.lanes("open", "Bad Name", "--model", "sonnet", "--", "x")
     check("a lane name that is not a safe branch name is refused", code != 0, out)
+    # Opened by a session that moved into a worktree of its own: the lane is
+    # still created under the main checkout, where its record says it is.
+    own = os.path.join(r.dir, ".claude", "worktrees", "mine")
+    r.git("worktree", "add", "-q", own, "-b", "worktree-mine")
+    r.agents([{"id": "ab12cd34", "sessionId": "LANE-beta", "kind": "background",
+               "status": "busy", "state": "working"}])
+    code, out = r.lanes("open", "beta", "--model", "sonnet", "--", "x", cwd=own)
+    check("a lane opened from inside another worktree is created under the main checkout",
+          code == 0 and os.path.isdir(os.path.join(r.dir, ".claude", "worktrees", "beta"))
+          and not os.path.exists(os.path.join(own, ".claude", "worktrees", "beta")), out)
     r.done()
 
 

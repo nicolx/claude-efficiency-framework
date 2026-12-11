@@ -15,6 +15,17 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+### Fixed
+
+- **A lane opened from a session that had moved into a worktree was created inside that
+  worktree**, away from the path its record names: `lanes.py open` ran `claude --bg --worktree`
+  in the caller's directory. It now runs it in the main checkout.
+
+### Changed — this repo's runs hold checkpoints, not hard stops
+
+- `.efficiency/policy.md` declares `budget.supervisor: sonnet`, the shipped default, so its spend
+  and continuation ceilings are judged by a supervisor instead of stopping a run outright.
+
 ### Added — what the framework is for, written down
 
 - `GOALS.md`: the mission, the priority order for conflicts (no undeclared irreversible harm, then

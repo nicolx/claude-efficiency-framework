@@ -400,10 +400,10 @@ def waiting(record):
 
 # ── talking to claude ────────────────────────────────────────────────────────
 
-def claude(*args, timeout=60):
+def claude(*args, timeout=60, cwd=None):
     try:
         p = subprocess.run(["claude"] + list(args), capture_output=True, text=True,
-                           timeout=timeout, stdin=subprocess.DEVNULL)
+                           timeout=timeout, stdin=subprocess.DEVNULL, cwd=cwd)
     except (OSError, subprocess.SubprocessError) as e:
         return 1, str(e)
     return p.returncode, (p.stdout or "") + (p.stderr or "")
@@ -438,8 +438,12 @@ def cmd_open(cwd, args):
         return fail("lane %s is already open (session %s)" % (name, existing.get("session")))
     project = main_checkout(cwd)
     mode = policy_value(cwd, "lane_permission_mode") or "auto"
+    # From the main checkout: `--worktree` creates the lane under the repository
+    # it is started in, and a session that moved into a worktree of its own
+    # would otherwise nest the lane inside that worktree, away from the path
+    # recorded below.
     code, out = claude("--bg", "--worktree", name, "--model", model, "--permission-mode", mode,
-                       "--", brief, timeout=120)
+                       "--", brief, timeout=120, cwd=project)
     m = re.search(r"backgrounded · (\w+)", out)
     if not m:
         return fail("claude did not start the lane:\n" + out.strip())
