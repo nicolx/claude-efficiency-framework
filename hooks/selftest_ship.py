@@ -16,6 +16,10 @@ A guard without a case that shows it firing is decorative (CLAUDE.md rule 4).
 
 import json
 import os
+
+# A selftest must never raise a banner on the developer's screen; the cases that test the
+# notifier name their own (EFFICIENCY_NOTIFIER) and clear this.
+os.environ.setdefault("EFFICIENCY_NO_NOTIFY", "1")
 import shutil
 import subprocess
 import sys

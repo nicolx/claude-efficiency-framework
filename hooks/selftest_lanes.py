@@ -15,6 +15,10 @@ A guard without a case that shows it firing is decorative (CLAUDE.md rule 4).
 
 import json
 import os
+
+# A selftest must never raise a banner on the developer's screen; the cases that test the
+# notifier name their own (EFFICIENCY_NOTIFIER) and clear this.
+os.environ.setdefault("EFFICIENCY_NO_NOTIFY", "1")
 import shutil
 import subprocess
 import sys
@@ -226,12 +230,316 @@ def case_close_after_the_queue_deleted_the_branch():
     qdir = os.path.join(r.root, "queue")
     os.makedirs(qdir)
     with open(os.path.join(qdir, "entry-worktree-alpha.json"), "w") as fh:
-        json.dump({"branch": "worktree-alpha", "lane": "alpha", "status": "done"}, fh)
+        json.dump({"branch": "worktree-alpha", "lane": "alpha", "status": "done",
+                   "submitted": time.time()}, fh)
     env = r.env
     env["EFFICIENCY_QUEUE_DIR"] = qdir
     code, out = r.lanes("close", "alpha")
     check("close accepts a lane whose queue entry is done although the branch was deleted",
           code == 0 and r.record("alpha")["status"] == "closed", out)
+    r.done()
+
+
+RUN_MD = """---
+status: %(status)s
+current_task: %(current)s
+blocked_reason: %(reason)s
+task_started_at: 2026-12-11T15:00:00Z
+---
+
+## Tasks
+- [x] T1 [standard] first thing    model=sonnet files=a.py
+- [x] T2 [standard] second thing    model=sonnet after=T1 files=b.py
+- [ ] T3 [critical] third thing    model=sonnet after=T2 files=c.py
+- [ ] T4 [standard] fourth thing    model=sonnet after=T3 files=d.py
+"""
+
+
+def seed_run(r, name="alpha", status="ACTIVE", current="T3", reason="", durations=None):
+    wt = os.path.join(r.dir, ".claude", "worktrees", name)
+    with open(os.path.join(wt, ".efficiency", "run.md"), "w") as fh:
+        fh.write(RUN_MD % {"status": status, "current": current, "reason": reason})
+    state = {"task_started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 60))}
+    if durations:
+        state["task_durations"] = durations
+    with open(os.path.join(wt, ".efficiency", "autopilot.json"), "w") as fh:
+        json.dump(state, fh)
+    return wt
+
+
+def case_watch_shows_tasks_progress_and_eta():
+    r = Repo()
+    r.open_lane()
+    seed_run(r, durations=[600, 600])
+    code, out = r.lanes("watch", "--once")
+    check("watch: one overall bar, the lane's bar, and its percentage (2 of 4 tasks closed)",
+          code == 0 and "OVERALL" in out and "50%" in out and "2/4" in out and "▓" in out and "░" in out, out)
+    check("watch: every task with its state — DONE, IN PROGRESS, WAITING",
+          "✅ DONE  T1" in out and "🔄 IN PROGRESS  T3" in out and "⏳ WAITING  T4" in out, out)
+    check("watch: ETA is the mean of the closed tasks' duration times what is left (2 x 10 min, less the minute spent)",
+          "~19 min" in out or "~20 min" in out, out)
+    seed_run(r)
+    code, out = r.lanes("watch", "--once")
+    check("watch: before any task has a measured duration it says estimating, not a guess",
+          "estimating" in out and "~" not in out.split("OVERALL")[1].splitlines()[0], out)
+    seed_run(r, status="ACTIVE", current="T3", durations=[300])
+    # a task added mid-run: the list follows it
+    wt = os.path.join(r.dir, ".claude", "worktrees", "alpha")
+    with open(os.path.join(wt, ".efficiency", "run.md"), "a") as fh:
+        fh.write("- [ ] T5 [standard] fifth, added later    model=sonnet\n")
+    code, out = r.lanes("watch", "--once")
+    check("watch: a task added to the run appears, and the percentage follows (2 of 5)",
+          "T5 fifth, added later" in out and "40%" in out, out)
+    r.done()
+
+
+def case_reused_lane_name_is_not_landed():
+    r = Repo()
+    r.open_lane()
+    seed_run(r)
+    qdir = os.path.join(r.root, "queue")
+    os.makedirs(qdir)
+    with open(os.path.join(qdir, "entry-worktree-alpha.json"), "w") as fh:
+        json.dump({"branch": "worktree-alpha", "lane": "alpha", "status": "done", "submitted": 1.0}, fh)
+    r.env["EFFICIENCY_QUEUE_DIR"] = qdir
+    code, out = r.lanes("watch", "--once")
+    check("watch: a done queue entry older than the lane is an earlier lane's: the new one is not 'landed'",
+          "landed" not in out and "50%" in out and "IN PROGRESS" in out, out)
+    # the same entry file, submitted again by the new lane: `submitted` keeps the old time, `resubmitted` is now
+    with open(os.path.join(qdir, "entry-worktree-alpha.json"), "w") as fh:
+        json.dump({"branch": "worktree-alpha", "lane": "alpha", "status": "queued", "step": "gate",
+                   "submitted": 1.0, "resubmitted": time.time()}, fh)
+    code, out = r.lanes("watch", "--once")
+    check("watch: …but the new lane's own resubmitted entry is seen (integrating at the gate)",
+          "integrating (gate)" in out, out)
+    r.done()
+
+
+def case_hint_marks_nothing_until_sent():
+    r = Repo()
+    r.open_lane("alpha")
+    land(r, "alpha")
+    r.agents([{"id": "ab12cd34", "sessionId": "ORIGIN-1", "kind": "interactive", "status": "idle", "name": "o"}])
+    run = lambda code: subprocess.run([sys.executable, "-c", code], cwd=r.dir, capture_output=True, text=True,
+                                      env=r.env, timeout=30)
+    hint = ("import sys; sys.path.insert(0, %r); import lanes; "
+            "sys.exit(lanes.last_lane_hint(%r, lanes.lane(%r, 'alpha')))" % (HERE, r.dir, r.dir))
+    first = run(hint).stdout
+    again = run(hint).stdout
+    check("the last-lane hint does not mark the report as said: a lane that fails to send it loses nothing",
+          "report --sent" in first and "Every lane you opened" in again, first[:200])
+    r.lanes("report", "--sent", sid="ORIGIN-1")
+    check("…`report --sent` marks it, and then the origin's prompt does not repeat it",
+          "Every lane you opened" not in run(hint).stdout and r.lanes("report", sid="ORIGIN-1")[0] != 0)
+    r.done()
+
+
+def case_waiting_raises_a_notification():
+    r = Repo()
+    r.open_lane()
+    log = os.path.join(r.root, "notified.log")
+    fake = os.path.join(r.root, "notifier.sh")
+    with open(fake, "w") as fh:
+        fh.write('#!/bin/sh\necho "$1 | $2" >> "%s"\n' % log)
+    os.chmod(fake, 0o755)
+    r.env.pop("EFFICIENCY_NO_NOTIFY", None)
+    r.env["EFFICIENCY_NOTIFIER"] = fake
+    r.notify("SOMEONE-ELSE", "Claude needs your permission", "/nonexistent")
+    time.sleep(0.5)
+    quiet = not os.path.exists(log)
+    r.notify("LANE-alpha", "Claude needs your permission to use Bash", "/nonexistent")
+    for _ in range(50):
+        if os.path.exists(log):
+            break
+        time.sleep(0.1)
+    got = open(log).read() if os.path.exists(log) else ""
+    check("a lane that starts waiting for the developer raises a system notification; a stranger's does not",
+          quiet and "lane alpha needs you" in got and "waiting for you: permission" in got, got)
+    r.env["EFFICIENCY_NOTIFIER"] = fake + ".missing"
+    open(log, "w").close()
+    r.notify("LANE-alpha", "Claude needs your input", "/nonexistent")
+    check("a notifier that cannot run costs the banner and nothing else",
+          r.notify("LANE-alpha", "Claude needs your input", "/nonexistent").returncode == 0)
+    r.done()
+
+
+def land(r, name):
+    """Mark a lane as landed the way close does, without a queue."""
+    common = r.git("rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
+    path = os.path.join(common, "efficiency", "lanes", name + ".json")
+    rec = json.load(open(path))
+    rec.update(status="closed", closed=time.time(), progress={"done": 3, "total": 3},
+               handoff="feat: the %s thing\n\nbody" % name)
+    json.dump(rec, open(path, "w"))
+
+
+def case_final_report_once_when_every_lane_finished():
+    r = Repo()
+    r.open_lane("alpha")
+    r.open_lane("beta")
+    code, out = r.lanes("report", sid="ORIGIN-1")
+    check("report: with lanes still working there is nothing to report yet", code != 0 and "not yet" in out, out)
+    land(r, "alpha")
+    code, out = r.lanes("report", "--peek", sid="ORIGIN-1")
+    check("report: one lane landed and one still working: not yet", code != 0, out)
+    land(r, "beta")
+    code, out = r.lanes("report", sid="ORIGIN-1")
+    check("report: every lane finished — a digest naming each, asking for one Signals report",
+          code == 0 and "alpha: landed on main — feat: the alpha thing" in out and "beta: landed" in out
+          and "Signals" in out and "OUTCOME" in out and "3/3 tasks" in out, out)
+    code, out = r.lanes("report", sid="ORIGIN-1")
+    check("report: said once — the second ask has nothing to give", code != 0, out)
+    r.done()
+
+
+def case_final_report_reaches_the_session_at_its_prompt():
+    r = Repo()
+    r.open_lane("alpha")
+    land(r, "alpha")
+    env = dict(r.env, CLAUDE_PROJECT_DIR=r.dir)
+    payload = {"session_id": "ORIGIN-1", "cwd": r.dir, "prompt": "hi", "hook_event_name": "UserPromptSubmit"}
+    run = lambda sid: subprocess.run([sys.executable, os.path.join(HERE, "prompt-reminder.py")],
+                                     input=json.dumps(dict(payload, session_id=sid)), capture_output=True,
+                                     text=True, env=env, timeout=30).stdout
+    stranger = run("SOMEONE-ELSE")
+    first = run("ORIGIN-1")
+    second = run("ORIGIN-1")
+    check("the session that opened the lanes is handed the digest at its next prompt, once; another session is not",
+          "Every lane you opened has finished" in first and "alpha: landed" in first
+          and "Every lane you opened" not in second and "Every lane you opened" not in stranger,
+          "first=%r second=%r" % (first[:200], second[:200]))
+    r.done()
+
+
+def case_last_lane_tells_an_idle_session():
+    r = Repo()
+    r.open_lane("alpha")
+    land(r, "alpha")
+    r.agents([{"id": "ab12cd34", "sessionId": "ORIGIN-1", "kind": "interactive", "status": "idle", "name": "origin-name"}])
+    code = subprocess.run([sys.executable, "-c",
+                           "import sys; sys.path.insert(0, %r); import lanes; "
+                           "rec = lanes.lane(%r, 'alpha'); sys.exit(lanes.last_lane_hint(%r, rec))" % (HERE, r.dir, r.dir)],
+                          cwd=r.dir, capture_output=True, text=True, env=r.env, timeout=30)
+    check("the last lane to land is told to SendMessage the digest to its idle origin, by name",
+          code.returncode == 0 and "to='origin-name'" in code.stdout and "Every lane you opened has finished" in code.stdout,
+          code.stdout + code.stderr)
+    r.agents([])
+    r2 = Repo()
+    r2.open_lane("alpha")
+    land(r2, "alpha")
+    r2.agents([])
+    code = subprocess.run([sys.executable, "-c",
+                           "import sys; sys.path.insert(0, %r); import lanes; "
+                           "rec = lanes.lane(%r, 'alpha'); sys.exit(lanes.last_lane_hint(%r, rec))" % (HERE, r2.dir, r2.dir)],
+                          cwd=r2.dir, capture_output=True, text=True, env=r2.env, timeout=30)
+    check("an origin that is not running is not messaged: its digest waits for its next prompt",
+          code.stdout.strip() == "" and "Every lane you opened" in
+          subprocess.run([sys.executable, LANES, "report"], cwd=r2.dir, capture_output=True, text=True,
+                         env=dict(r2.env, CLAUDE_CODE_SESSION_ID="ORIGIN-1")).stdout, code.stdout)
+    r.done()
+    r2.done()
+
+
+def case_status_line_carries_the_observer_form():
+    r = Repo()
+    r.open_lane()
+    seed_run(r, durations=[600, 600])
+    line = r.statusline(sid="ORIGIN-1")
+    check("status line: the lanes carry `▓▓▓░░░ 50% · ~19 min` after their names",
+          "🛣 1 lane(s): alpha · ▓▓▓░░░ 50% · ~19 min" in line and "⛔" not in line, line)
+    seed_run(r, status="BLOCKED", reason="needs a decision")
+    line = r.statusline(sid="ORIGIN-1")
+    check("status line: a blocked task adds ⛔ and a count",
+          "50%" in line and "⛔1" in line, line)
+    check("status line: a lane's own status line does not count itself",
+          "▓" not in r.statusline(sid="LANE-alpha"), r.statusline(sid="LANE-alpha"))
+    r.done()
+
+
+def case_watch_blocked_says_for_what():
+    r = Repo()
+    r.open_lane()
+    seed_run(r, status="BLOCKED", reason="spend ceiling reached: your call")
+    code, out = r.lanes("watch", "--once")
+    check("watch: a run the hook stopped is ⛔ BLOCKED on its task, with the reason, and counted overall",
+          "⛔ BLOCKED  T3" in out and "needs you: spend ceiling reached: your call" in out
+          and "1 need you" in out, out)
+    seed_run(r)
+    r.notify("LANE-alpha", "Claude needs your permission to use Bash", "/nonexistent")
+    code, out = r.lanes("watch", "--once")
+    check("watch: a lane waiting on a permission is BLOCKED for it, whatever its run file says",
+          "⛔ BLOCKED  T3" in out and "waiting for you: permission" in out, out)
+    r.done()
+
+
+def case_watch_last_action_and_landed():
+    r = Repo()
+    r.open_lane()
+    seed_run(r)
+    transcript = os.path.join(r.root, "lane.jsonl")
+    rows = [{"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "name": "Read", "input": {"file_path": "/x/old.py"}}]}},
+            {"type": "assistant", "message": {"content": [
+                {"type": "text", "text": "hmm"},
+                {"type": "tool_use", "name": "Edit", "input": {"file_path": "/x/hooks/lanes.py"}}]}},
+            "{not json"]
+    with open(transcript, "w") as fh:
+        for row in rows:
+            fh.write((json.dumps(row) if isinstance(row, dict) else row) + "\n")
+    common = r.git("rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
+    path = os.path.join(common, "efficiency", "lanes", "alpha.json")
+    rec = json.load(open(path))
+    rec["transcript"] = transcript
+    json.dump(rec, open(path, "w"))
+    code, out = r.lanes("watch", "--once")
+    check("watch: beside the task in progress, the lane's last action (tool and file) from its transcript",
+          "↳ Edit /x/hooks/lanes.py" in out and "old.py" not in out, out)
+    # a lane that has landed: closed, its worktree gone, still counted at its snapshot
+    rec["status"], rec["closed"], rec["progress"] = "closed", time.time(), {"done": 4, "total": 4}
+    json.dump(rec, open(path, "w"))
+    code, out = r.lanes("watch", "--once")
+    check("watch: a lane that landed shows 100% and 'landed' with all its tasks done",
+          "100%" in out and "landed" in out and "4/4" in out, out)
+    r.done()
+
+
+def case_watch_number_key_attaches():
+    """The interactive half, on a real pseudo-terminal: `1` attaches, the view returns, `q` quits."""
+    import pty
+    import select
+    r = Repo()
+    r.open_lane()
+    seed_run(r)
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.chdir(r.dir)
+        os.execve(sys.executable, [sys.executable, LANES, "watch"], dict(r.env, TERM="xterm"))
+    seen = b""
+
+    def pump(seconds):
+        nonlocal seen
+        end = time.time() + seconds
+        while time.time() < end:
+            if select.select([fd], [], [], 0.2)[0]:
+                try:
+                    seen += os.read(fd, 65536)
+                except OSError:
+                    return
+
+    pump(1.5)
+    os.write(fd, b"1")
+    pump(2.5)
+    drawn_after = seen.count(b"OVERALL")
+    os.write(fd, b"q")
+    pump(1.5)
+    try:
+        _, status = os.waitpid(pid, os.WNOHANG)
+    except ChildProcessError:
+        status = 0
+    attached = "claude attach ab12cd34" in open(r.log).read()
+    check("watch: a number key runs `claude attach <that lane>`, and the view is drawn again afterwards",
+          attached and drawn_after >= 2, "log=%r drawn=%d" % (open(r.log).read()[-200:], drawn_after))
+    check("watch: q leaves the view", status == 0 or os.waitstatus_to_exitcode(status) == 0, "status=%r" % status)
     r.done()
 
 
@@ -713,7 +1021,10 @@ def case_status_line_red_only_when_it_should():
     r.done()
 
 
-CASES = [case_open, case_waiting_and_status_line, case_close, case_close_after_the_queue_deleted_the_branch, case_abandon, case_git_hook,
+CASES = [case_open, case_waiting_and_status_line, case_close, case_close_after_the_queue_deleted_the_branch, case_watch_shows_tasks_progress_and_eta,
+         case_reused_lane_name_is_not_landed, case_hint_marks_nothing_until_sent,
+         case_waiting_raises_a_notification, case_final_report_once_when_every_lane_finished,
+         case_final_report_reaches_the_session_at_its_prompt, case_last_lane_tells_an_idle_session, case_status_line_carries_the_observer_form, case_watch_blocked_says_for_what, case_watch_last_action_and_landed, case_watch_number_key_attaches, case_abandon, case_git_hook,
          case_git_hook_respects_others, case_hook_refresh, case_subagent_worktree_is_equipped,
          case_worktree_setup, case_main_checkout_edits_are_refused,
          case_session_start_says_it_in_the_main_checkout_only,

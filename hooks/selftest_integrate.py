@@ -13,6 +13,10 @@ so every refusal below is made to happen.
 
 import json
 import os
+
+# A selftest must never raise a banner on the developer's screen; the cases that test the
+# notifier name their own (EFFICIENCY_NOTIFIER) and clear this.
+os.environ.setdefault("EFFICIENCY_NO_NOTIFY", "1")
 import shutil
 import subprocess
 import sys
@@ -353,6 +357,51 @@ def case_freeze_and_thaw():
         code, out = r.q("drop", "worktree-z")
         check("drop runs without a terminal and takes the entry out", code == 0 and not r.entry("worktree-z"),
               out)
+    finally:
+        r.done()
+
+
+def with_notifier(r):
+    """Route this repo's notifications to a log instead of the screen."""
+    path = os.path.join(r.root, "notified.log")
+    fake = os.path.join(r.root, "notifier.sh")
+    with open(fake, "w") as fh:
+        fh.write('#!/bin/sh\necho "$1 | $2" >> "%s"\n' % path)
+    os.chmod(fake, 0o755)
+    r.env.pop("EFFICIENCY_NO_NOTIFY", None)
+    r.env["EFFICIENCY_NOTIFIER"] = fake
+    return path
+
+
+def read_log(path):
+    for _ in range(50):          # the notifier is detached
+        if os.path.exists(path) and open(path).read().strip():
+            break
+        time.sleep(0.1)
+    return open(path).read() if os.path.exists(path) else ""
+
+
+def case_notifications_on_landing_and_on_freeze():
+    r = Repo(policy_extra='after:\n  - when: integrate\n    run: "exit 3"\n    label: deploy\n')
+    try:
+        log = with_notifier(r)
+        r.lane("s", {"s.txt": "s\n"})
+        r.q("submit", "worktree-s", "--no-run")
+        r.q("run")
+        got = read_log(log)
+        check("a frozen integration raises a system notification naming the step",
+              "integration frozen at push" in got and "worktree-s needs you" in got, got)
+    finally:
+        r.done()
+    r = Repo()
+    try:
+        log = with_notifier(r)
+        r.lane("t", {"t.txt": "t\n"})
+        r.q("submit", "worktree-t", "--no-run")
+        r.q("run")
+        got = read_log(log)
+        check("a landed integration raises a system notification",
+              "worktree-t landed" in got and "merged into main" in got, got)
     finally:
         r.done()
 
@@ -805,7 +854,7 @@ def case_local_commits_are_not_the_queues_to_rebase():
 
 def run():
     cases = [case_two_lanes_integrate_in_order, case_lock, case_conflict_starts_a_fix_and_moves_on,
-             case_red_gate, case_freeze_and_thaw, case_after_step_failure_freezes, case_wait_reports_a_stop,
+             case_red_gate, case_freeze_and_thaw, case_after_step_failure_freezes, case_notifications_on_landing_and_on_freeze, case_wait_reports_a_stop,
              case_dirty_main_checkout_pauses, case_critical_integrates_without_a_person,
              case_resume_after_merge, case_uncommitted_lane_is_refused, case_lane_integrates_itself,
              case_surfaces, case_no_push_to_base_beside_the_queue, case_exclusive_waits_for_the_lock, case_release_trusts_the_queue_gate,

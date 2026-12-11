@@ -589,6 +589,8 @@ def integrate(project, d, e):
     e["status"] = "done"
     e["done"] = time.time()
     save(e)
+    lanes.notify(project, "efficiency · %s landed" % (e.get("lane") or e["branch"]),
+                 "merged into %s%s" % (base, ", and the policy's steps ran" if has_remote else ""))
     return False
 
 
@@ -761,6 +763,8 @@ def freeze(d, e, step, detail):
     e["status"] = "frozen"
     e["detail"] = detail
     save(e)
+    lanes.notify(os.getcwd(), "efficiency · integration frozen at %s" % step,
+                 "%s needs you: %s" % (e["branch"], (detail.splitlines() or [""])[0][:120]))
     ship.write(os.path.join(d, "frozen.json"), {"branch": e["branch"], "step": step,
                                                 "detail": detail, "at": time.time(),
                                                 "reported": False})

@@ -201,6 +201,12 @@ def main():
         integrate.kick(project)
     except Exception:
         pass   # rule 2: a defect here never stands between the developer and their prompt
+    try:   # every lane this session opened has finished, and nobody told it: once
+        sys.path.insert(0, HERE)
+        import lanes
+        lines.append(lanes.final_report(project, payload.get("session_id") or ""))
+    except Exception:
+        pass
     try:
         sys.path.insert(0, os.path.join(HERE, "lib"))
         import language

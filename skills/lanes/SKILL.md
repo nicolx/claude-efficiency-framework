@@ -68,7 +68,17 @@ this to the session at the moment it matters; nothing here needs doing for them.
 ```bash
 python3 .efficiency/lanes.py status    # state, commits ahead, model, session, origin
 python3 .efficiency/lanes.py resume <name>
+python3 .efficiency/lanes.py watch     # the live view the developer keeps open: every lane's tasks, bar and ETA
 ```
+
+`watch` is the developer's window into the lanes, for them to look at when they like: an overall bar,
+then per lane its tasks from its `run.md` (DONE, IN PROGRESS, WAITING, BLOCKED with what it needs),
+the lane's last action, and a number key that attaches to it. It reads the lanes' own files, so
+keeping the run file's task list accurate (a task split or added goes in the file) is what keeps it
+true. The status line carries the same figures in one short form. A system notification says when a
+lane lands, a run stops, or a lane waits on the developer, and when every lane a session opened has
+finished that session is handed one digest to turn into the final report: you are not asked to
+write progress messages in between.
 
 `resume` prints a forked resume of the lane's own session. It works after the lane's worktree is
 gone (§ 26): the conversation, not the folder, is what carries the context. Fix a lane's failure

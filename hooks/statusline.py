@@ -309,12 +309,15 @@ def lanes_line(project, cols, warn, dim, off):
         return ""
     if not rows:
         return ""
+    # The observer's compact form (G-OBSERVER): `▓▓▓▓░░ 62% · ~25 min · ⛔1`.
+    progress = lanes.progress_line(project, exclude=here or "")
+    progress = " · " + progress if progress else ""
     waiting = ["%s (%s)" % (r["name"], lanes.waiting(r)) for r in rows if lanes.waiting(r)]
     if waiting:
-        return "%s%s%s" % (warn, fit("🛣 %d lane(s) · waiting for you: %s"
-                                     % (len(rows), ", ".join(waiting)), cols), off)
-    return "%s%s%s" % (dim, fit("🛣 %d lane(s): %s" % (len(rows), ", ".join(r["name"] for r in rows)),
-                                cols), off)
+        return "%s%s%s" % (warn, fit("🛣 %d lane(s) · waiting for you: %s%s"
+                                     % (len(rows), ", ".join(waiting), progress), cols), off)
+    return "%s%s%s" % (dim, fit("🛣 %d lane(s): %s%s" % (len(rows), ", ".join(r["name"] for r in rows),
+                                                          progress), cols), off)
 
 
 def shared_checkout_line(payload, project, cols, warn, dim, off):

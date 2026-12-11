@@ -26,6 +26,10 @@ getting it wrong has a specific cost:
 
 import json
 import os
+
+# A selftest must never raise a banner on the developer's screen; the cases that test the
+# notifier name their own (EFFICIENCY_NOTIFIER) and clear this.
+os.environ.setdefault("EFFICIENCY_NO_NOTIFY", "1")
 import shutil
 import subprocess
 import sys
@@ -720,6 +724,26 @@ def _():
           "decision" not in out and st["status"] == "BLOCKED"
           and "measured" in st["blocked_reason"],
           "status=%s reason=%.70s" % (st["status"], st["blocked_reason"]))
+    return p
+
+
+@case("a run the hook stops raises a system notification, so nobody has to look")
+def _():
+    p = _owned_by(Project(tasks="- [ ] T1 open").seed_private(spend_max=1000), "selftest")
+    p.transcript = os.path.join(p.dir, "does-not-exist.jsonl")
+    log = os.path.join(p.dir, "notified.log")
+    fake = os.path.join(p.dir, "notifier.sh")
+    with open(fake, "w") as fh:
+        fh.write('#!/bin/sh\necho "$1 | $2" >> "%s"\n' % log)
+    os.chmod(fake, 0o755)
+    code, out = p.invoke(extra_env={"EFFICIENCY_NO_NOTIFY": "", "EFFICIENCY_NOTIFIER": fake})
+    for _ in range(50):
+        if os.path.exists(log):
+            break
+        time.sleep(0.1)
+    got = open(log).read() if os.path.exists(log) else ""
+    check("a run the hook stops raises a system notification, so nobody has to look",
+          code == 0 and "a run stopped and needs you" in got and "measured" in got, "out=%s log=%r" % (out, got))
     return p
 
 
@@ -3340,6 +3364,47 @@ def _():
     code, out = p.invoke(session="bystander")
     check("another session's run: stopped or finished, the bystander hears nothing",
           code == 0 and out == {}, "out=%s" % out)
+    return p
+
+
+@case("task durations: the hook records how long a closed task took, for the observer's ETA")
+def _():
+    p = Project(tasks="- [ ] T1 first\n- [ ] T2 second\n- [ ] T3 third")
+    p.invoke()
+    state = p.private()
+    from datetime import datetime, timedelta, timezone
+    state["task_started_at"] = (datetime.now(timezone.utc) - timedelta(seconds=120)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with open(os.path.join(p.dir, ".efficiency", "autopilot.json"), "w") as fh:
+        json.dump(state, fh)
+    text = open(p.run_path).read().replace("- [ ] T1 first", "- [x] T1 first")
+    open(p.run_path, "w").write(text)
+    p.invoke()
+    got = p.private().get("task_durations") or []
+    check("task durations: the hook records how long a closed task took, for the observer's ETA",
+          len(got) == 1 and 110 <= got[0] <= 140, "task_durations=%s" % got)
+    text = open(p.run_path).read().replace("- [ ] T3 third", "- [ ] T3 third\n- [ ] T4 added later")
+    open(p.run_path, "w").write(text)
+    p.invoke()
+    check("task durations: a task added to the run is a re-plan, and the finished ones' times survive it",
+          p.private().get("task_durations") == got, "task_durations=%s" % p.private().get("task_durations"))
+    return p
+
+
+@case("task durations: a fast-mode run records them too")
+def _():
+    p = fast_run()
+    spend(p, 1000)
+    p.invoke()
+    state = p.private()
+    from datetime import datetime, timedelta, timezone
+    state["task_started_at"] = (datetime.now(timezone.utc) - timedelta(seconds=90)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with open(os.path.join(p.dir, ".efficiency", "autopilot.json"), "w") as fh:
+        json.dump(state, fh)
+    tick(p, "T1", "T2", "T3")
+    p.invoke()
+    got = p.private().get("task_durations") or []
+    check("task durations: a fast-mode run records them too",
+          len(got) == 3 and all(25 <= g <= 40 for g in got), "task_durations=%s mode=%s" % (got, p.private().get("mode")))
     return p
 
 

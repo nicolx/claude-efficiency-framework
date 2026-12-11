@@ -427,6 +427,13 @@ class Private:
         self.set("blocked_reason", reason)
         self.save()
         run.stop(reason)
+        try:   # the developer finds out a run stopped without having to look (G-OBSERVER)
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            import lanes
+            lanes.notify(os.path.dirname(os.path.dirname(self.path)) or ".",
+                         "efficiency · a run stopped and needs you", " ".join(reason.split())[:160])
+        except Exception:
+            pass   # never fatal (rule 2)
 
 
 def statement(text, legacy=False):
@@ -499,6 +506,31 @@ def run_owner(priv, fp):
     if owner.get("fingerprint") and owner.get("fingerprint") != fp:
         return None   # a different run than the one claimed: stale
     return owner["session"]
+
+
+def record_task_durations(priv, open_now):
+    """Keep how long each task took, for the observer's ETA (`lanes.py watch`).
+
+    Written only here, by the hook, and read by nothing that decides whether a
+    run continues: it is bookkeeping, so a model editing it extends nothing.
+    A window that closed several tasks at once shares its time between them."""
+    from datetime import datetime, timezone
+    before = priv.get("open_count")
+    started = priv.get("task_started_at")
+    if not isinstance(before, int) or before <= open_now or not started:
+        return
+    try:
+        began = datetime.fromisoformat(started.replace("Z", "+00:00"))
+        if began.tzinfo is None:
+            began = began.replace(tzinfo=timezone.utc)
+        elapsed = (datetime.now(timezone.utc) - began).total_seconds()
+    except (ValueError, AttributeError):
+        return   # bookkeeping: never worth a failed turn (rule 2)
+    closed = before - open_now
+    if elapsed > 0:
+        done = priv.get("task_durations")
+        done = list(done) if isinstance(done, list) else []
+        priv.set("task_durations", (done + [round(elapsed / closed)] * closed)[-50:])
 
 
 def claimable(payload):
@@ -1274,6 +1306,10 @@ def main():
             # Not a counter: who the run belongs to survives the re-plan that
             # resets everything else, because it was settled just above.
             "owner": priv.get("owner"),
+            # Observer bookkeeping, like the owner: a task added to the run is a
+            # re-plan, and it must not erase how long the finished ones took.
+            "task_durations": priv.get("task_durations"),
+            "open_count": priv.get("open_count"),
             "continuations_used": 0,
             "continuations_max": run.get_int("continuations_max", 0),
             "gate_retries": 0,
@@ -1432,6 +1468,7 @@ def main():
                                    "unmeasured" if h.get("spent") is None else h["spent"])
                         for h in history))
                     run.save()
+                record_task_durations(priv, len(remaining))
                 wave = following
                 priv.set("wave", wave)
                 priv.set("spend_max", window_ceiling(
@@ -1449,10 +1486,12 @@ def main():
             priv.set("task_spend_max", priv.get_int("spend_max", 0))
         priv.set("spend_max", window_ceiling(priv.get_int("task_spend_max", 0), "economy",
                                              first_open(run, priv.data), priv.data))
+        record_task_durations(priv, len(remaining))
         priv.set("task_key", open_sig)
         priv.set("task_started_at", iso_now())
         priv.set("supervisor_window_micro", 0)
         priv.save()
+    priv.set("open_count", len(remaining))
 
     note_progress(priv, project, open_sig)
 

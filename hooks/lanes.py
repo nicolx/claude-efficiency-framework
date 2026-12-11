@@ -3,6 +3,8 @@
 
     python3 .efficiency/lanes.py open <name> --model <m> -- "<brief>"
     python3 .efficiency/lanes.py status
+    python3 .efficiency/lanes.py watch [--once] [--all]
+    python3 .efficiency/lanes.py report [--peek|--sent]
     python3 .efficiency/lanes.py resume <name>
     python3 .efficiency/lanes.py close <name>
     python3 .efficiency/lanes.py install-git-hook
@@ -519,8 +521,9 @@ def integrated_tip(cwd, r):
     for n in sorted(names):
         if n.startswith("entry-") and n.endswith(".json"):
             e = read(os.path.join(d, n)) or {}
-            if e.get("status") == "done" and (e.get("branch") == r.get("branch")
-                                              or (e.get("lane") and e.get("lane") == r.get("name"))):
+            if e.get("status") == "done" and (e.get("resubmitted") or e.get("submitted") or 0) >= (r.get("created") or 0) \
+                    and (e.get("branch") == r.get("branch")
+                         or (e.get("lane") and e.get("lane") == r.get("name"))):
                 return e.get("tip") or git("rev-parse", r["base"], cwd=cwd)[1] or None
     return None
 
@@ -553,6 +556,10 @@ def cmd_close(cwd, args):
         return fail("lane %s: its worktree %s has uncommitted changes (%s); nothing removed"
                     % (r["name"], wt, ", ".join(uncommitted(wt)[:5])))
     _, handoff = git("log", "-1", "--format=%B", tip, cwd=cwd)
+    # What the observer shows of a lane after its worktree is gone: how many tasks it had.
+    run = run_summary(wt) if wt else None
+    if run and run["tasks"]:
+        r["progress"] = {"done": sum(1 for t in run["tasks"] if t["done"]), "total": len(run["tasks"])}
     # The lane's own session, and every session the queue started to fix it:
     # found live, a fix session outlived the lane it had fixed.
     for sid in [r["id"]] + list(r.get("fixers", [])):
@@ -593,6 +600,24 @@ def uncommitted(wt):
     return [p for p in paths if p not in FRAMEWORK_FILES]
 
 
+def last_lane_hint(cwd, rec):
+    """The lane that lands last tells its session, which may be idle: `SendMessage`
+    wakes an idle session (§ 34). With nobody to send to, the digest waits for the
+    session's next prompt instead (hooks/prompt-reminder.py)."""
+    origin = rec.get("origin") or ""
+    name = origin_name(origin)
+    if not name:
+        return 0
+    text = final_report(cwd, origin, mark=False)
+    if text:
+        notify(cwd, "efficiency · every lane has finished", "the final report is on its way to the session that opened them")
+        print("[efficiency] You were the last of the lanes opened by session '%s'. Deliver its final report "
+              "now: use the SendMessage tool, to='%s', with exactly this message, and once it is sent run "
+              "`python3 .efficiency/lanes.py report --sent`. If you cannot send it, say nothing: the "
+              "session is handed the digest at its next prompt.\n\n%s" % (name, name, text))
+    return 0
+
+
 def cmd_integrate(cwd, args):
     """The lane's last step: hand its branch to the integration queue.
 
@@ -603,7 +628,8 @@ def cmd_integrate(cwd, args):
     rec = lane(cwd, name) if name else by_session(cwd, os.environ.get("CLAUDE_CODE_SESSION_ID", ""))
     import integrate   # beside this file
     if rec:
-        return integrate.cmd_submit(cwd, [rec["branch"], "--lane", rec["name"]] + flags)
+        code = integrate.cmd_submit(cwd, [rec["branch"], "--lane", rec["name"]] + flags)
+        return code if code or "--wait" not in flags else last_lane_hint(cwd, rec)
     if name:
         return fail("no lane %s" % name)
     # Not a lane: a session the developer opened, which moved itself into a
@@ -662,6 +688,453 @@ def refresh_hook(project):
             install_hook(dst)
 
 
+# ── the observer ─────────────────────────────────────────────────────────────
+#
+# The developer's only window into autonomous work (G-OBSERVER). Everything here
+# is read-only: a lane's `run.md` and `autopilot.json` in its worktree, the
+# registry, the queue's entries, and the tail of the lane's transcript. Nothing
+# it reads is something a model could use to extend a run, and nothing it does
+# changes one (CLAUDE.md rule 3).
+
+TASK_LINE = re.compile(r"^- \[([ xX])\] (\S+)(?: \[(\w+)\])?\s+(.*)$")
+ANNOTATION = re.compile(r"\s+(?:model|after|files)=")
+BAR_FULL, BAR_EMPTY = "▓", "░"
+
+
+def run_summary(wt):
+    """A worktree's run file as {status, current, reason, tasks, durations, started}, or None.
+
+    `tasks` is [{id, done, text}] in file order, read afresh every time, so the
+    list follows a run whose tasks are split or added. `durations` are the
+    seconds the hook measured for each task that closed (`autopilot.json`)."""
+    path = os.path.join(wt or "", ".efficiency", "run.md")
+    try:
+        lines = open(path, errors="replace").read().splitlines()
+    except OSError:
+        return None
+    front, tasks, in_front, in_tasks = {}, [], False, False
+    for n, line in enumerate(lines):
+        if n == 0 and line.strip() == "---":
+            in_front = True
+            continue
+        if in_front:
+            if line.strip() == "---":
+                in_front = False
+            elif ":" in line:
+                k, v = line.split(":", 1)
+                front[k.strip()] = v.strip()
+            continue
+        if line.startswith("## "):
+            in_tasks = line.strip().lower() == "## tasks"
+            continue
+        m = TASK_LINE.match(line) if in_tasks else None
+        if m:
+            tasks.append({"id": m.group(2), "done": m.group(1) != " ",
+                          "text": ANNOTATION.split(m.group(4), 1)[0].strip()})
+    state = read(os.path.join(wt, ".efficiency", "autopilot.json")) or {}
+    durations = [d for d in state.get("task_durations", []) if isinstance(d, (int, float)) and d > 0]
+    return {"status": (front.get("status") or "").upper(), "current": front.get("current_task") or "",
+            "reason": front.get("blocked_reason") or "", "tasks": tasks, "durations": durations,
+            "started": parse_iso(state.get("task_started_at") or front.get("task_started_at"))}
+
+
+def parse_iso(value):
+    try:
+        from datetime import datetime, timezone
+        dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def queue_entry(cwd, r):
+    """The integration queue's entry for a lane's branch, or {}."""
+    d = os.environ.get("EFFICIENCY_QUEUE_DIR")
+    if not d:
+        common = common_dir(cwd)
+        d = os.path.join(common, "efficiency", "queue") if common else None
+    try:
+        names = sorted(os.listdir(d))
+    except (OSError, TypeError):
+        return {}
+    for n in names:
+        if n.startswith("entry-") and n.endswith(".json"):
+            e = read(os.path.join(d, n)) or {}
+            if (e.get("branch") == r.get("branch") or (e.get("lane") and e.get("lane") == r.get("name"))) \
+                    and (e.get("resubmitted") or e.get("submitted") or 0) >= (r.get("created") or 0):
+                return e   # an older entry is an earlier lane's that reused the name
+    return {}
+
+
+def lane_view(cwd, r, now=None):
+    """What the observer shows about one lane.
+
+    Task states: done · doing · waiting · blocked. BLOCKED means the developer
+    is needed, and says for what: a run stopped by a guard (its blocked_reason),
+    a lane waiting on a permission or an answer, or a queue entry the developer
+    has to thaw. Percentage is tasks closed over tasks; ETA is the mean duration
+    of the lane's closed tasks times what is left, "estimating" before the first."""
+    now = now or time.time()
+    wt = r.get("worktree")
+    run = run_summary(wt) if r.get("status") == "open" else None
+    entry = queue_entry(cwd, r)
+    landed = r.get("status") in ("closed",) or entry.get("status") == "done"
+    view = {"name": r["name"], "id": r.get("id"), "branch": r.get("branch"), "landed": landed,
+            "stage": "", "blocked": "", "tasks": [], "eta": None, "estimating": False}
+    wait = waiting(r)
+    if landed:
+        view["stage"] = "landed"
+    elif entry.get("status") in ("frozen",):
+        view["blocked"] = "the queue froze it at %s: %s" % (entry.get("step") or "a step",
+                                                            (entry.get("detail") or "").splitlines()[0][:80] if entry.get("detail") else "needs you")
+    elif entry:
+        view["stage"] = "integrating (%s)" % (entry.get("step") or entry.get("status") or "queued")
+    if run:
+        tasks = run["tasks"]
+        open_ids = [t["id"] for t in tasks if not t["done"]]
+        doing = run["current"] if run["current"] in open_ids else (open_ids[0] if open_ids else "")
+        stopped = run["status"] in ("BLOCKED", "STOPPED") or bool(run["reason"])
+        for t in tasks:
+            if t["done"] or landed:
+                st, why = "done", ""
+            elif t["id"] == doing and (stopped or wait):
+                st = "blocked"
+                why = run["reason"] or ("waiting for you: %s" % wait if wait else "stopped")
+            elif t["id"] == doing and run["status"] == "ACTIVE":
+                st, why = "doing", ""
+            else:
+                st, why = "waiting", ""
+            view["tasks"].append(dict(t, state=st, why=why))
+        if stopped and not doing and not view["blocked"]:
+            view["blocked"] = run["reason"] or "run stopped"
+    elif r.get("status") == "open":
+        # No run file: one lane, one piece of work, as far as anyone can tell.
+        brief = " ".join((r.get("brief") or r["name"]).split())[:60]
+        st = "blocked" if wait else "doing"
+        view["tasks"].append({"id": "-", "done": False, "text": brief, "state": st,
+                              "why": ("waiting for you: %s" % wait) if wait else ""})
+    else:
+        snap = r.get("progress") or {}
+        total = max(1, snap.get("total", 1))
+        for i in range(total):
+            view["tasks"].append({"id": "T%d" % (i + 1), "done": i < snap.get("done", 1), "text": "",
+                                  "state": "done" if i < snap.get("done", 1) else "waiting", "why": ""})
+    view["done"] = sum(1 for t in view["tasks"] if t["state"] == "done")
+    view["total"] = len(view["tasks"])
+    view["pct"] = 100 if view["total"] == view["done"] and view["total"] else \
+        int(100 * view["done"] / view["total"]) if view["total"] else 0
+    if any(t["state"] == "blocked" for t in view["tasks"]) or view["blocked"]:
+        view["state"] = "blocked"
+    elif landed:
+        view["state"] = "landed"
+    else:
+        view["state"] = "working"
+    left = view["total"] - view["done"]
+    if landed or not left:
+        view["eta"] = 0 if (landed or not run) else None
+    elif run and run["durations"]:
+        mean = sum(run["durations"]) / len(run["durations"])
+        spent = (now - run["started"]) if run["started"] else 0
+        view["eta"] = max(0.0, mean * left - min(max(spent, 0), mean))
+    else:
+        view["estimating"] = True
+    if not landed and not left and view["stage"]:
+        view["eta"] = None
+    return view
+
+
+def overall(views):
+    """One bar for everything watched: tasks closed over tasks, and the slowest ETA."""
+    total = sum(v["total"] for v in views)
+    done = sum(v["done"] for v in views)
+    live = [v for v in views if not v["landed"]]
+    blocked = sum(1 for v in views if v["state"] == "blocked")
+    etas = [v["eta"] for v in live if v["eta"] is not None]
+    estimating = any(v["estimating"] for v in live)
+    eta = None if estimating or not etas else max(etas)
+    return {"total": total, "done": done, "pct": int(100 * done / total) if total else 0,
+            "blocked": blocked, "eta": eta, "estimating": estimating, "live": len(live)}
+
+
+def fmt_eta(seconds, estimating=False):
+    if estimating or seconds is None:
+        return "estimating"
+    if seconds < 90:
+        return "~1 min" if seconds > 0 else "done"
+    if seconds < 5400:
+        return "~%d min" % round(seconds / 60)
+    return "~%.1f h" % (seconds / 3600)
+
+
+def bar(pct, width):
+    full = max(0, min(width, round(width * pct / 100)))
+    return BAR_FULL * full + BAR_EMPTY * (width - full)
+
+
+def compact(views):
+    """The status line's form: `▓▓▓▓░░ 62% · ~25 min · ⛔1`, or '' with nothing to watch."""
+    live = [v for v in views if v["total"]]
+    if not live:
+        return ""
+    o = overall(live)
+    out = "%s %d%% · %s" % (bar(o["pct"], 6), o["pct"], fmt_eta(o["eta"], o["estimating"]) if o["live"] else "landed")
+    if o["blocked"]:
+        out += " · ⛔%d" % o["blocked"]
+    return out
+
+
+def tool_label(block):
+    """`Edit hooks/lanes.py`, `Bash pytest -q` … what a tool call did, in a few words."""
+    inp = block.get("input") or {}
+    for key in ("file_path", "path", "notebook_path"):
+        if inp.get(key):
+            return "%s %s" % (block.get("name"), str(inp[key]))
+    for key in ("command", "pattern", "query", "url", "description", "prompt"):
+        if inp.get(key):
+            return "%s %s" % (block.get("name"), " ".join(str(inp[key]).split())[:70])
+    return block.get("name") or "?"
+
+
+def transcript_candidates(r):
+    home = os.environ.get("EFFICIENCY_PROJECTS_DIR") or os.path.expanduser("~/.claude/projects")
+    wt = r.get("worktree") or ""
+    folder = os.path.join(home, re.sub(r"[^A-Za-z0-9]", "-", wt))
+    found = [r.get("transcript")] if r.get("transcript") else []
+    for sid in [r.get("session")] + list(r.get("fixers", [])):
+        if sid:
+            try:
+                found += [os.path.join(folder, n) for n in os.listdir(folder)
+                          if n.startswith(sid) and n.endswith(".jsonl")]
+            except OSError:
+                pass
+    return [p for p in found if p and os.path.isfile(p)]
+
+
+def last_action(r):
+    """The lane's last tool call (tool and file or command), read from the end of its transcript.
+
+    Measured (§ 39): the transcript is appended a row at a time, so the last
+    64 KB holds it; the file is never read whole."""
+    paths = transcript_candidates(r)
+    if not paths:
+        return ""
+    path = max(paths, key=os.path.getmtime)
+    try:
+        size = os.path.getsize(path)
+        with open(path, "rb") as fh:
+            fh.seek(max(0, size - 65536))
+            tail = fh.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return ""
+    last = ""
+    for line in tail:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        msg = row.get("message")
+        if row.get("type") == "assistant" and isinstance(msg, dict) and isinstance(msg.get("content"), list):
+            for b in msg["content"]:
+                if isinstance(b, dict) and b.get("type") == "tool_use":
+                    last = tool_label(b)
+    return last
+
+
+GLYPH = {"done": "✅ DONE", "doing": "🔄 IN PROGRESS", "waiting": "⏳ WAITING", "blocked": "⛔ BLOCKED"}
+
+
+def observed(cwd, everything=False, now=None):
+    """The lanes worth watching: open ones, and those that landed in the last two hours."""
+    now = now or time.time()
+    rows = []
+    for r in records(cwd):
+        recent = now - (r.get("closed") or 0) < 7200
+        if r.get("status") == "open" or everything or (r.get("status") == "closed" and recent):
+            rows.append(r)
+    return rows
+
+
+def render(cwd, width=100, with_actions=True, everything=False, now=None):
+    """The whole view as lines of text, and the lanes in the order the number keys address."""
+    rows = observed(cwd, everything, now)
+    views = [lane_view(cwd, r, now) for r in rows]
+    if not views:
+        return ["no lanes to watch"], []
+    o = overall(views)
+    out = ["OVERALL  %s %3d%%  %d/%d tasks · ETA %s%s"
+           % (bar(o["pct"], 30), o["pct"], o["done"], o["total"],
+              fmt_eta(o["eta"], o["estimating"]) if o["live"] else "all landed",
+              "   ⛔ %d need you" % o["blocked"] if o["blocked"] else ""), ""]
+    for n, (r, v) in enumerate(zip(rows, views), 1):
+        eta = "landed" if v["landed"] else fmt_eta(v["eta"], v["estimating"])
+        out.append("[%d] %s  %s %3d%%  %d/%d · %s%s" % (
+            n, v["name"], bar(v["pct"], 20), v["pct"], v["done"], v["total"], eta,
+            ("  · " + v["stage"]) if v["stage"] and not v["landed"] else ""))
+        if v["blocked"]:
+            out.append("      ⛔ BLOCKED  %s" % v["blocked"])
+        for t in v["tasks"]:
+            label = "%s  %s %s" % (GLYPH[t["state"]], t["id"], t["text"])
+            if t["state"] == "blocked" and t["why"]:
+                label += "  — needs you: %s" % t["why"]
+            out.append("      " + label[:width])
+            if t["state"] == "doing" and with_actions:
+                act = last_action(r)
+                if act:
+                    out.append("            ↳ %s" % act[:width - 12])
+        out.append("")
+    return out, rows
+
+
+def cmd_watch(cwd, args):
+    """`lanes.py watch`: the self-refreshing view. A number key attaches to that
+    lane (`claude attach`) and the view returns when it detaches; q quits."""
+    everything = "--all" in args
+    import select
+    import termios
+    import tty
+    saved = None
+    if "--once" not in args:
+        try:
+            fd = sys.stdin.fileno()
+            saved = termios.tcgetattr(fd)    # fails when there is no terminal to read keys from
+        except (termios.error, ValueError, OSError):
+            saved = None
+    if saved is None:
+        lines, _ = render(cwd, everything=everything)
+        print("\n".join(lines))
+        return 0
+    try:
+        while True:
+            width = max(60, shutil_columns())
+            lines, rows = render(cwd, width=width, everything=everything)
+            sys.stdout.write("\033[H\033[2J" + "\n".join(lines) +
+                             "\n  %s · q quits · refreshes every 2 s\n"
+                             % ("1-%d attach" % min(9, len(rows)) if rows else "nothing to attach to"))
+            sys.stdout.flush()
+            tty.setcbreak(fd)
+            ready, _, _ = select.select([sys.stdin], [], [], 2.0)
+            key = sys.stdin.read(1) if ready else ""
+            termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+            if key in ("q", "Q", "\x03"):
+                return 0
+            if key.isdigit() and 1 <= int(key) <= min(9, len(rows)):
+                target = rows[int(key) - 1].get("id")
+                if target:
+                    sys.stdout.write("\033[H\033[2J")
+                    subprocess.run(["claude", "attach", target])
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+
+
+def shutil_columns():
+    try:
+        return os.get_terminal_size().columns
+    except OSError:
+        return int(os.environ.get("COLUMNS", "100") or 100)
+
+
+def notify(project, title, message):
+    """A system notification, for what the developer would otherwise find out by asking.
+
+    macOS: osascript, Linux: notify-send — raised from a process with no
+    terminal, measured in § 39 (the banner itself is for a person to see).
+    Detached and never waited for, never fatal: a missing notifier costs the
+    banner, not the integration. `notify: off` in the policy, or
+    EFFICIENCY_NO_NOTIFY (what the selftests set), silences it;
+    EFFICIENCY_NOTIFIER names another command, called as `<cmd> title message`."""
+    if os.environ.get("EFFICIENCY_NO_NOTIFY"):
+        return False
+    if (policy_value(project, "notify") or "on").lower() in ("off", "false", "no"):
+        return False
+    custom = os.environ.get("EFFICIENCY_NOTIFIER")
+    if custom:
+        cmd = [custom, title, message]
+    elif sys.platform == "darwin":
+        cmd = ["osascript", "-e", "on run argv", "-e", "display notification (item 2 of argv) "
+               "with title (item 1 of argv)", "-e", "end run", title, message]
+    else:
+        cmd = ["notify-send", title, message]
+    try:
+        subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def final_report(cwd, session, mark=True):
+    """The digest of every lane `session` opened, once they have all finished; else ''.
+
+    Finished: landed, abandoned, or stopped waiting for the developer — nothing
+    is still working. It is handed to the session that opened them (by the last
+    lane, or at the session's next prompt) with the instruction to give the
+    developer one final report, and said once: every lane's record is marked."""
+    mine = [r for r in records(cwd) if session and r.get("origin") == session]
+    if not mine or any(r.get("reported") for r in mine):
+        return ""
+    rows = []
+    for r in mine:
+        v = lane_view(cwd, r)
+        if v["state"] == "working" and r.get("status") == "open":
+            return ""
+        rows.append((r, v))
+    lines = []
+    for r, v in rows:
+        if r.get("status") == "abandoned":
+            outcome = "abandoned — its work is NOT on the base"
+        elif v["landed"]:
+            first = (r.get("handoff") or "").strip().splitlines()
+            outcome = "landed on %s%s" % (r.get("base"), (" — " + first[0][:100]) if first else "")
+        else:
+            outcome = "STOPPED, needs the developer: %s" % (
+                v["blocked"] or next((t["why"] for t in v["tasks"] if t["state"] == "blocked"), "") or "see `lanes.py watch`")
+        lines.append("- %s: %s · %d/%d tasks" % (r["name"], outcome, v["done"], v["total"]))
+    text = ("[efficiency] Every lane you opened has finished. Give the developer ONE final report now, "
+            "in the Signals format (OUTCOME, PROBLEM, WARNING, YOUR CALL, NEXT STEP, only the sections "
+            "that apply) and in the dialogue language, opening with the result in one line. State of "
+            "each lane:\n%s\nA lane that stopped is a decision for the developer: put it under YOUR CALL "
+            "with your recommendation." % "\n".join(lines))
+    if mark:
+        now = time.time()
+        for r, _ in rows:
+            r["reported"] = now
+            path = r.pop("_path", None)
+            if path:
+                try:
+                    write(path, r)
+                except OSError:
+                    pass
+    return text
+
+
+def origin_name(origin):
+    """How to address the session that opened the lanes: its name in `claude agents`, or ''."""
+    a = next((a for a in agents().values() if a.get("sessionId") == origin), None) if origin else None
+    return (a or {}).get("name") or ""
+
+
+def cmd_report(cwd, args):
+    """`lanes.py report`: the final digest for this session's lanes, if they are all done."""
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    if "--sent" in args:   # the last lane delivered it: the origin's prompt need not repeat it
+        origin = (by_session(cwd, sid) or {}).get("origin") or sid
+        final_report(cwd, origin)
+        return 0
+    text = final_report(cwd, sid, mark="--peek" not in args)
+    print(text or "not yet: some lane is still working, or the report was already given")
+    return 0 if text else 1
+
+
+def progress_line(cwd, exclude=""):
+    """The status line's compact observer form for the lanes open here, or ''."""
+    try:
+        return compact([lane_view(cwd, r) for r in observed(cwd) if r.get("session") != exclude])
+    except Exception:   # the status line never fails over this
+        return ""
+
+
 # ── the two hook entry points ────────────────────────────────────────────────
 
 def git_hook(msgfile, source=""):
@@ -700,6 +1173,8 @@ def notification_hook():
         write(path, r)
     except OSError:
         pass
+    notify(cwd, "efficiency · lane %s needs you" % r["name"],
+           "waiting for you: %s" % r.get("waiting"))
     return 0
 
 
@@ -719,8 +1194,8 @@ def main(argv):
         sys.path.insert(0, HERE)
         import selftest_lanes
         return selftest_lanes.run()
-    commands = {"open": cmd_open, "status": cmd_status, "resume": cmd_resume,
-                "close": cmd_close, "integrate": cmd_integrate,
+    commands = {"open": cmd_open, "status": cmd_status, "watch": cmd_watch, "resume": cmd_resume,
+                "close": cmd_close, "integrate": cmd_integrate, "report": cmd_report,
                 "install-git-hook": cmd_install_git_hook}
     if len(argv) < 2 or argv[1] not in commands:
         print(__doc__.split("\n\n")[1], file=sys.stderr)

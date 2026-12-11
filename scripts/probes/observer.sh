@@ -85,7 +85,7 @@ PY
     ;;
 notify)
     case "$(uname -s)" in
-    Darwin) CMD=(osascript -e 'display notification "efficiency observer probe" with title "efficiency probe"') ;;
+    Darwin) CMD=(osascript -e 'on run argv' -e 'display notification (item 2 of argv) with title (item 1 of argv)' -e 'end run' "efficiency probe" "efficiency observer probe") ;;
     Linux)  command -v notify-send >/dev/null 2>&1 || { echo "VERDICT no notifier on this Linux (notify-send)"; exit 1; }
             CMD=(notify-send "efficiency probe" "efficiency observer probe") ;;
     *) echo "VERDICT no notifier known for $(uname -s)"; exit 1 ;;
