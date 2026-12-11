@@ -1,4 +1,5 @@
 #!/bin/bash
+# remeasure: usd=0.30 serial expect='marker-b: (delivered|absent)'
 # session-messaging.sh — what SendMessage / ListAgents between local sessions do across
 # worktrees, and whether a message reaches a session that is not running (§ 34).
 #

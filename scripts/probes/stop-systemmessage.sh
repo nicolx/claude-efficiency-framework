@@ -1,4 +1,5 @@
 #!/bin/bash
+# remeasure: usd=0.05 expect='hook runs: [1-9]'
 # stop-systemmessage.sh — what a Stop hook's `systemMessage` does when it does not block (§ 34).
 #
 #   bash scripts/probes/stop-systemmessage.sh

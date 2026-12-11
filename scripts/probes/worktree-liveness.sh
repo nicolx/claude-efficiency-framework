@@ -1,4 +1,5 @@
 #!/bin/bash
+# remeasure: usd=0.05 expect='RESULT: a live session shows as a process'
 # worktree-liveness.sh — can the queue tell that no session is left in a worktree? (§ 36)
 #
 #   bash scripts/probes/worktree-liveness.sh

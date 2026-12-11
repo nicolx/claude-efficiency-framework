@@ -1,4 +1,5 @@
 #!/bin/bash
+# remeasure: usd=0.25 expect='SubagentStop payloads seen: [1-9]'
 # subagent-stop.sh — what a SubagentStop hook is told when the reviewer agent finishes (§ 36)
 #
 #   bash scripts/probes/subagent-stop.sh

@@ -1835,6 +1835,7 @@ not do is keep a model that can write files from forging the record: it removes 
 (`--reviewed`), not the deliberate one — rule 3's leash is the counts, and this is a trace.
 
 Verified: 2026-12-11 · Claude Code 2.1.345 · `scripts/probes/subagent-stop.sh`
+
 ## 37. What `claude plugin eval` gives a behaviour suite, and what a session is actually told
 
 `evals/` asserts what a session does, where `check-no-human-step.py` reads phrases. It rests on the
