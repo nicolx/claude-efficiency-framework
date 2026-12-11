@@ -73,7 +73,8 @@ Done, and only this:
 work in use are the most predictable part of any task, so they are the last place to stop: no "shall
 I merge?", no "want me to release?", no command left for the developer to type. If a step is missing
 from the policy and the way to take it is obvious, take it — unless it is outward-facing, which
-stays a stop — and propose the `after:` step that would have taken it for you. Stop only for a reason on the list above.
+stays a stop — and propose the `after:` step that would have taken it for you. Stop only for a
+reason on the list above.
 
 It is **not done** — say so plainly — when any of these is true, however good the work was:
 
