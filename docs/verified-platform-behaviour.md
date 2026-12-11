@@ -1688,6 +1688,27 @@ session is a different session, and takes a run over only by editing the run fil
 
 Verified: 2026-12-10 · Claude Code 2.1.341 · `scripts/probes/session-identity.sh`
 
+## 33. Updating an installed plugin with no terminal
+
+Measured **2026-12-11** on **2.1.345** with `scripts/probes/plugin-update.sh`, stdin from
+`/dev/null` as a Bash tool call has it, on this machine's user-scope install of this plugin.
+
+| Command | Exit | `--json` result |
+|---|---|---|
+| `claude plugin marketplace update <market>` | 0 | — (re-clones the catalogue) |
+| `claude plugin update <id> --json -y`, a newer version served | 0 | `outcome: ok`, `updateOutcome: updated`, `oldVersion`, `newVersion` |
+| the same, already current | 0 | `outcome: ok`, `updateOutcome: up_to_date` |
+| an id that does not exist | 1 | `outcome: failed`, `failureCode: not_found` |
+
+So the last step of a release — the machine that cut it running it — needs no person: the
+marketplace refresh and the update run unattended, and the JSON tells the three outcomes apart.
+`-y` matters only for a marketplace-declared install command; without a TTY it is required for one.
+The update lands in the plugin cache and applies to sessions **started after it**: one already open
+keeps the version it loaded. `scripts/install-local.sh` is built on this, and the policy runs it
+after every integration.
+
+Verified: 2026-12-11 · Claude Code 2.1.345 · `scripts/probes/plugin-update.sh`
+
 ## Re-running these measurements
 
 Every numbered section ends with a `Verified:` line — date, Claude Code version, and the probe that
@@ -1719,6 +1740,7 @@ bash scripts/probes/dialogue-language.sh drift  # does an injected language line
 bash scripts/probes/keep-awake.sh procs   # claude's own caffeinate, and Bash commands as snapshot children
 bash scripts/probes/keep-awake.sh hook    # the shipped hook end to end: turn, background, release
 bash scripts/probes/session-identity.sh   # session_id across a subagent, --resume, --fork-session
+bash scripts/probes/plugin-update.sh      # plugin update with no TTY: updated, up_to_date, not_found
 bash scripts/probes/keep-awake.sh sleeps  # every "sleeping now" in the diary, paired with the Sleep that followed
 bash scripts/probes/parallel-lanes.sh lifecycle  # --bg --worktree, hooks' project dir, rm, forked resume
 bash scripts/probes/parallel-lanes.sh survive    # jobs outlive `claude stop`; their notification does not

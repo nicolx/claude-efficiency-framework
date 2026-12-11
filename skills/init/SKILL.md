@@ -49,6 +49,11 @@ yourself:
   and a couple of representative modules. Where the codebase consistently does
   something one way, that consistency is a default worth declaring — it is a
   question you will otherwise be asked mid-run.
+- **What "delivered" means here.** How finished work reaches the place it is used:
+  the deploy command, a release script, a package publish, an install on this
+  machine. These become `after: when: integrate` steps, so a session that
+  integrates its work also delivers it, with nobody asked and nothing left to
+  type. Propose them; a step the developer declares here is approved for good.
 - **The irreversible levers.** Deploy and rollback scripts, anything that writes
   to production, destructive data commands. These are **not** `deny` candidates
   by default — see *What a deny is for* below. Note which of them a project
@@ -87,6 +92,8 @@ Show the developer, compactly:
   gets asked are not decisions, they are defaults nobody wrote down — and they
   are also what a developer would never sit down and write unprompted. Propose
   them from what the code already does, concretely enough to act on
+- the `after:` steps that deliver integrated work, from *What "delivered" means
+  here*
 - the `deny` rules, if any survived *What a deny is for* — usually none — and
   the outward-facing commands you found and left to the permission mode
 - the spend ceiling: `task_usd` stays at its shipped value until a run has been

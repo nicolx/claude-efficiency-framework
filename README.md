@@ -19,9 +19,15 @@ Six things interrupt a session. Only one of them is genuinely yours:
 | "Shall I proceed?" halfway through an approved list | no | the autonomy charter |
 | The turn simply ending after a task | no | the autopilot `Stop` hook |
 | The model stuck on an ambiguity | **almost never** — it is an undeclared default | the declared defaults |
-| An irreversible or outward-facing action | **yes** | kept, and reinforced |
+| An irreversible or outward-facing action nobody declared | **yes** | kept, and reinforced |
+| "Merge it? Release it? Update it?" once the work is done | no | delivery: the queue and `after:` steps |
 | A red gate | no | repair, with a retry budget |
 | The Mac going to sleep mid-task | no | the keep-awake hook (macOS) |
+
+The principle behind every row: **remove each barrier that slows a task down on its way to done**,
+where done means landed — merged, released, deployed, installed — not committed. A confirmation or a
+command left for the developer is a cost paid on every task; a stop is kept only where it buys a
+decision nobody else could take.
 
 The fourth row is the largest and the least obvious. Most questions you get asked are not decisions,
 they are defaults nobody ever wrote down: *extend the existing type or add a parallel one? unit or

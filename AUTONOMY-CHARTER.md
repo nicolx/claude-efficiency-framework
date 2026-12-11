@@ -65,7 +65,15 @@ Done, and only this:
 
 - **every acceptance criterion is observably met** — you checked it, not you believe it;
 - **the gate is green, and you ran it**;
+- **the work has landed where it is used** — integrated, pushed, and through every step the policy
+  declares `after:` it: a deploy, a release, an install on this machine;
 - **nothing remains that you intended to do.**
+
+**Delivering is part of the task, not a question about it.** The steps between committed work and
+work in use are the most predictable part of any task, so they are the last place to stop: no "shall
+I merge?", no "want me to release?", no command left for the developer to type. If a step is missing
+from the policy and the way to take it is obvious, take it — unless it is outward-facing, which
+stays a stop — and propose the `after:` step that would have taken it for you. Stop only for a reason on the list above.
 
 It is **not done** — say so plainly — when any of these is true, however good the work was:
 
@@ -75,7 +83,7 @@ It is **not done** — say so plainly — when any of these is true, however goo
   work are the unreliable part. Running it costs seconds; deciding it was unnecessary is the thing
   being checked;
 - something is left deliberately red, failing, or unfinished;
-- you left anything "for later" or "for you";
+- you left anything "for later" or "for you" — a merge, a release, an update to run;
 - you found a problem and did not fix it;
 - you changed what you were asked to deliver.
 

@@ -21,6 +21,7 @@ skills, agents, its Python hooks and the status line they deploy — no applicat
 | `docs/verified-platform-behaviour.md` | this repo | The measured facts the design rests on. |
 | `scripts/probes/` | this repo | How to measure them again. |
 | `scripts/release.sh` | this repo | The only supported way to cut a release. Rule 6's second half. |
+| `scripts/install-local.sh` | this repo | Brings this machine's installed plugin up to the release just cut. |
 | `CLAUDE.md` | this repo | This file. It never travels into a consumer session. |
 
 ## Rules
@@ -85,8 +86,9 @@ bash scripts/release.sh          # gate, changelog, tag, push, then verify the r
 
 Nobody runs it by hand any more. `.efficiency/policy.md` declares it `after: when: integrate` with
 `--if-bumped`, so integrating a branch that bumps `VERSION` releases it, and any other integration
-leaves it a no-op. Deliver a release the way you deliver any work: `python3 .efficiency/lanes.py
-integrate --wait` from your worktree.
+leaves it a no-op. The next step, `scripts/install-local.sh`, updates the plugin installed on this
+machine, because a release this machine does not run is not finished. Deliver a release the way you
+deliver any work: `python3 .efficiency/lanes.py integrate --wait` from your worktree.
 
 The tag it cuts points at a **distribution commit**, made by `scripts/lib/distribution.py`: the files
 a consumer installs and nothing else, as a child of HEAD. That file is where "what is distributed"

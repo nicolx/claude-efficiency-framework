@@ -8,12 +8,17 @@ queue:
   # such as the release tag in flight); integration accepts that, not a failure.
   queue_gate: "bash scripts/qa.sh; test $? -eq 0 -o $? -eq 2"
 
-# Integrating a branch that bumps VERSION releases it: tag, push, verify on
-# origin. Any other integration is a no-op for this step. CLAUDE.md rule 6.
+# What "delivered" means here. Integrating a branch that bumps VERSION releases
+# it — tag, push, verify on origin (CLAUDE.md rule 6) — and then brings the
+# plugin installed on this machine up to it. Any other integration is a no-op
+# for both steps.
 after:
   - when: integrate
     run: "bash scripts/release.sh --if-bumped"
     label: release
+  - when: integrate
+    run: "bash scripts/install-local.sh"
+    label: install
 
 budget:
   continuations: 40

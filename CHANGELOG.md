@@ -15,6 +15,35 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.35.0] — 2026-12-11
+
+### Changed — done means landed, as a rule of the framework
+
+The developer, on 0.34.0: delivering finished work without asking is one of the framework's own
+principles — remove every barrier that slows a task on its way to done — and belongs in the plugin,
+not in one session's memory. Their example was this very release: it was cut, tagged and pushed,
+and the machine that cut it still ran the previous version.
+
+- **Charter:** *done* now includes **the work has landed where it is used** — integrated, pushed,
+  and through every `after:` step the policy declares: a deploy, a release, an install on this
+  machine. Delivering is part of the task, not a question about it; a merge, a release or an update
+  left for the developer makes the work **not done**. A delivery step missing from the policy and
+  obvious to take is taken, and the missing `after:` step is proposed.
+- **`/efficiency:init`** looks for what "delivered" means in the project — deploy, release, publish,
+  local install — and proposes it as `after: when: integrate` steps, declared once and approved for
+  good.
+- **README:** the principle stated above the interruption table, and the row it adds.
+
+### Added — this repo installs what it releases
+
+- `scripts/install-local.sh`, the next `after: when: integrate` step after `release.sh`: it brings
+  the plugin installed on this machine up to `VERSION` through `claude plugin update`, and is a
+  no-op where `claude` or the plugin is absent or already current. Sessions already open keep the
+  version they loaded until they restart.
+- Measured first: the update runs with no terminal, and its `--json` result tells `updated`,
+  `up_to_date` and `not_found` apart (`docs/verified-platform-behaviour.md` § 33,
+  `scripts/probes/plugin-update.sh`).
+
 ## [0.34.0] — 2026-12-10
 
 ### Changed — finished work is delivered by the agent, end to end
