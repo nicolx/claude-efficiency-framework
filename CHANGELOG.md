@@ -15,6 +15,8 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.36.0] — 2026-12-11
+
 ### Changed — `/efficiency:init` carries the framework's upgrades and reads the project
 
 - **Policy migration** (`G-POLICY-MIGRATION`): a re-run checks an existing policy against a table of
