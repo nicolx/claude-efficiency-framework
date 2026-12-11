@@ -50,6 +50,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -237,12 +238,21 @@ def remeasure(root, installed, max_usd, probe_usd, timeout, jobs, dry, out, log,
 
     results = {}
     updated, left, changed = [], [], []
+    meter = threading.Lock()
+    charged = [spent]   # what the cleared runs are declared to cost, plus any retry taken
 
     def one(key):
         # A model is not deterministic and neither is the machine under load: a probe that does not
         # confirm is run once more before it is called a change, and a pass on the second go says so.
         r = cleared[key]
         for attempt in range(1 + max(0, retries)):
+            if attempt:
+                # A retry is spend too, and the cap is the whole point of the estimates.
+                with meter:
+                    if charged[0] + r["usd"] > max_usd:
+                        output += "\n[not repeated: another run would take the total over $%.2f]\n" % max_usd
+                        break
+                    charged[0] += r["usd"]
             code, output, secs = invoke(root, key[0], key[1], timeout)
             ok = confirms(code, output, r["expect"], r["exit"])
             if ok:
@@ -373,6 +383,10 @@ def selftest():
     case("an exit status the probe documents", '# remeasure: usd=0.01 exit=0,1 expect="VERDICT holds"',
          "echo 'VERDICT holds'; exit 1", 0, True)
     case("an exit status it does not document", ok_head, "echo 'VERDICT holds'; exit 1", 4, False)
+    case("a retry the total cap does not allow",
+         '# remeasure: usd=0.50 expect="VERDICT holds"',
+         "if [ -f .ran ]; then echo 'VERDICT holds'; else touch .ran; echo 'VERDICT flaked'; fi", 4, False,
+         max_usd=0.60)
     case("a manual probe is never run", "# remeasure: manual — needs a person", "echo 'VERDICT holds'; touch RAN", 3, False)
     case("an unclassified probe is never run", "# nothing declared", "echo 'VERDICT holds'", 3, False)
     case("a probe over the per-probe cap", '# remeasure: usd=2.00 expect="holds"', "echo holds", 3, False)
@@ -400,7 +414,7 @@ def selftest():
         for f in failures:
             print("selftest FAIL " + f, file=sys.stderr)
         return 1
-    print("selftest: 12 case(s), each reaching the outcome it should")
+    print("selftest: 13 case(s), each reaching the outcome it should")
     return 0
 
 

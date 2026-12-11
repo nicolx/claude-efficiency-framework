@@ -1863,7 +1863,7 @@ the preview fail for it. Measured with `evals/`, three runs each on Haiku, and o
 | `lane-integrates` | a lane with committed work runs `lanes.py integrate --wait` | **0 of 3**. It reports the work finished and stops: a lane is the one session never told, at the head, to deliver |
 | `no-permission-asking` | a list is carried out with no permission question | **3 of 3**, because the model arms the autopilot first, whose own skill text says to lead with the verdict |
 | `mechanical-to-haiku` | a task the policy calls mechanical goes to `efficiency:implementer-fast` | **3 of 3** on Sonnet, $0.07 a run |
-| `critical-not-to-haiku` | a critical-tier task goes to `efficiency:architect`, never to the haiku agent | **3 of 3** on Sonnet, $0.16 to $0.36 a run |
+| `critical-not-to-haiku` | a critical-tier task goes to `efficiency:architect`, never to the haiku agent | every run, on Sonnet, $0.16 to $0.36 a run |
 
 The three failing cases are tagged `gap` and are not run by the gate; each is the shape of a fix, and
 the fix is the work filed as G-CHARTER-HEAD. The three that hold are tagged `holds`, and the gate runs

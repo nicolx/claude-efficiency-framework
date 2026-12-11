@@ -137,7 +137,7 @@ while this section has content, so it can never again describe work consumers al
   A probe that ran and did not confirm leaves the line alone and exits 4: a finding, not a retry.
   A probe that does not confirm is repeated once before it counts as a change, and a confirmed alias
   mapping is recorded in `hooks/lib/model-costs.json` (`resolved`), which the gate held to the
-  installed version. Twelve selftest cases. 29 of 33 sections moved to 2.1.345 in one unattended
+  installed version. Thirteen selftest cases. 29 of 33 sections moved to 2.1.345 in one unattended
   pass; the four left are `manual` or cost dollars (G-REMEASURE-REST). A new probe without a
   `# remeasure:` line fails the gate.
 - `scripts/probes/plugin-eval.sh` and § 37 of `docs/verified-platform-behaviour.md`: what the eval
