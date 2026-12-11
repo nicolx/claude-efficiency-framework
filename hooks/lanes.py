@@ -1071,8 +1071,9 @@ def final_report(cwd, session, mark=True):
     is still working. It is handed to the session that opened them (by the last
     lane, or at the session's next prompt) with the instruction to give the
     developer one final report, and said once: every lane's record is marked."""
-    mine = [r for r in records(cwd) if session and r.get("origin") == session]
-    if not mine or any(r.get("reported") for r in mine):
+    # Lanes already reported belong to an earlier batch; a later batch gets its own report.
+    mine = [r for r in records(cwd) if session and r.get("origin") == session and not r.get("reported")]
+    if not mine:
         return ""
     rows = []
     for r in mine:

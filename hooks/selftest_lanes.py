@@ -389,6 +389,11 @@ def case_final_report_once_when_every_lane_finished():
           and "Signals" in out and "OUTCOME" in out and "3/3 tasks" in out, out)
     code, out = r.lanes("report", sid="ORIGIN-1")
     check("report: said once — the second ask has nothing to give", code != 0, out)
+    r.open_lane("gamma")
+    land(r, "gamma")
+    code, out = r.lanes("report", sid="ORIGIN-1")
+    check("report: a second batch from the same session gets its own report, without repeating the first",
+          code == 0 and "gamma: landed" in out and "alpha" not in out, out)
     r.done()
 
 
