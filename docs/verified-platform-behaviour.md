@@ -1872,6 +1872,52 @@ them when a branch changes what a session is told or does.
 
 Verified: 2026-12-11 · Claude Code 2.1.345 · `scripts/probes/plugin-eval.sh`
 
+## 38. Why spend could not be measured in a `--bg` lane
+
+Two lanes ended `BLOCKED` with "spend could not be measured" although their work was fine (G-SPEND-
+UNMEASURED). `scripts/probes/spend-bg.sh` starts a throwaway `claude --bg --worktree` lane of this
+repository with a `Stop` hook that records every payload's `transcript_path`, whether it exists, and
+what `hooks/lib/spend.py` makes of it (about fifteen cents of Haiku):
+
+| Fact | Result |
+|---|---|
+| A `--bg` lane's own `Stop` payload names a transcript that exists, and `spend.py` reads it | **yes**, in the lane's folder, under `~/.claude/projects/<folder>/<session>.jsonl` |
+| So does a forked resume of it (how the queue starts a fixer) | **yes**, with its own new session id and file |
+| `spend.py` reads every lane transcript already on this machine | **yes**: 50 of 50 (a one-off scan on 2026-12-11, not re-derived by the probe), so the cause is not in the reader |
+| A nested `claude -p --no-session-persistence` started from a lane's Bash tool in the lane's folder fires the lane's `Stop` hook, with the lane's `CLAUDE_PROJECT_DIR` | **yes**, and its payload names a `transcript_path` that is **never written** |
+| The same nested session started from another directory shares the lane's run | **no**: `CLAUDE_PROJECT_DIR` follows its own cwd, so it finds no run file (seen once in an earlier run of the probe, since narrowed to the lane's folder) |
+
+The cause: a lane arms its run with a shell heredoc, which no `PostToolUse` claim sees, and runs a
+probe, an eval suite or a test in the same turn. The first session to end a turn on an unowned run
+became its owner. When that was the nested one, its transcript did not exist, spend was
+unmeasurable, and the fail-closed guard stopped the run. The guard was right about what it saw and
+wrong about whom it was looking at. `autopilot-stop.py` now leaves a run unowned when the session
+asking to take it names a transcript that is not on disk; an owner with an unreadable transcript
+still stops the run.
+
+Not closed by this: a nested session in the lane's folder that **does** persist its transcript still
+claims an unowned run first, and the lane's own turns are then treated as a bystander's. Claiming on
+a shell-written run file needs the `PostToolUse` matcher to include `Bash`, a change to
+`hooks/hooks.json` filed as `G-RUN-CLAIM-BASH`.
+
+Verified: 2026-12-11 · Claude Code 2.1.345 · `scripts/probes/spend-bg.sh`
+
+## 39. What an observer of background lanes can rely on
+
+The observer (G-OBSERVER) watches lanes from outside them, so what it reads has to be stable.
+`scripts/probes/observer.sh` measured it on a throwaway `--bg` lane (`transcript`, five cents of
+Haiku) and on this machine's notifier (`notify`, nothing):
+
+| Question | Result |
+|---|---|
+| Where is a `--bg` lane's transcript? | `~/.claude/projects/<cwd with every non-alphanumeric as a dash>/<sessionId>.jsonl`, both fields from `claude agents --json --all` (`cwd`, `sessionId`). No other lookup is needed |
+| Can it be read while the lane works? | **yes**: appended a row at a time, so the last 64 KB holds the last tool call. The lane's last action (`Bash sleep 25`) was read while its status was `busy` |
+| Does the status line render more than one line? | **yes, all of them**: § 12 measured five, so the observer's compact form can be one line of a block |
+| Can a script raise a desktop notification with no terminal? | **yes** on macOS: `osascript -e 'display notification …'` exits 0 from a process with no stdin and its own session. Whether the banner is drawn cannot be asserted headlessly; the probe shows one for a person to see. Linux uses `notify-send`, which was not present here and so is **not** measured |
+| `claude attach <id\|name>` | by its help text: opens the background session in this terminal, ← returns to the agent view, ctrl+z drops to the shell. It is interactive, so it was **not** run: the `watch` key that calls it is tested only up to the command it would start |
+
+Verified: 2026-12-11 · Claude Code 2.1.345 · `scripts/probes/observer.sh`
+
 ## Re-running these measurements
 
 Every numbered section ends with a `Verified:` line — date, Claude Code version, and the probe that
@@ -1927,6 +1973,9 @@ bash scripts/probes/worktree-liveness.sh        # a live session is a process wi
 bash scripts/probes/subagent-stop.sh           # SubagentStop for efficiency:reviewer: agent_type, last_assistant_message, cwd (a few cents of Opus)
 bash scripts/probes/plugin-eval.sh                # what the eval runner gives a suite, and what a session is told
 bash scripts/probes/parallel-lanes.sh forkbg     # --bg --resume --fork-session from a lane's worktree: context, new id, same folder
+bash scripts/probes/observer.sh transcript      # a running lane's transcript path, and its last action read from the tail
+bash scripts/probes/observer.sh notify          # a desktop notification with no terminal (a person must see the banner)
+bash scripts/probes/spend-bg.sh                  # a lane's Stop payload and spend.py; a nested claude -p's transcript_path that never exists
 ```
 
 The probes print verdicts rather than raw numbers to interpret. `stop-cap.sh` says loudly when the hook

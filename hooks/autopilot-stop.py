@@ -501,6 +501,22 @@ def run_owner(priv, fp):
     return owner["session"]
 
 
+def claimable(payload):
+    """May this session become the owner of a run nobody owns yet?
+
+    Not one whose transcript is named but absent. A nested `claude -p` — a
+    probe, an eval suite — started in the lane's own folder shares its
+    CLAUDE_PROJECT_DIR, and with --no-session-persistence its Stop payload
+    names a transcript that is never written (§ 38). Taking the run first, it
+    was measured for spend, found unmeasurable, and the fail-closed guard
+    stopped a lane whose own work was fine (G-SPEND-UNMEASURED). Standing aside
+    costs nothing: the lane's own first Stop claims the run. A payload with no
+    transcript_path at all is not this case and is judged as before.
+    """
+    transcript = payload.get("transcript_path")
+    return not transcript or os.path.exists(transcript)
+
+
 def bystander(priv, fp, session):
     """Is `session` a different session than the one that owns this run?"""
     owner = run_owner(priv, fp)
@@ -1212,6 +1228,8 @@ def main():
     # run is worth a line; a finished or stopped one is nobody's business here.
     # A payload without a session_id is judged as before 0.34: driven.
     session = payload.get("session_id") or ""
+    if session and not run_owner(priv, now) and not claimable(payload):
+        allow_silently()
     if bystander(priv, now, session):
         if run.get("status").upper() == "ACTIVE" and not priv.get("blocked"):
             allow_with_note("efficiency autopilot: the run in %s belongs to another session "

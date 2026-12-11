@@ -171,6 +171,16 @@ while this section has content, so it can never again describe work consumers al
   (`done`, now carrying the `tip` it merged) is the evidence the work is on the base, so an
   integrated lane stops being listed as `not running` for ever.
 
+### Fixed — a lane's run is not stopped for spend it could not measure (G-SPEND-UNMEASURED)
+
+- A nested `claude -p --no-session-persistence` (a probe, an eval suite) started in a lane's folder
+  ends turns with a `transcript_path` that is never written. When it ended one before the lane did,
+  it took ownership of the lane's run, spend was unmeasurable, and the fail-closed guard stopped
+  the run (`BLOCKED`) over work that was fine. `autopilot-stop.py` now leaves an unowned run alone
+  for a session whose named transcript is not on disk; an owner that cannot be measured still stops
+  the run. Measured in § 38 (`scripts/probes/spend-bg.sh`), with a selftest case that fails without
+  the fix.
+
 ## [0.35.0] — 2026-12-11
 
 ### Changed — done means landed, as a rule of the framework

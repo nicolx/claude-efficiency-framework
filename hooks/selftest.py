@@ -298,15 +298,15 @@ class Project:
                     "message": {"model": model, "usage": usage},
                 }) + "\n")
 
-    def invoke(self, extra_env=None, session="selftest"):
+    def invoke(self, extra_env=None, session="selftest", transcript=None):
         payload = {
             "session_id": session,
             "cwd": self.dir,
             "hook_event_name": "Stop",
             "stop_hook_active": False,
         }
-        if self.transcript:
-            payload["transcript_path"] = self.transcript
+        if transcript or self.transcript:
+            payload["transcript_path"] = transcript or self.transcript
         env = dict(os.environ, CLAUDE_PROJECT_DIR=self.dir,
                    PATH=self.bin + os.pathsep + os.environ.get("PATH", ""))
         env.pop("EFFICIENCY_SUPERVISOR", None)
@@ -712,7 +712,7 @@ def _():
 
 @case("spend unmeasurable: FAILS CLOSED rather than continuing blind")
 def _():
-    p = Project(tasks="- [ ] T1 open").seed_private(spend_max=1000)
+    p = _owned_by(Project(tasks="- [ ] T1 open").seed_private(spend_max=1000), "selftest")
     p.transcript = os.path.join(p.dir, "does-not-exist.jsonl")
     code, out = p.invoke()
     st = p.state()
@@ -3170,7 +3170,7 @@ def _():
     # a session in which nothing works. So an unmeasurable transcript permits
     # here — and the case directly above, on the same project, shows the Stop
     # hook still stopping the run at the boundary. Nothing is enforced less.
-    p = Project(tasks="- [ ] T1 open").seed_private(spend_max=1000)
+    p = _owned_by(Project(tasks="- [ ] T1 open").seed_private(spend_max=1000), "selftest")
     p.transcript = os.path.join(p.dir, "does-not-exist.jsonl")
     code, out = p.invoke_pretool()
     permitted = code == 0 and out == {}
@@ -3340,6 +3340,29 @@ def _():
     code, out = p.invoke(session="bystander")
     check("another session's run: stopped or finished, the bystander hears nothing",
           code == 0 and out == {}, "out=%s" % out)
+    return p
+
+
+@case("a nested session with no transcript on disk cannot take an unowned run")
+def _():
+    # G-SPEND-UNMEASURED (§ 38): a lane arms its run with a shell heredoc (no
+    # PostToolUse claim) and runs a probe or an eval suite in the same turn. A
+    # nested `claude -p --no-session-persistence` in the lane's folder shares
+    # CLAUDE_PROJECT_DIR and ends a turn first, with a transcript_path that is
+    # never written. It used to own the run, be measured, and stop it.
+    p = Project(tasks="- [ ] T1 open").seed_private(spend_max=1_000_000)
+    gone = os.path.join(p.dir, "nested", "no-such-transcript.jsonl")
+    code, out = p.invoke(session="nested-1", transcript=gone)
+    st = p.state()
+    owner = (p.private().get("owner") or {}).get("session")
+    check("a nested session with no transcript on disk cannot take an unowned run",
+          st["status"] == "ACTIVE" and out == {} and owner != "nested-1",
+          "status=%s out=%s owner=%s" % (st["status"], out, owner))
+    p.write_transcript([])
+    code2, out2 = p.invoke(session="lane")
+    check("…and the lane's own first Stop still claims and drives it",
+          (p.private().get("owner") or {}).get("session") == "lane"
+          and out2.get("decision") == "block", "out=%s owner=%s" % (out2, p.private().get("owner")))
     return p
 
 
