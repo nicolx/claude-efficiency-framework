@@ -15,6 +15,16 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+### Added — what the framework is for, written down
+
+- `GOALS.md`: the mission, the priority order for conflicts (no undeclared irreversible harm, then
+  the work lands, then the developer's attention, then tokens, then time), the six principles with
+  what serves each and what a regression looks like, the adjacent goals, the means that are not
+  goals, and the non-goals. `CLAUDE.md` sends every session there first.
+- `scripts/lib/check-no-human-step.py`, in the gate: fails when a shipped file tells the model a
+  person must run, approve or open a terminal before work lands. Its selftest holds the phrases that
+  0.29–0.33 shipped.
+
 ## [0.35.0] — 2026-12-11
 
 ### Changed — done means landed, as a rule of the framework

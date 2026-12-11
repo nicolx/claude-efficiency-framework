@@ -295,6 +295,25 @@ else
     skip "load-bearing paths" "python3 not found"
 fi
 
+# ── 5b. delivery never waits on a person ────────────────────────────────────
+# GOALS.md: every other check proves a guard stops something; this one proves
+# that no shipped file hands the last step of a task to the developer.
+section "no human step"
+if command -v python3 >/dev/null 2>&1; then
+    if out=$(python3 scripts/lib/check-no-human-step.py --selftest 2>&1); then
+        ok "$out"
+    else
+        bad "$out"
+    fi
+    if out=$(python3 scripts/lib/check-no-human-step.py "$ROOT" 2>&1); then
+        ok "$out"
+    else
+        bad "$out"
+    fi
+else
+    skip "no human step" "python3 not found"
+fi
+
 # ── 6. VERSION, the manifest and the changelog agree ────────────────────────
 # A consumer pins this plugin by ref, so a shipped change they cannot see in the
 # changelog is a change to their sessions made behind their back.

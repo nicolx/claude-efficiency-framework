@@ -5,6 +5,11 @@ Instructions for Claude Code when the task is **developing this plugin**, not us
 If you are in a project that has *adopted* the framework, this file is not what applies: read
 `.efficiency/policy.md` for the policy and let the `SessionStart` hook supply the charter.
 
+**Read `GOALS.md` first.** It says what the framework is for and which goal wins when two conflict.
+The rules below say how to work; they serve those goals and never justify a stop of their own. When
+a rule here seems to require a person at a terminal or a confirmation before work lands, the design
+is wrong, not the goal.
+
 ## What this repo is
 
 A Claude Code **plugin**, distributed through its own marketplace manifest. It ships documents,
@@ -22,6 +27,7 @@ skills, agents, its Python hooks and the status line they deploy — no applicat
 | `scripts/probes/` | this repo | How to measure them again. |
 | `scripts/release.sh` | this repo | The only supported way to cut a release. Rule 6's second half. |
 | `scripts/install-local.sh` | this repo | Brings this machine's installed plugin up to the release just cut. |
+| `GOALS.md` | this repo | The mission, the priority order, the principles and how a regression on each shows. |
 | `CLAUDE.md` | this repo | This file. It never travels into a consumer session. |
 
 ## Rules
@@ -132,6 +138,10 @@ bash scripts/qa.sh
 
 Green before every commit. It exits **2** for "passed what could run" rather than 0, because a check
 that did not run looks exactly like a check that passed.
+
+A review of a change to this repo asks one question beyond the task's criteria: **does it add a
+stop, a confirmation or a command for the developer — and if so, which decision of theirs alone
+does it protect?** No answer means the change is a regression on `GOALS.md`, however good it is.
 
 ## Conventions
 
