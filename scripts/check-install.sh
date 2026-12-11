@@ -199,7 +199,7 @@ if git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1; then
             note "$f is not gitignored — the plugin's hooks write it; it is not project work"
         fi
     done
-    for f in .efficiency/policy.md .efficiency/backlog.md; do
+    for f in .efficiency/policy.md; do
         if [ ! -e "$ROOT/$f" ]; then
             note "$f does not exist yet"
         elif git -C "$ROOT" ls-files --error-unmatch "$f" >/dev/null 2>&1; then
@@ -208,6 +208,8 @@ if git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1; then
             note "$f is not committed — it is meant to be shared"
         fi
     done
+    # The backlog is no longer a tracked file: it lives in the git directory, shared by every
+    # worktree. A tracked one from an older adoption is still read, so it is not a defect.
 else
     note "not a git repository, so ignore rules were not checked"
 fi

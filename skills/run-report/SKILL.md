@@ -97,9 +97,14 @@ behind it. If DONE, say the gate was green and every task closed.
 
 **What needs a human**, as a short list of actual decisions, not a summary.
 
+**Mark the log as read.** Once the decisions are in front of the developer, append one line to the
+run's `## Log`: `- reviewed by run-report, <timestamp>`. The `Stop` hook counts decisions after the
+last such line and reminds the developer of the unreviewed ones in one line under the reply; this
+line is what silences it, and the next decision brings it back.
+
 **Findings go to the backlog, not into the next run.** Anything the run noticed
-that was not the work belongs in `.efficiency/backlog.md`, one line with its
-`found while:` clause. Say how many you filed; do not propose starting on them.
+that was not the work belongs in the project's shared backlog (`/efficiency:backlog`), one line
+with its `found while:` clause. Say how many you filed; do not propose starting on them.
 
 **Keep deliverables, open items and findings apart.** A finding is not a
 deliverable: three problems found and one fixed is *one fixed, two open*, never

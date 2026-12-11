@@ -45,6 +45,26 @@ while this section has content, so it can never again describe work consumers al
 - `scripts/lib/check-charter-budget.py` fails the gate when `AUTONOMY-CHARTER.md` passes 18000
   bytes; its selftest proves an oversized charter is refused. The charter, injected into every
   session, was trimmed from 18.7 KB to 17.4 KB, with the new sources rule added, and no rule removed.
+### Added — one backlog per project, shared by every worktree (G-BACKLOG-ISOLATION)
+
+- The backlog lives in the git common directory (`.git/efficiency/backlog.md`): the same file from the
+  main checkout and from every worktree, in no tracked tree. Filing no longer dirties a checkout
+  (which paused the integration queue) and no longer waits for a branch to merge to be seen. The
+  session-start announcement and the status line read it, plus a tracked `.efficiency/backlog.md`
+  from an older adoption, so nothing already filed is hidden. A project with no git directory keeps
+  the old path.
+- Handing a finding to another session: `/efficiency:backlog` says to message a listed session and
+  to file in the other project's shared backlog otherwise. Measured first, § 34 of
+  `docs/verified-platform-behaviour.md`: `ListAgents` is machine-wide and a finished session is woken
+  by `SendMessage`.
+
+### Added — a one-line reminder of decisions taken without you (G-AWAY-DIGEST)
+
+- When a run has ended and its log holds decisions not yet reviewed, the `Stop` hook prints one
+  `systemMessage` under the reply — «🧭 N decisions taken without you, not yet reviewed ·
+  /efficiency:run-report to review them» — once per new decision, with no tokens to the model.
+  `/efficiency:run-report` appends a `reviewed` line to the log, which silences it until the next
+  decision. Measured first (§ 34): a `systemMessage` without a `decision` wakes nothing.
 
 ### Fixed
 

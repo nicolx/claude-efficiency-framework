@@ -5,13 +5,30 @@ description: File something for a later session, or review what is already filed
 
 # backlog
 
-`.efficiency/backlog.md` holds work found while doing something else. Every entry
+The project's backlog holds work found while doing something else. Every entry
 is for a **fresh session**, which is the entire reason it is written down instead
 of acted on.
 
+## Where it lives
+
+One file per project, shared by every worktree and session of it, in no tracked tree:
+
+```bash
+B="$(git rev-parse --path-format=absolute --git-common-dir)/efficiency/backlog.md"
+```
+
+It is the same file from the main checkout and from any worktree, so an entry is visible the moment
+it is written and filing one never dirties a checkout (a tracked backlog did both wrong: filed from
+the main checkout it paused the integration queue; filed from a worktree it stayed invisible until
+that branch merged). If it does not exist, create it with `# Backlog`, `## Open` and `## Closed`.
+
+A project adopted before this may still track `.efficiency/backlog.md`. It is read too, so
+nothing filed there is hidden: close an entry in the file that holds it, and file new ones in `$B`.
+Not a git project: `.efficiency/backlog.md`.
+
 ## Filing something
 
-One line, appended under `## Open`:
+One line, appended under `## Open` of that file:
 
 ```text
 - [ ] 2026-10-10 · <what, in one line> · found while: <what you were doing>
@@ -39,6 +56,20 @@ give it back.
 The third row is the one that feels wrong to obey, and it is the one that matters:
 a clear, real improvement spotted mid-task is exactly the thing that quietly
 doubles a diff nobody agreed to.
+
+## Handing something to another session or project
+
+A finding that belongs to a session already running — another worktree, or another project on
+this machine — can be handed over live (measured, § 34 of `docs/verified-platform-behaviour.md`):
+
+1. `ListAgents` shows every session on the machine by name; find the one that works on the target.
+2. Listed, even idle: `SendMessage` to it, first line a self-contained sentence. It is delivered
+   and an idle session is woken by it.
+3. Not listed, or the send is refused: file it in the **target project's** shared backlog
+   (`<its repository>/.git/efficiency/backlog.md`), with `found while:` naming this project.
+   The next session there is told at start.
+
+Never both: a message that was delivered is not also filed.
 
 ## Reviewing
 

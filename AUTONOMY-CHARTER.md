@@ -187,7 +187,9 @@ Three cases, and only the first two belong to this session:
 
 ### Writing it down instead
 
-Append one line to `.efficiency/backlog.md`, under `## Open`:
+Append one line under `## Open` of the project's shared backlog — the same file from every
+worktree, `$(git rev-parse --path-format=absolute --git-common-dir)/efficiency/backlog.md`
+(`/efficiency:backlog` has the details):
 
 ```text
 - [ ] 2026-10-10 · <what, in one line> · found while: <what you were doing>

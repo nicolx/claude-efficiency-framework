@@ -177,6 +177,62 @@ def block(reason):
     sys.exit(0)
 
 
+# ── the away digest ──────────────────────────────────────────────────────────
+# Decisions taken without the developer live in the run log (charter: "the log is the
+# deal"). When a run has ended and some are not yet reviewed, say so in one line the
+# model never sees: a `systemMessage` with no `decision` ends the turn as usual and
+# wakes nothing (§ 34). `/efficiency:run-report` closes the loop by appending a
+# `reviewed` line to the log, so nothing here needs the model to touch the hook's state.
+
+# Log lines that record how a run was set up, not a choice made for the developer.
+MECHANICAL_LOG = ("armed", "mode", "resumed", "run approved")
+
+
+def unreviewed_decisions(run):
+    """Log lines after the last `reviewed` one, without the mechanical ones."""
+    count = 0
+    in_log = False
+    for line in run.body.split("\n"):
+        if re.match(r"^#{1,6}\s+log\s*$", line.strip(), re.I):
+            in_log = True
+            continue
+        if line.startswith("#"):
+            in_log = False
+        if not in_log or not line.lstrip().startswith(("- ", "* ")):
+            continue
+        text = line.lstrip()[2:].strip().lower()
+        if text.startswith("reviewed"):
+            count = 0
+        elif not text.startswith(MECHANICAL_LOG):
+            count += 1
+    return count
+
+
+def digest_note(run, priv):
+    """The one-line reminder, once per new decision, or None. Never raises."""
+    try:
+        n = unreviewed_decisions(run)
+        shown = priv.get_int("digest_shown")
+        if n == shown:
+            return None
+        priv.set("digest_shown", n)
+        priv.save()
+        if n < shown or n == 0:
+            return None
+        return ("\U0001F9ED %d decision%s taken without you, not yet reviewed \u00b7 "
+                "/efficiency:run-report to review %s" % (n, "" if n == 1 else "s",
+                                                         "it" if n == 1 else "them"))
+    except Exception:
+        return None
+
+
+def finish_quietly(run, priv):
+    note = digest_note(run, priv)
+    if note:
+        allow_with_note(note)
+    allow_silently()
+
+
 # ── the run file ─────────────────────────────────────────────────────────────
 
 def unquote(value):
@@ -324,7 +380,9 @@ class Private:
             "checkpoints", "supervisor_window_micro", "supervisor_spend_micro",
             "continuations_tranche",
             # the session the run belongs to — see "whose run it is"
-            "owner")
+            "owner",
+            # the away digest: how many unreviewed decisions were already announced
+            "digest_shown")
 
     def __init__(self, path):
         self.path = path
@@ -1159,7 +1217,8 @@ def main():
             allow_with_note("efficiency autopilot: the run in %s belongs to another session "
                             "(%s), so this one is not driven by it."
                             % (RUN_FILE, run_owner(priv, now)[:8]))
-        allow_silently()
+        # The decisions are the project's, whoever ran the run: a later session shows the digest.
+        finish_quietly(run, priv)
     if session and priv.get("owner") != {"session": session, "fingerprint": now}:
         priv.set("owner", {"session": session, "fingerprint": now})
         priv.save()
@@ -1283,10 +1342,10 @@ def main():
                 "efficiency autopilot: this run is stopped — %s\nRe-plan the work, or "
                 "delete %s to resume deliberately."
                 % (priv.get("blocked_reason") or "no reason recorded", STATE_FILE))
-        allow_silently()
+        finish_quietly(run, priv)
 
     if run.get("status").upper() != "ACTIVE":
-        allow_silently()
+        finish_quietly(run, priv)
 
     task = run.get("current_task") or "the current task"
     remaining = run.open_tasks()

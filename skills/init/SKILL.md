@@ -453,9 +453,10 @@ one line. Then let them decide.
 **`.efficiency/sources.md`** (or the project's own catalogue, named by `sources:` in the policy) —
 write it from section 1c, committed: unlike `tools.md` it describes the project, not a machine.
 
-**`.efficiency/backlog.md`** — write this, if it does not already exist. It is
-**committed**: a backlog is shared knowledge that outlives the session that filled
-it.
+**The backlog** — write this if neither the shared file nor a tracked `.efficiency/backlog.md`
+exists. It goes to `$(git rev-parse --path-format=absolute --git-common-dir)/efficiency/backlog.md`
+(`.efficiency/backlog.md` outside git): **not committed**, and shared by every worktree of the
+repository, so filing an entry never dirties a checkout. `/efficiency:backlog` explains why.
 
 ````markdown
 # Backlog
@@ -512,7 +513,7 @@ Four things, briefly:
   `check-install.sh .` for the install, and `autopilot-stop.py --selftest` for the
   autopilot's plumbing. The second is also what to run after any upgrade, because
   the way this framework breaks is silently.
-- **Work found along the way goes to `.efficiency/backlog.md`**, not into the
+- **Work found along the way goes to the shared backlog** (`/efficiency:backlog`), not into the
   session that found it. Open items are announced at the start of every session
   afterwards and, if they took the status line, stay under the prompt for as
   long as they are open. Say this: it is the habit that keeps a session

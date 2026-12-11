@@ -91,7 +91,7 @@ So the charter draws a boundary at *finished*, and sorts what you run into:
 |---|---|
 | It **blocks** the task | Now. It was part of the task, you just didn't know yet. |
 | You **broke** something that worked | Now. You caused it. |
-| **Anything else you noticed** | `.efficiency/backlog.md`. Not this session. |
+| **Anything else you noticed** | The project's shared backlog. Not this session. |
 
 The third row is the one that feels wrong to obey, and it is the one that matters — a clear, real
 improvement spotted mid-task is exactly what quietly doubles a diff nobody agreed to.
@@ -334,7 +334,7 @@ CONFORMANT for exactly that.
 | Project files | policy present and in the right place; frontmatter parses; `budget`, `tiers`, `routing`, `stop_for` declared; defaults written |
 | The gate | declared, its runner on `PATH`, and its target actually existing — a gate pointing at a renamed script fails on every turn |
 | Hooks, actually run | all three are invoked and their output checked; this is the difference between *looks right* and *works* |
-| Hygiene | run state and inventory gitignored, policy and backlog tracked |
+| Hygiene | run state and inventory gitignored, policy tracked (the backlog lives in the git directory, shared by every worktree) |
 | State | a run left `ACTIVE` or `BLOCKED` |
 
 Exit `0` conformant, `1` not, `2` cannot tell. Read-only, no network, and it never runs your gate —

@@ -76,7 +76,7 @@ BODY = """
 {tasks}
 
 ## Log
-- run opened by hand, in a test
+- armed by hand, in a test
 """
 
 
@@ -449,6 +449,69 @@ def _():
     code, out = p.invoke()
     check("status BLOCKED: does not unblock itself",
           out == {} and p.state()["status"] == "BLOCKED")
+    return p
+
+
+def _log_more(p, *lines):
+    with open(p.run_path, "a") as fh:
+        fh.write("".join("- %s\n" % l for l in lines))
+
+
+@case("away digest: unreviewed decisions are announced once, without waking the model")
+def _():
+    name = "away digest: unreviewed decisions are announced once, without waking the model"
+    p = Project(status="DONE")
+    _log_more(p, "chose the stdlib parser, no dependency allowed", "mode economy: one lane")
+    code, out = p.invoke()
+    note = out.get("systemMessage", "")
+    check(name + " (first sight)", "1 decision " in note and "run-report" in note
+          and "decision" not in out, "out=%s" % (out,))
+    code, out = p.invoke()
+    check(name + " (not repeated)", out == {}, "out=%s" % (out,))
+    _log_more(p, "kept the old field name for compatibility")
+    code, out = p.invoke()
+    check(name + " (new decision)", "2 decisions" in out.get("systemMessage", ""),
+          "out=%s" % (out,))
+    return p
+
+
+@case("away digest: gone once the report has been read, and back for the next decision")
+def _():
+    name = "away digest: gone once the report has been read, and back for the next decision"
+    p = Project(status="BLOCKED")
+    _log_more(p, "decided A", "decided B")
+    p.invoke()
+    _log_more(p, "reviewed by run-report")
+    code, out = p.invoke()
+    check(name + " (reviewed)", out == {}, "out=%s" % (out,))
+    _log_more(p, "decided C")
+    code, out = p.invoke()
+    check(name + " (next)", "1 decision " in out.get("systemMessage", ""), "out=%s" % (out,))
+    return p
+
+
+@case("away digest: plan-run's approval line is not a decision, and another session still sees the rest")
+def _():
+    name = "away digest: plan-run's approval line is not a decision, and another session still sees the rest"
+    p = Project(status="DONE")
+    _log_more(p, "run approved 2026-12-11T10:00:00Z")
+    p.seed_private(owner={"session": "s1"})
+    code, out = p.invoke(session="s2")
+    check(name + " (approval)", out == {}, "out=%s" % (out,))
+    _log_more(p, "chose option A")
+    code, out = p.invoke(session="s2")
+    check(name + " (bystander sees it)", "1 decision " in out.get("systemMessage", ""),
+          "out=%s" % (out,))
+    return p
+
+
+@case("away digest: a project with no run and one with only setup lines stay silent")
+def _():
+    name = "away digest: a project with no run and one with only setup lines stay silent"
+    p = Project(status="DONE")
+    _log_more(p, "armed from a plain instruction", "mode fast: wide wave")
+    code, out = p.invoke()
+    check(name, out == {}, "out=%s" % (out,))
     return p
 
 
@@ -2267,6 +2330,103 @@ def _():
     return p
 
 
+def _git(cwd, *args):
+    subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *args], cwd=cwd,
+                   check=True, capture_output=True)
+
+
+def _shared_backlog_project(entry):
+    """A repository with a backlog in its git directory and a worktree of it.
+
+    Returns (project, worktree). `project.dir` is the main checkout; the caller points it at
+    the worktree to invoke a hook from there, and back before closing.
+    """
+    p = Project(run_file=False).write_policy()
+    _git(p.dir, "init", "-q")
+    _git(p.dir, "commit", "-q", "--allow-empty", "-m", "init")
+    shared = os.path.join(p.dir, ".git", "efficiency")
+    os.makedirs(shared)
+    with open(os.path.join(shared, "backlog.md"), "w") as fh:
+        fh.write("# Backlog\n\n## Open\n\n- [ ] 2026-12-11 \u00b7 %s\n\n## Closed\n" % entry)
+    wt = os.path.join(p.dir, "wt-x")
+    _git(p.dir, "worktree", "add", "-q", wt, "-b", "wt-x")
+    os.makedirs(os.path.join(wt, ".efficiency"))
+    shutil.copy(os.path.join(p.dir, ".efficiency", "policy.md"),
+                os.path.join(wt, ".efficiency", "policy.md"))
+    return p, wt
+
+
+@case("shared backlog: one file, seen from the main checkout and from a worktree, never tracked")
+def _():
+    name = "shared backlog: one file, seen from the main checkout and from a worktree, never tracked"
+    p, wt = _shared_backlog_project("**[SHARED-ONE]** filed once")
+    _c, here = p.invoke_session_start()
+    main_dir, p.dir = p.dir, wt
+    try:
+        _c, there = p.invoke_session_start()
+        _c, line = p.invoke_statusline()
+    finally:
+        p.dir = main_dir
+    status = subprocess.run(["git", "status", "--porcelain"], cwd=main_dir,
+                            capture_output=True, text=True).stdout
+    check(name + " (main checkout)", "SHARED-ONE" in here and "1 open backlog item" in here,
+          here[:200])
+    check(name + " (worktree)", "SHARED-ONE" in there and "1 open backlog item" in there,
+          there[:200])
+    check(name + " (status line)", "1 open" in line, line)
+    check(name + " (nothing to commit)", ".git" not in status and "backlog" not in status, status)
+    return p
+
+
+@case("shared backlog: a tracked backlog from an older adoption is still read, once")
+def _():
+    name = "shared backlog: a tracked backlog from an older adoption is still read, once"
+    p, wt = _shared_backlog_project("**[SHARED-ONE]** filed once")
+    p.write_backlog("# Backlog\n\n## Open\n\n- [ ] 2026-12-10 \u00b7 **[LEGACY]** tracked\n")
+    _c, text = p.invoke_session_start()
+    check(name, "2 open backlog item" in text and "LEGACY" in text and "SHARED-ONE" in text,
+          text[:300])
+    return p
+
+
+@case("shared backlog: a submodule's git directory is its own common directory")
+def _():
+    name = "shared backlog: a submodule's git directory is its own common directory"
+    p = Project(run_file=False)
+    gd = os.path.join(p.dir, "mod-gitdir")
+    os.makedirs(gd)
+    sub = os.path.join(p.dir, "sub")
+    os.makedirs(sub)
+    with open(os.path.join(sub, ".git"), "w") as fh:
+        fh.write("gitdir: %s\n" % gd)
+    import importlib.util as iu
+    got = []
+    for mod in (SESSION_START, os.path.join(os.path.dirname(SESSION_START), "statusline.py")):
+        spec = iu.spec_from_file_location("sm%d" % len(got), mod)
+        m = iu.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        got.append(m.shared_backlog(sub))
+    want = os.path.join(os.path.realpath(gd), "efficiency", "backlog.md")
+    check(name, got == [want, want], str(got))
+    return p
+
+
+@case("shared backlog: the two resolvers agree")
+def _():
+    name = "shared backlog: the two resolvers agree"
+    p, wt = _shared_backlog_project("x")
+    import importlib.util as iu
+    paths = []
+    for mod in (SESSION_START, os.path.join(os.path.dirname(SESSION_START), "statusline.py")):
+        spec = iu.spec_from_file_location("m%d" % len(paths), mod)
+        m = iu.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        paths += [m.shared_backlog(p.dir), m.shared_backlog(wt)]
+    check(name, len(set(paths)) == 1 and paths[0].endswith(os.path.join(".git", "efficiency", "backlog.md")),
+          str(paths))
+    return p
+
+
 @case("no backlog file: nothing is announced")
 def _():
     p = Project(run_file=False).write_policy()
@@ -2329,7 +2489,7 @@ def _():
     p = Project(run_file=False).write_policy()
     _c, text = p.invoke_session_start()
     check("the charter draws the boundary at done, and names the backlog",
-          "Finishing is a boundary" in flat(text) and ".efficiency/backlog.md" in text
+          "Finishing is a boundary" in flat(text) and "efficiency/backlog.md" in text
           and "found while:" in text,
           "the scope rule is not in the charter")
     return p
@@ -2614,8 +2774,8 @@ def _():
 def _():
     p = Project(tasks="- [ ] T1 open")
     marker = "- a decision taken autonomously, which must not be lost"
-    text = p.raw().replace("- run opened by hand, in a test",
-                           "- run opened by hand, in a test\n" + marker)
+    text = p.raw().replace("- armed by hand, in a test",
+                           "- armed by hand, in a test\n" + marker)
     open(p.run_path, "w").write(text)
     p.invoke()
     check("the run log survives every rewrite of the state", marker in p.raw())

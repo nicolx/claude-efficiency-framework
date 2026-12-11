@@ -183,6 +183,39 @@ def width():
         return 76
 
 
+def shared_backlog(project):
+    """The project's one backlog, shared by every worktree and session of the repository.
+
+    It lives in the git common directory (`<repo>/.git/efficiency/backlog.md`): the same file
+    from the main checkout and from every worktree, in no tracked tree, so filing an entry
+    never dirties a checkout and never waits for a branch to be integrated. A project with no
+    git directory (or an unreadable one) falls back to the file the framework used before 0.36:
+    `.efficiency/backlog.md`. `hooks/session-start.py` holds the same resolver: this file is copied into the
+    project and cannot import it; the selftest asserts the two agree.
+    """
+    legacy = os.path.join(project, ".efficiency", "backlog.md")
+    try:
+        dotgit = os.path.join(project, ".git")
+        if os.path.isdir(dotgit):
+            common = dotgit
+        else:
+            with open(dotgit, errors="replace") as fh:
+                first = fh.readline().strip()
+            if not first.startswith("gitdir:"):
+                return legacy
+            gitdir = first[len("gitdir:"):].strip()
+            if not os.path.isabs(gitdir):
+                gitdir = os.path.join(project, gitdir)
+            try:
+                with open(os.path.join(gitdir, "commondir"), errors="replace") as fh:
+                    common = os.path.join(gitdir, fh.read().strip())
+            except OSError:
+                common = gitdir   # a submodule's git directory is its own common directory
+        return os.path.join(os.path.realpath(common), "efficiency", "backlog.md")
+    except OSError:
+        return legacy
+
+
 def open_items(path):
     """(date, headline) for each unclosed entry, in file order.
 
@@ -379,10 +412,18 @@ def main():
     if line:
         print(line)
 
-    backlog = os.path.join(project, BACKLOG)
-    try:
-        items = open_items(backlog)
-    except OSError:
+    # The shared backlog, plus the tracked one a project adopted before it moved. Either may be
+    # missing; the line says nothing only when neither can be read.
+    items, readable = [], False
+    shared = shared_backlog(project)
+    legacy = os.path.join(project, BACKLOG)
+    for path in dict.fromkeys([shared, legacy]):
+        try:
+            items += open_items(path)
+            readable = True
+        except OSError:
+            pass
+    if not readable:
         return 0
 
     # An empty backlog prints a line too. A status line that goes blank when

@@ -114,6 +114,45 @@ def strip_comments(text):
     return "\n".join(out)
 
 
+def shared_backlog(project):
+    """The project's one backlog, shared by every worktree and session of the repository.
+
+    It lives in the git common directory (`<repo>/.git/efficiency/backlog.md`): the same file
+    from the main checkout and from every worktree, in no tracked tree, so filing an entry
+    never dirties a checkout and never waits for a branch to be integrated. A project with no
+    git directory (or an unreadable one) falls back to the file the framework used before 0.36:
+    `.efficiency/backlog.md`. `hooks/statusline.py` holds the same resolver, because it is
+    copied into the project and cannot import this one; the selftest asserts they agree.
+    """
+    legacy = os.path.join(project, ".efficiency", "backlog.md")
+    try:
+        dotgit = os.path.join(project, ".git")
+        if os.path.isdir(dotgit):
+            common = dotgit
+        else:
+            with open(dotgit, errors="replace") as fh:
+                first = fh.readline().strip()
+            if not first.startswith("gitdir:"):
+                return legacy
+            gitdir = first[len("gitdir:"):].strip()
+            if not os.path.isabs(gitdir):
+                gitdir = os.path.join(project, gitdir)
+            try:
+                with open(os.path.join(gitdir, "commondir"), errors="replace") as fh:
+                    common = os.path.join(gitdir, fh.read().strip())
+            except OSError:
+                common = gitdir   # a submodule's git directory is its own common directory
+        return os.path.join(os.path.realpath(common), "efficiency", "backlog.md")
+    except OSError:
+        return legacy
+
+
+def display_path(project, path):
+    """A path as the developer reads it: relative to the project when it is inside it."""
+    rel = os.path.relpath(path, project)
+    return path if rel.startswith("..") else rel
+
+
 def open_backlog(path):
     """(count, one-line summaries) of unclosed backlog entries.
 
@@ -348,17 +387,25 @@ def main():
     # fresh session, and a deferral nobody is reminded of is just a deletion with
     # extra steps. The model is asked to surface it once, briefly, rather than
     # left to decide whether it is worth mentioning.
-    count, items = open_backlog(os.path.join(project, BACKLOG))
+    # Two files can hold entries: the shared one, and `.efficiency/backlog.md` in a project that
+    # adopted before the backlog moved out of the tracked tree. Both are read; new entries go to
+    # the shared one.
+    shared = shared_backlog(project)
+    count, items = open_backlog(shared)
+    legacy = os.path.join(project, BACKLOG)
+    if os.path.realpath(legacy) != os.path.realpath(shared):
+        n, more_items = open_backlog(legacy)
+        count, items = count + n, items + more_items
     if count:
         shown = "\n".join("  - %s" % i for i in items[:5])
         more = "\n  …and %d more" % (count - 5) if count > 5 else ""
         text = ("# ⚠ %d open backlog item(s) in this project\n\n"
-                "From `.efficiency/backlog.md` — work earlier sessions deliberately deferred so it "
+                "From `%s` (shared by every worktree) — work earlier sessions deliberately deferred so it "
                 "could be done with a clear head:\n\n%s%s\n\n"
                 "**Tell the developer this once, in your first reply, in no more than two lines.** "
                 "Do not start on any of it unless they ask: these were set aside on purpose, and "
                 "picking one up uninvited is the scope creep the deferral existed to prevent.\n\n"
-                "---\n\n" % (count, shown, more)) + text
+                "---\n\n" % (count, display_path(project, shared), shown, more)) + text
 
     # The dialogue language goes above everything, the backlog included. The
     # harness shows this injection as a 2 KB preview of ~18 KB, and a line below
