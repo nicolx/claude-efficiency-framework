@@ -15,6 +15,37 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+### Changed — `/efficiency:init` carries the framework's upgrades and reads the project
+
+- **Policy migration** (`G-POLICY-MIGRATION`): a re-run checks an existing policy against a table of
+  values whose meaning changed — `ask: before_done`, `critical_tier_gate`, missing delivery
+  `after:` steps — and puts the diff in its proposal, instead of each project filing the same
+  backlog entry by hand.
+- **Delivery guidelines and a local compatibility check** (`G-PROJECT-COMPAT`): `after:` steps call
+  the project's own deploy or release process, never the commands it wraps, and must be safe to
+  run twice; none is proposed where the project has no process. A new section reads the project's
+  own scripts, CI and branching for collisions (edits on `main` against session isolation, its
+  push pattern against the push refusal, base branch, worktree dependencies) and verifies that the
+  declared gate checks a committed branch, proposing `queue.queue_gate` when it checks nothing.
+  Nothing is decided from the plugin: the project's files are read, locally.
+- **The Signals output style is the default** (`G-SIGNALS-DEFAULT`): set in
+  `.claude/settings.local.json` unless another style is chosen, with one line to opt out
+  (`signals: off` in the policy).
+
+### Added — a catalogue of sources of information (`G-DATA-ACCESS`)
+
+- `init` finds the project's own catalogue (`sources:` in the policy names it) or writes
+  `.efficiency/sources.md` from credential key names, compose and deploy files, and `.mcp.json`:
+  databases, servers, logs, error trackers, deploy status, analytics, MCP servers. Never a secret.
+- Charter: look the fact up before asking for it, record a new source when found, and use a source
+  that can write read-only unless it is declared writable. `templates/sources.md` is the skeleton.
+
+### Added — the charter has a size budget (`G-CHARTER-BUDGET`)
+
+- `scripts/lib/check-charter-budget.py` fails the gate when `AUTONOMY-CHARTER.md` passes 18000
+  bytes; its selftest proves an oversized charter is refused. The charter, injected into every
+  session, was trimmed from 18.7 KB to 17.4 KB, with the new sources rule added, and no rule removed.
+
 ### Fixed
 
 - **A lane opened from a session that had moved into a worktree was created inside that

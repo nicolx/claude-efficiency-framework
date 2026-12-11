@@ -380,6 +380,28 @@ else
     skip "changelog guard" "python3 not found"
 fi
 
+# ── 6a. the charter stays inside its size budget ────────────────────────────
+# Injected into every session of every adopting project, so every byte is paid for
+# repeatedly (GOALS.md: the framework costs less than it saves). The selftest proves
+# a charter over budget fails; the check itself is the real one.
+section "charter budget"
+if command -v python3 >/dev/null 2>&1; then
+    if out=$(python3 scripts/lib/check-charter-budget.py --selftest 2>&1); then
+        ok "$out"
+    else
+        bad "the charter budget guard would not stop an oversized charter"
+        printf '%s\n' "$out" | sed 's/^/        /'
+    fi
+    if out=$(python3 scripts/lib/check-charter-budget.py 2>&1); then
+        ok "$out"
+    else
+        bad "AUTONOMY-CHARTER.md is over its size budget"
+        printf '%s\n' "$out" | sed 's/^/        /'
+    fi
+else
+    skip "charter budget" "python3 not found"
+fi
+
 # ── 6b. the tag the catalogue pins actually exists ───────────────────────────
 # Everything above compares five copies of the version to each other, all of them
 # in this working tree. They can agree perfectly while the release does not

@@ -123,12 +123,13 @@ second or so — measured, along with the fact that all of its lines are shown a
 without restarting the session, in § 12 of `docs/verified-platform-behaviour.md`. An existing
 `statusLine` is never replaced, and `statusline: off` in the policy frontmatter ends the subject.
 
-**And replies say where you are needed.** `init` also offers the `Signals` output style: every reply
-with more than one point opens with the result in a line, then splits into short sections behind
-coloured markers — 🟢 outcome, 🔴 problem, 🟡 warning, 🟣 your call, 🔵 next step — with the labels
-in your language. The 🟣 section is the point: a decision only you can make never sits in the middle
-of a paragraph. It goes in `.claude/settings.local.json` as `efficiency:Signals`, because it is a
-personal preference rather than a project rule.
+**And replies say where you are needed.** `init` also sets the `Signals` output style by default,
+with one line to opt out (`signals: off` in the policy): every reply with more than one point
+opens with the result in a line, then splits into short sections behind coloured markers — 🟢
+outcome, 🔴 problem, 🟡 warning, 🟣 your call, 🔵 next step — with the labels in your language. The 🟣
+section is the point: a decision only you can make never sits in the middle of a paragraph. It
+goes in `.claude/settings.local.json` as `efficiency:Signals`, because it is a personal preference
+rather than a project rule.
 
 Each entry carries a `found while:` clause, because a fresh session has none of the context that
 made the thing obvious — and that is the cheapest way to hand it back.
@@ -362,6 +363,23 @@ command files to keep in step, and no version marker.
 refuses writes there under the permission modes an unattended run actually uses — `acceptEdits` and
 `dontAsk` — across every tool, and no allow rule lifts it. Files the model has to update cannot live
 somewhere it may not be allowed to write. That one fact is why the autopilot can arm itself at all.
+
+**Re-running it is how an adopted project gets an upgrade.** `init` reads the existing policy for
+values whose meaning a later release changed (`ask: before_done`, a `critical_tier_gate` that now
+means a review still blocking, no delivery `after:` steps) and puts the migration in its proposal as
+a diff, so no project files a backlog entry by hand for something the framework knows.
+
+**It also reports where the plugin could collide with the project — locally, never from here.** From
+the project's own scripts, CI and branching rules: edits made on `main` on purpose against session
+isolation, a push script against the push refusal, a gate that checks only uncommitted changes and so
+checks nothing on a committed branch. Delivery steps follow the project's own `/deploy` or release
+script, never the raw commands inside it, and must be safe to run twice. Decisions stay in the
+project.
+
+**And it catalogues where an agent finds a fact** — databases, servers, logs, error trackers, deploy
+status, analytics, MCP servers — in `.efficiency/sources.md`, or in the catalogue the project already
+keeps (`sources:` in the policy). Names of credentials, never their values; a source that can write
+is used read-only unless declared writable. A session asks the catalogue before it asks you.
 
 **The plugin is inert in any project without `.efficiency/policy.md`.** Nothing fires, nothing is
 injected, nothing costs a token. Adoption is a file, not a switch.

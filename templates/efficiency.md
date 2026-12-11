@@ -21,6 +21,19 @@ gate: ""
 # whole team whatever their machines say: a code (`it`, `en`) or a name.
 # language: it
 
+# ── The sources of information ──────────────────────────────────────────────
+# Where an agent finds a fact instead of asking you: databases, servers, logs,
+# error trackers, deploy status, analytics, MCP servers. By default that is
+# .efficiency/sources.md, written by /efficiency:init. If the project already
+# keeps such a catalogue, name it here and the framework will not make a second
+# one: a path, or path#section.
+# sources: .efficiency/sources.md
+
+# ── The reply style ─────────────────────────────────────────────────────────
+# /efficiency:init sets the Signals output style for each developer. `off` here
+# opts the whole team out, and init will not set it again.
+# signals: off
+
 # ── The ceilings ─────────────────────────────────────────────────────────────
 budget:
   # Automatic continuations for the whole run.

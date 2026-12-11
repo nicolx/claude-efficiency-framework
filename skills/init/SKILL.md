@@ -30,6 +30,27 @@ Migrate before anything else, and say what you moved:
 Update `.gitignore` for the new paths, remove the old entries, then continue
 below — the policy's content is still good, only its home changed.
 
+## 0b. Is the policy older than the framework?
+
+If `.efficiency/policy.md` already exists, this is a re-run, and the policy may have been written
+before a release changed what its values mean. The framework carries its own upgrades: do not leave
+the developer to find out, and do not file it as a backlog entry for them to read later. Check each
+row, and put every one that applies into the single proposal of section 2 as a diff of the policy
+(never a silent edit: the file is theirs, and a diff they can accept in the same exchange costs one
+reply).
+
+| Found in the policy | Since | Change | Why |
+|---|---|---|---|
+| `ask: before_done` on a tier in `routing` | 0.34.0 | `ask: on_review_blocked` | A critical task is approved by the `efficiency:reviewer` agent's pass, not by a person; `before_done` stopped every one at its gate |
+| `critical_tier_gate` in `stop_for` | 0.34.0 | keep the line; note in the diff that it now means *a critical task whose review still blocks after one fix*, no longer *a critical task reaching its gate* | Same word, narrower stop: a developer who relied on the old meaning should know it moved |
+| no `after:` step that delivers (`after: []`, or the key absent) and section 1 found how work reaches the place it is used | 0.35.0 | the `after: when: integrate` steps section 1 proposes | Done means landed (charter); a project adopted earlier has no steps, so every integration ends one command short |
+| `signals: off` absent and no `outputStyle` set | after 0.35.0 | section 3 sets the Signals style | Readable at first glance |
+
+Detect from the file itself, not from a version number: a policy carries none, and a project may have
+edited the value on purpose. A value that differs from both the old and the new shipped one is the
+developer's own — leave it and say so. A new row is added here by whoever changes the meaning of a
+policy value, in the same commit that changes it: that is the only place the upgrade is carried.
+
 ## 1. Read the repo before asking anything
 
 The point is to arrive with proposals, not a questionnaire. Find out for
@@ -53,7 +74,20 @@ yourself:
   the deploy command, a release script, a package publish, an install on this
   machine. These become `after: when: integrate` steps, so a session that
   integrates its work also delivers it, with nobody asked and nothing left to
-  type. Propose them; a step the developer declares here is approved for good.
+  type. Propose them; a step the developer declares here is approved for good. **The plugin never
+  decides a project's release or deploy from here** — it writes down what the project already does,
+  under these rules:
+  - **call the project's own process, never the raw commands it wraps**: its `/deploy` skill or
+    command, its `bin/release` or `make release`, not the `git tag && git push && fly deploy` inside
+    it. Migrations, hotfix rules, version bumps and push order stay in that process, which knows
+    them; a step that re-types them forks the procedure in two
+  - **every step must be safe to run twice**: `integrate.py thaw --retry` re-runs the steps from the
+    push after a failure. Read the process for what it does on a second run (a tag that exists, a
+    migration already applied, a release already published). If it is not idempotent, propose the
+    step with a guard in front of it (`--if-bumped`-style) rather than as it stands, and say which
+    part is the risk
+  - **no process found, no step proposed.** A project with no deploy or release has nothing to
+    deliver beyond the merge; do not invent one
 - **The irreversible levers.** Deploy and rollback scripts, anything that writes
   to production, destructive data commands. These are **not** `deny` candidates
   by default — see *What a deny is for* below. Note which of them a project
@@ -81,6 +115,93 @@ removes the legitimate case. So:
   classifier's own instructions there: they are the developer's, not the
   project's
 
+## 1b. Check where the plugin could collide with this project
+
+The plugin ships defaults that suit a project with no habits of its own. This project has some.
+Read its scripts, commands, CI and branching rules, and report **where a default could collide with
+them** — locally, here, from this project's own files. You report; the decision stays in the
+project, and nothing is changed on the plugin's account.
+
+Look at:
+
+- **Work on the main branch.** Does the project edit or commit on `main` on purpose — a docs-only
+  flow, a bot that commits, a release branch, trunk-based habits? Session isolation
+  (`lanes.isolate_sessions: on`) refuses file edits and `git commit` in the main checkout and moves
+  the session into a worktree. Name the scripts, commands or CI jobs that would be refused. Where
+  the project works that way by design, the fit is `isolate_sessions: off`, or a narrower flow; say
+  so and let the developer choose.
+- **How the project pushes.** Does it push through a script, a `make` target, a hook, a signed
+  push, a branch-naming rule, or a protected branch? With `ship.background: on`, a raw
+  `git push` from a session is refused towards `ship.py`; the queue pushes the base itself. Where a
+  project's own push pattern would collide with that, name it.
+- **The base branch and remote.** `queue.queue_base` (default `main`) and `queue.queue_remote`
+  (default `origin`) against what the project really uses: a `master`, a `develop`, a fork remote.
+- **Dependencies a fresh worktree lacks.** A lane starts in a new worktree with nothing installed;
+  `lanes.worktree_setup` is where `npm ci` or the equivalent goes.
+- **The gate against a committed branch.** The integration queue runs the gate on the rebased
+  branch **after it is committed**, in a clean tree. A gate that checks only uncommitted changes
+  (`git diff` with no base, `git status`, a staged-files scope) finds nothing to check there and
+  passes. **Verify it, do not assume it:** read the gate command's script for what it scopes to and,
+  where it is safe to run, run it once on a clean tree and see whether it reports checking
+  anything. If it checks nothing, find the project's own form that compares the branch to its base
+  (a `bin/qa` against a `bin/qa --base main` is the case that showed it) and propose
+  it as `queue.queue_gate`, keeping `gate` as the developer's own pre-commit command. If the project
+  has no such form, say so plainly: the queue's gate would be decorative.
+
+Put what you found in the proposal of section 2 as a short list — each item the collision, the
+file it comes from, and the setting that resolves it — and nothing for a check that came out clean.
+
+## 1c. Find the sources of information an agent can reach
+
+An agent that cannot reach a fact asks the developer for it, and every such question is one the
+developer should not have been asked (GOALS.md: agents that reach their data). The inventory in
+`.efficiency/tools.md` lists **CLI tools** on this machine. This is the other half: every **source
+of information** — a database, a server over SSH, logs, an error tracker, deploy status, analytics,
+a report, an MCP server — and how to reach it.
+
+**One fact, one place.** Look for a catalogue the project already keeps before writing one: a
+section on production access or data sources in `.claude/`, `docs/` or the README, an `/access-map`
+style command's output, a runbook. One may keep one — a *Production access* block in a project
+document. If you find one, **use it**: declare it in the policy
+frontmatter as `sources: <path>` (`#section` after the path if it is a block of a larger file) and
+write nothing else. Do not copy it into a second file.
+
+If there is none, create **`.efficiency/sources.md`**, committed, from what the project reveals:
+
+- the **key names** in `.env*` files, `docker-compose*`, CI variables and deploy config — names
+  only, never the values. Never `cat` or Read these files: extract the names with a pattern that
+  prints nothing but the name, `grep -ohE '^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*[=:]'
+  <files> | tr -d ' =:'` — a `cut` would print a multi-line value's lines whole. A `DATABASE_URL`
+  is a database, a `SENTRY_DSN` an error tracker, a `STRIPE_*` a payment API
+- `.mcp.json`, by server names and the **names** of each `env` key only — it often holds inline
+  tokens, so list it with `python3 -c` over its keys, never Read it — and the MCP servers the
+  session already has
+- deploy and infrastructure files (`fly.toml`, `Procfile`, `serverless.yml`, Terraform, Kubernetes
+  manifests, SSH hosts in `deploy` scripts or docs), log shippers, analytics snippets
+- what the docs and runbooks say about where to look when something breaks
+
+Write each source as one entry, in this shape, and nothing longer:
+
+```markdown
+# Sources
+
+Where an agent finds a fact instead of asking. One entry per source. **Never a secret**: say where
+the credential lives, not what it is.
+
+- **<name>** (<kind: database | server | logs | errors | deploy | analytics | report | mcp | api>)
+  — answers: <what question this settles>. Reach: <the command, URL or MCP tool>. Credential:
+  <where it lives, e.g. `DATABASE_URL` in `.env.production`, or "ssh agent">. Access: read-only
+  | writable.
+```
+
+`Access` defaults to **read-only**. A source that can write is catalogued with its true access,
+and is **used read-only** unless the developer declared it writable in this file or the policy
+(GOALS.md priority 1: nothing that acts on the world and does not undo, unless declared). Say in
+the proposal which sources you found writable, so the developer can declare one.
+
+Show the catalogue in the proposal of section 2 with the rest. A source you could not verify from
+a file goes in marked `unverified`, rather than left out or presented as certain.
+
 ## 2. Propose, in one pass
 
 Show the developer, compactly:
@@ -94,6 +215,10 @@ Show the developer, compactly:
   them from what the code already does, concretely enough to act on
 - the `after:` steps that deliver integrated work, from *What "delivered" means
   here*
+- where the plugin could collide with this project, from section 1b, and the gate that actually
+  checks a committed branch
+- the policy migration, if section 0b found one
+- the sources of information an agent can reach, from section 1c
 - the `deny` rules, if any survived *What a deny is for* — usually none — and
   the outward-facing commands you found and left to the permission mode
 - the spend ceiling: `task_usd` stays at its shipped value until a run has been
@@ -228,23 +353,29 @@ that way:
   offering it, because a project's `statusLine` overrides the developer's own
   in `~/.claude/settings.json` — if they already have a personal bar, this one
   replaces it here, and they should know what it shows before saying yes.
-- **also offer the `Signals` output style**, in the same pass and in one line:
-  replies open with the result, then split into short sections behind coloured
-  markers — outcome, problem, warning, the developer's call, next step — so the
-  one decision they are needed for cannot hide in a paragraph. The labels are
-  written in the developer's language. It is a personal preference, not a
-  project rule, so it goes in **`.claude/settings.local.json`**, which is not
-  committed:
+- **set the `Signals` output style by default**, and say so in one line that also says how to
+  opt out: replies open with the result, then split into short sections behind coloured markers
+  — outcome, problem, warning, the developer's call, next step — so the one decision they are
+  needed for cannot hide in a paragraph (GOALS.md: readable at first glance). The labels are
+  written in the developer's language. It is a personal preference, not a project rule, so it
+  goes in **`.claude/settings.local.json`**, which is not committed:
 
   ```json
   { "outputStyle": "efficiency:Signals" }
   ```
 
+  The opt-out is one line, and you say it in the same breath: *"Replies use the Signals style;
+  say `no signals` and I remove it."* On that reply, delete the key and put `signals: off` in
+  the policy frontmatter so a re-run of `init` does not set it again — that line is in a committed
+  file, so it opts out the whole team: say so. Do not ask first: setting
+  a default and offering the way out costs the developer nothing, asking costs them a turn.
+
   The name needs the `efficiency:` prefix — without it the platform resolves
-  nothing and falls back to the default silently. Add it **only if no
-  `outputStyle` is set** in either project settings file, for the same reason
-  as the status line. It applies from the next session: a style is part of the
-  system prompt, which is fixed when the session starts.
+  nothing and falls back to the default silently. Set it **only if no
+  `outputStyle` is set** in either project settings file and the policy does not say
+  `signals: off`: a developer who chose another style has made the decision this is
+  arguing for. It applies from the next session: a style is part of the system prompt,
+  which is fixed when the session starts.
 - **on macOS, say what keep-awake does, and offer the lid** — in the same pass, in
   a few lines. Nothing to install: the plugin's keep-awake hook is already on, in
   every session, and keeps the Mac from sleeping on idle while Claude works, on
@@ -318,6 +449,9 @@ the developer ends up with an old converter nobody mentioned. Where the
 interpreter is too old, say that the real prerequisite is a newer Python
 (`brew install python@3.12`, or `uv`/`pipx`), and that it is a bigger ask than
 one line. Then let them decide.
+
+**`.efficiency/sources.md`** (or the project's own catalogue, named by `sources:` in the policy) —
+write it from section 1c, committed: unlike `tools.md` it describes the project, not a machine.
 
 **`.efficiency/backlog.md`** — write this, if it does not already exist. It is
 **committed**: a backlog is shared knowledge that outlives the session that filled

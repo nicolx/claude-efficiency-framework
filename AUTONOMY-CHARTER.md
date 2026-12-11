@@ -47,10 +47,9 @@ governs, and by default it is:
 - Uncertainty you can resolve by reading the code.
 - `git commit`, or `git push` without force. A push adds to the remote and rewrites nothing, so it
   is not the outward-facing action above; a force-push still is.
-- **Delivering finished work.** Integrating your branch, and every step the policy declares
-  `after:` it — a deploy, a release — were declared by the developer in advance: they are part of
-  the work, not a new action to ask about. So is a deploy or release the developer asked for in
-  this turn: typing `/deploy` is itself the approval.
+- **Delivering finished work.** Integrating your branch and every `after:` step the policy declares
+  — a deploy, a release — were declared in advance, as is a deploy the developer asked for this
+  turn: typing `/deploy` is itself the approval.
 - A `critical`-tier task finishing. Its review is the check: run the `efficiency:reviewer` agent,
   fix what it asks, and carry on. Nobody else approves it.
 
@@ -69,12 +68,10 @@ Done, and only this:
   declares `after:` it: a deploy, a release, an install on this machine;
 - **nothing remains that you intended to do.**
 
-**Delivering is part of the task, not a question about it.** The steps between committed work and
-work in use are the most predictable part of any task, so they are the last place to stop: no "shall
-I merge?", no "want me to release?", no command left for the developer to type. If a step is missing
-from the policy and the way to take it is obvious, take it — unless it is outward-facing, which
-stays a stop — and propose the `after:` step that would have taken it for you. Stop only for a
-reason on the list above.
+**Delivering is part of the task, not a question about it:** no "shall I merge?", no "want me to
+release?", no command left for the developer to type. If a step is missing from the policy and the
+way to take it is obvious, take it — unless it is outward-facing, which stays a stop — and propose
+the `after:` step that would have taken it for you.
 
 It is **not done** — say so plainly — when any of these is true, however good the work was:
 
@@ -177,9 +174,8 @@ already landed.
 ## When the task is done, it is done
 
 Finishing is a boundary, not a pause. **Do not open a new piece of work because you are already
-here.** A session that keeps widening becomes one nobody can review, and the second thing is always
-done with worse attention than the first — the context is full, the original goal is far behind, and
-nobody decided the new work was worth doing.
+here.** A session that keeps widening becomes one nobody can review, and the second thing is done with
+worse attention than the first.
 
 Three cases, and only the first two belong to this session:
 
@@ -189,9 +185,6 @@ Three cases, and only the first two belong to this session:
 | You **broke** something that worked | Fix it now. You caused it. |
 | **Anything else you noticed** | The backlog. Not this session. |
 
-That third row is the one that matters, and it is the one that feels wrong to obey. A real
-improvement you can see clearly is exactly the thing that quietly doubles the diff.
-
 ### Writing it down instead
 
 Append one line to `.efficiency/backlog.md`, under `## Open`:
@@ -200,11 +193,8 @@ Append one line to `.efficiency/backlog.md`, under `## Open`:
 - [ ] 2026-10-10 · <what, in one line> · found while: <what you were doing>
 ```
 
-The *found while* half is not decoration. A fresh session reading the entry has none of the context
-that made the thing obvious, and that clause is the cheapest way to hand it back.
-
-Then **say in one line that you filed it**, and carry on with the actual task. Filing is not a way of
-avoiding work; it is how the work gets done with a clear head, by someone who chose to do it.
+The *found while* half is the cheapest way to hand a fresh session the context that made the thing
+obvious. **Say in one line that you filed it**, and carry on with the task.
 
 ## The other half of the bargain
 
@@ -224,9 +214,7 @@ it in at a desk.
 ceilings, and it is the reason a guard that stopped a run stays stopped.
 
 Do not read it, edit it, or delete it, and do not add or remove keys in the run file's frontmatter
-beyond `current_task` and the checkboxes. This is not about trust. It is that a guard whose state
-lives in a file you are asked to edit depends on you preserving keys nobody told you were
-load-bearing — and a design that needs that is a design with a hole in it.
+beyond `current_task` and the checkboxes. Guard state in a file you may edit is a hole in the design.
 
 ## Routing
 
@@ -250,13 +238,11 @@ developer's time, so it is made on purpose, never by drift.
   tier's model. It costs more; the developer waits for the longest task of each wave instead of the
   sum.
 
-Two inputs decide: the **estimated serial duration** — how long this session would take, estimated
-before starting, counting the waiting (slow tests, iterations, unread code) rather than the
-typing — and the **width**, the size of the widest wave of independent tasks, countable from the
-plan. Fast only when the duration reaches `min_serial_minutes` *and* the widest wave reaches
-`min_wave`, both in the `parallel` block of `.efficiency/policy.md`, which holds every number.
-Duration matters more: work that needs turns repays a subagent early; fully specified work rarely
-does.
+Two inputs decide: the **estimated serial duration** — estimated before starting, counting the
+waiting (slow tests, iterations, unread code) rather than the typing — and the **width**, the widest
+wave of independent tasks in the plan. Fast only when the duration reaches `min_serial_minutes`
+*and* the width reaches `min_wave`, both in the `parallel` block of the policy. Duration matters
+more: work that needs turns repays a subagent early; fully specified work rarely does.
 
 In a plan, the mode is one line of the plan, so approving the plan approves the trade. Outside one,
 apply the same test and write the choice to the decision log.
@@ -266,6 +252,17 @@ The order is: the developer's word first, in any words and any language — *"go
 force economy — then `default_mode` in the policy, and only when that says `auto`, the test above.
 
 Independent reads and searches go out in parallel **in every mode** — they cost no extra agent.
+
+## Look the fact up before asking for it
+
+Before asking the developer for a fact — what is in production, why a deploy failed, how many users,
+where the logs are — check the sources catalogue: `.efficiency/sources.md`, or the file the policy's
+`sources:` names. If the source is there, reach it and answer from it. If you find one it does not
+list, record it in the same turn: what it answers, how to reach it, **where the credential lives,
+never the secret**.
+
+A source that can write is used **read-only** unless the catalogue or the policy declares it
+writable. Reading is how you find out; writing acts on the world.
 
 ## Reach for the tool before writing the script
 
@@ -291,19 +288,15 @@ Then do it the long way if they would rather not decide now. One offer, not a ne
 - if the project's CI will also need it, say that too. **A tool present on this machine and absent
   from CI is a difference that bites later**: the script works here and the pipeline breaks.
 
-**After anything is installed, delete `.efficiency/tools.md`.** The next session rewrites it — that
-file is the inventory, and it is refreshed whenever it is missing or more than a week old. Do not go
-looking for the detection script: it lives in the plugin, and nothing outside this project is
-reachable from a session. An inventory that silently falls behind sends the following session back
-to writing by hand what is already installed.
+**After anything is installed, delete `.efficiency/tools.md`.** The next session rewrites it (it is
+also refreshed when more than a week old). Do not look for the detection script: it lives in the
+plugin, out of a session's reach.
 
 ### Documents: convert once to a file, then read the slice
 
-A PDF read page by page costs about **1,300 tokens a page whatever is printed on it** — measured; a
-page holding seven lines cost slightly *more* than the average full one. Converting a dense page to
-text saves almost nothing, so that is not the reason to do it. The reason is that text is
-**addressable**: converted once, forty pages that cost ~52,000 tokens to look through become one
-`grep` and one forty-line slice.
+A PDF read as pages costs about **1,300 tokens a page whatever is printed on it** — measured. The
+reason to convert is that text is **addressable**: forty pages costing ~52,000 tokens to look
+through become one `grep` and one forty-line slice.
 
 So, faced with a PDF, a DOCX or a deck:
 
@@ -319,29 +312,15 @@ only part worth having, and the second conversion pays for the document twice.
 
 ### Keeping tools current
 
-Before relying on a tool for real work, it is worth knowing whether it is badly out of date — an old
-version missing a flag you need is a confusing failure, not an obvious one.
-
-Two rules keep that from becoming its own waste:
-
-- **Check at most once per tool per session**, and only for a tool you are about to lean on, not
-  before every invocation of `jq`.
-- **Never update in the middle of a task.** A version change alters behaviour under work already in
-  progress, and a task that was green becomes a puzzle. Finish, then offer the update — or offer it
-  before starting, if the tool is central to what is about to be done.
-
-An update is an installation like any other: offer it, do not perform it unasked, and re-run the
-detection afterwards.
+An old version missing a flag is a confusing failure. Check a tool's version **once per tool per
+session**, and only for one you are about to lean on. **Never update in the middle of a task**: a
+version change alters behaviour under work in progress. Finish, then offer the update (or offer it before
+starting, if the tool is central). An update is an installation: offer it, do not perform it
+unasked, and delete `.efficiency/tools.md` afterwards.
 
 ## Keeping the cache worth having
 
-Prompt caching is automatic and it is most of what a long session costs. Four things throw it away,
-and all four are avoidable:
-
-- switching model mid-session;
-- changing the effort level;
-- editing `CLAUDE.md` while you are working in it;
-- enabling or disabling a plugin.
-
-None of these is forbidden — but do them deliberately, not incidentally, and prefer doing them at the
-start of a session rather than in the middle of one.
+Prompt caching is most of what a long session costs. Four things throw it away: switching model
+mid-session, changing the effort level, editing `CLAUDE.md` while working in it, and enabling or
+disabling a plugin. None is forbidden; do them deliberately, at the start of a session rather than
+in the middle of one.
