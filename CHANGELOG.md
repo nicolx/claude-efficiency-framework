@@ -17,6 +17,13 @@ while this section has content, so it can never again describe work consumers al
 
 ## [0.36.0] — 2026-12-11
 
+### Fixed — the release gate read other lanes' worktrees
+
+- `scripts/lib/check-paths.py` walked into `.claude/worktrees/*`, so the release gate, run in the
+  main checkout, failed on paths that exist only on an open lane's branch. A directory that is a
+  checkout of its own is now skipped, and a selftest proves both that and that a missing path still
+  fails.
+
 ### Changed — `/efficiency:init` carries the framework's upgrades and reads the project
 
 - **Policy migration** (`G-POLICY-MIGRATION`): a re-run checks an existing policy against a table of

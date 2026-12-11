@@ -300,6 +300,11 @@ fi
 # moves, this is what catches the stragglers.
 section "load-bearing paths"
 if command -v python3 >/dev/null 2>&1; then
+    if out=$(python3 scripts/lib/check-paths.py --selftest 2>&1); then
+        ok "$out"
+    else
+        bad "$out"
+    fi
     if out=$(python3 scripts/lib/check-paths.py "$ROOT" 2>&1); then
         ok "$out"
     else

@@ -26,13 +26,40 @@ PLACEHOLDER = set("<>*$")
 PLUGIN_ROOT = re.compile(r"\$\{?CLAUDE_PLUGIN_ROOT\}?/")
 
 
+def selftest():
+    import subprocess, tempfile
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, "scripts"))
+        open(os.path.join(d, "scripts", "real.sh"), "w").close()
+        open(os.path.join(d, "doc.md"), "w").write("see scripts/real.sh\n")
+        lane = os.path.join(d, ".claude", "worktrees", "lane")
+        os.makedirs(lane)
+        open(os.path.join(lane, ".git"), "w").write("gitdir: elsewhere\n")
+        open(os.path.join(lane, "doc.md"), "w").write("see scripts/only-on-the-lane.sh\n")
+        run = lambda: subprocess.run([sys.executable, __file__, d], capture_output=True, text=True)
+        ok1 = run().returncode == 0
+        open(os.path.join(d, "doc.md"), "a").write("and scripts/missing.sh\n")
+        ok2 = run().returncode == 1
+    if ok1 and ok2:
+        print("selftest: 2 case(s) — a missing path fails, a lane worktree's own paths are not read")
+        return 0
+    print("selftest failed: worktree skipped=%s, missing caught=%s" % (ok1, ok2), file=sys.stderr)
+    return 1
+
+
 def main():
+    if sys.argv[1:] == ["--selftest"]:
+        return selftest()
     root = sys.argv[1] if len(sys.argv) > 1 else "."
     os.chdir(root)
 
     found = set()
     for dirpath, dirnames, filenames in os.walk("."):
-        dirnames[:] = [d for d in dirnames if d not in (".git", "node_modules")]
+        # A directory holding its own `.git` is another checkout: a lane's worktree
+        # under .claude/worktrees, whose documents name files on its branch, not
+        # on this one. Walking into it failed the release gate of a clean main.
+        dirnames[:] = [d for d in dirnames if d not in (".git", "node_modules")
+                       and not os.path.exists(os.path.join(dirpath, d, ".git"))]
         for name in filenames:
             if not name.endswith((".md", ".json")):
                 continue
