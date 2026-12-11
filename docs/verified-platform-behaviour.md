@@ -1744,6 +1744,7 @@ turn first shows it, once. That last point is by construction and the selftest, 
 measurement of two interactive sessions.
 
 Verified: 2026-12-11 · Claude Code 2.1.345 · `scripts/probes/session-messaging.sh`
+
 ## 35. Whether a session is still in a worktree, readable from outside
 
 Measured **2026-12-11** on **2.1.345** with `scripts/probes/worktree-liveness.sh`: one headless Haiku
