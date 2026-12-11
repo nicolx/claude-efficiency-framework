@@ -44,6 +44,13 @@ and the machine that cut it still ran the previous version.
   `up_to_date` and `not_found` apart (`docs/verified-platform-behaviour.md` § 33,
   `scripts/probes/plugin-update.sh`).
 
+### Fixed
+
+- **Two queue runners could integrate at once.** A runner creates the lock and writes its holder in
+  two steps; a second runner reading the lock in between found it empty and took it over as stale.
+  An empty lock younger than ten seconds is now treated as held. Found by this release's own
+  automatic gate, under the load of an integration running beside it.
+
 ## [0.34.0] — 2026-12-10
 
 ### Changed — finished work is delivered by the agent, end to end

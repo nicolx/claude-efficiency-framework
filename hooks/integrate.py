@@ -137,6 +137,17 @@ def acquire(d, entry=""):
             holder = ship.read(path) or {}
             if holder and ship.alive(holder):
                 return False, holder
+            # An empty lock is one a runner has just created and not yet
+            # written: O_EXCL and json.dump are two steps. Taking it over as
+            # stale let two runners integrate at once — caught under load, by
+            # the release gate's selftest. Only an old empty file is stale.
+            if not holder:
+                try:
+                    if time.time() - os.path.getmtime(path) < 10:
+                        return False, {}
+                except OSError:
+                    continue   # gone already: try again to take it
+            stale = holder
             stale = holder
             try:
                 os.remove(path)   # its runner is gone: take over, and say so

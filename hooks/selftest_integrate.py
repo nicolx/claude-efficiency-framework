@@ -198,6 +198,13 @@ def case_lock():
         check("a lock whose runner is dead is taken over, and the stale holder is reported",
               ok3 and stale and stale.get("entry") == "worktree-x", str(stale))
         integrate.release(d)
+        open(os.path.join(d, "lock"), "w").close()   # created, not yet written
+        ok4, _ = integrate.acquire(d)
+        check("a lock just created and not yet written is not taken over as stale", not ok4)
+        os.utime(os.path.join(d, "lock"), (time.time() - 60, time.time() - 60))
+        ok5, _ = integrate.acquire(d)
+        check("…but an old empty one is", ok5)
+        integrate.release(d)
         # Two real runners racing: exactly one integrates the entry.
         r.lane("a", {"a.txt": "a\n"})
         r.q("submit", "worktree-a", "--no-run")
