@@ -15,6 +15,43 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+### Added — the observer: the developer sees autonomous work happen (G-OBSERVER)
+
+- **`lanes.py watch`**: a self-refreshing view of every lane, read from their own files: one overall
+  bar with an ETA, then per lane its bar, ETA and its `run.md` tasks as ✅ DONE / 🔄 IN PROGRESS /
+  ⏳ WAITING / ⛔ BLOCKED (BLOCKED is the developer's, and says for what: a guard's reason, a
+  permission, a frozen queue), the lane's last action read from the tail of its transcript, and a
+  number key that runs `claude attach`. Percentage is tasks closed over tasks; the ETA is the mean
+  duration of the lane's closed tasks (now recorded by the Stop hook as `task_durations`) times
+  what is left, and says "estimating" before the first. `--once` prints one frame.
+- **Status line**: the lanes' names are followed by the compact form, `▓▓▓░░░ 50% · ~19 min · ⛔1`.
+- **System notifications** when a lane lands, the queue freezes, a run is stopped by a guard, or a
+  lane waits on the developer (`osascript` / `notify-send`, detached; `notify: off` in the policy
+  silences them).
+- **One final report**: when every lane a session opened has finished, the last lane to land is told
+  to `SendMessage` that session a digest (it wakes an idle session, § 34), or, if the session is
+  not running, the digest is handed to it at its next prompt. Said once; the session turns it into
+  a single Signals report. `lanes.py report` prints it.
+- Measured first (§ 39, `scripts/probes/observer.sh`): where a `--bg` lane's transcript lives and
+  that it can be tailed, that a notification can be raised with no terminal, and that the status
+  line renders a block (§ 12).
+
+### Fixed — an integrated lane closes (G-LANE-CLOSE-MERGED)
+
+- `lanes.py close` no longer refuses a lane whose branch the queue already deleted: the queue entry
+  (`done`, now carrying the `tip` it merged) is the evidence the work is on the base, so an
+  integrated lane stops being listed as `not running` for ever.
+
+### Fixed — a lane's run is not stopped for spend it could not measure (G-SPEND-UNMEASURED)
+
+- A nested `claude -p --no-session-persistence` (a probe, an eval suite) started in a lane's folder
+  ends turns with a `transcript_path` that is never written. When it ended one before the lane did,
+  it took ownership of the lane's run, spend was unmeasurable, and the fail-closed guard stopped
+  the run (`BLOCKED`) over work that was fine. `autopilot-stop.py` now leaves an unowned run alone
+  for a session whose named transcript is not on disk; an owner that cannot be measured still stops
+  the run. Measured in § 38 (`scripts/probes/spend-bg.sh`), with a selftest case that fails without
+  the fix.
+
 ## [0.36.0] — 2026-12-11
 
 ### Fixed — the release gate read other lanes' worktrees
@@ -164,43 +201,6 @@ while this section has content, so it can never again describe work consumers al
   stream event whose `message` is a string.
 - The platform's stall cap is not 9 any more: 9 to 17 invocations on one hook, 15 to 16 each on two.
   Guard 4's margin only grew; § 2 and § 3 say so.
-
-### Added — the observer: the developer sees autonomous work happen (G-OBSERVER)
-
-- **`lanes.py watch`**: a self-refreshing view of every lane, read from their own files: one overall
-  bar with an ETA, then per lane its bar, ETA and its `run.md` tasks as ✅ DONE / 🔄 IN PROGRESS /
-  ⏳ WAITING / ⛔ BLOCKED (BLOCKED is the developer's, and says for what: a guard's reason, a
-  permission, a frozen queue), the lane's last action read from the tail of its transcript, and a
-  number key that runs `claude attach`. Percentage is tasks closed over tasks; the ETA is the mean
-  duration of the lane's closed tasks (now recorded by the Stop hook as `task_durations`) times
-  what is left, and says "estimating" before the first. `--once` prints one frame.
-- **Status line**: the lanes' names are followed by the compact form, `▓▓▓░░░ 50% · ~19 min · ⛔1`.
-- **System notifications** when a lane lands, the queue freezes, a run is stopped by a guard, or a
-  lane waits on the developer (`osascript` / `notify-send`, detached; `notify: off` in the policy
-  silences them).
-- **One final report**: when every lane a session opened has finished, the last lane to land is told
-  to `SendMessage` that session a digest (it wakes an idle session, § 34), or, if the session is
-  not running, the digest is handed to it at its next prompt. Said once; the session turns it into
-  a single Signals report. `lanes.py report` prints it.
-- Measured first (§ 39, `scripts/probes/observer.sh`): where a `--bg` lane's transcript lives and
-  that it can be tailed, that a notification can be raised with no terminal, and that the status
-  line renders a block (§ 12).
-
-### Fixed — an integrated lane closes (G-LANE-CLOSE-MERGED)
-
-- `lanes.py close` no longer refuses a lane whose branch the queue already deleted: the queue entry
-  (`done`, now carrying the `tip` it merged) is the evidence the work is on the base, so an
-  integrated lane stops being listed as `not running` for ever.
-
-### Fixed — a lane's run is not stopped for spend it could not measure (G-SPEND-UNMEASURED)
-
-- A nested `claude -p --no-session-persistence` (a probe, an eval suite) started in a lane's folder
-  ends turns with a `transcript_path` that is never written. When it ended one before the lane did,
-  it took ownership of the lane's run, spend was unmeasurable, and the fail-closed guard stopped
-  the run (`BLOCKED`) over work that was fine. `autopilot-stop.py` now leaves an unowned run alone
-  for a session whose named transcript is not on disk; an owner that cannot be measured still stops
-  the run. Measured in § 38 (`scripts/probes/spend-bg.sh`), with a selftest case that fails without
-  the fix.
 
 ## [0.35.0] — 2026-12-11
 
