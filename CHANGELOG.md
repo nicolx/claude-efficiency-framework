@@ -45,6 +45,7 @@ while this section has content, so it can never again describe work consumers al
 - `scripts/lib/check-charter-budget.py` fails the gate when `AUTONOMY-CHARTER.md` passes 18000
   bytes; its selftest proves an oversized charter is refused. The charter, injected into every
   session, was trimmed from 18.7 KB to 17.4 KB, with the new sources rule added, and no rule removed.
+
 ### Added — one backlog per project, shared by every worktree (G-BACKLOG-ISOLATION)
 
 - The backlog lives in the git common directory (`.git/efficiency/backlog.md`): the same file from the
