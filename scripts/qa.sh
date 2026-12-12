@@ -278,6 +278,27 @@ else
     skip "measurement provenance" "python3 not found"
 fi
 
+# ── release fragments: the queue and the section numberer run their selftests ─
+# Both ship a --selftest that nothing ran; this section used to check only that
+# they parse. A selftest that goes red here is a release that cannot be cut.
+section "release fragments"
+if command -v python3 >/dev/null 2>&1; then
+    if out=$(python3 scripts/lib/fragments.py --selftest 2>&1); then
+        ok "fragments selftest: $(printf '%s' "$out" | tail -1)"
+    else
+        bad "fragments selftest"
+        printf '%s\n' "$out" | tail -20 | sed 's/^/        /'
+    fi
+    if out=$(python3 scripts/lib/new-sections.py --selftest 2>&1); then
+        ok "new-sections selftest: $(printf '%s' "$out" | tail -1)"
+    else
+        bad "new-sections selftest"
+        printf '%s\n' "$out" | tail -20 | sed 's/^/        /'
+    fi
+else
+    skip "release fragments" "python3 not found"
+fi
+
 # ── 4c. the probes' own command-line flags still exist ───────────────────────
 # `--max-turns` left `claude --help` on 2.1.296 while staying accepted, and the
 # probes bound themselves with it. A flag that quietly stops being honoured does
