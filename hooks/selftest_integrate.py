@@ -794,6 +794,51 @@ def case_prune_landed_worktrees():
         r.done()
 
 
+def case_session_is_told_to_leave_a_landed_worktree():
+    """G-SESSION-WORKTREE-EXIT: once a session's own branch has landed, `integrate --wait`
+    tells it to leave with ExitWorktree keep — whose remove counts commits since the cut,
+    not commits missing from the base (§ 45) — and prune then takes the worktree. Never
+    for work that is not wholly in the base, a run with work left, or a lane."""
+    r = Repo()
+    def integrate(wt, sid=""):
+        env = dict(r.env, CLAUDE_CODE_SESSION_ID=sid)
+        p = subprocess.run([sys.executable, LANES, "integrate", "--wait"], cwd=wt, env=env,
+                           capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
+        return p.returncode, p.stdout + p.stderr
+    told = lambda out: "ExitWorktree" in out
+    try:
+        landed = r.lane("landed", {"landed.txt": "l\n"})
+        code, out = integrate(landed)
+        check("a session whose branch landed is told to leave its worktree with keep",
+              code == 0 and told(out) and 'action "keep"' in out and "integrate.py prune" in out, out)
+        code, out = r.q("prune")
+        check("…and once it has, prune removes the worktree and its branch",
+              not os.path.isdir(landed) and not r.git("branch", "--list", "worktree-landed"), out)
+
+        dirty = r.lane("dirty", {"dirty.txt": "d\n"})
+        r.write("scratch.txt", "not committed\n", cwd=dirty)
+        code, out = integrate(dirty)
+        check("a worktree with uncommitted work is never told to leave", not told(out), out)
+
+        red = r.lane("red", {"red.txt": "the queue gate fails on this\n"})
+        code, out = integrate(red)
+        check("a branch the queue did not merge is never told to leave",
+              not told(out) and r.entry("worktree-red").get("status") != "done", out)
+
+        running = r.lane("running", {"running.txt": "r\n"})
+        os.makedirs(os.path.join(running, ".efficiency"), exist_ok=True)
+        r.write(".efficiency/run.md", "---\nstatus: ACTIVE\n---\n\n## Tasks\n- [x] T1 one\n- [ ] T2 two\n",
+                cwd=running)
+        code, out = integrate(running)
+        check("a session with a run that has work left is not told to leave", not told(out), out)
+
+        own = r.lane("ownlane", {"ownlane.txt": "o\n"}, lane_record={})
+        code, out = integrate(own, sid="sess-ownlane")
+        check("a lane, which the queue closes itself, is not told to leave", not told(out), out)
+    finally:
+        r.done()
+
+
 def remote_moves_ahead(r, name, files):
     """Someone else pushes to the remote's base, behind the queue's back."""
     other = os.path.join(r.root, "other-" + name)
@@ -915,7 +960,7 @@ def run():
              case_dirty_main_checkout_pauses, case_critical_integrates_without_a_person,
              case_resume_after_merge, case_uncommitted_lane_is_refused, case_lane_integrates_itself,
              case_surfaces, case_no_push_to_base_beside_the_queue, case_exclusive_waits_for_the_lock, case_release_trusts_the_queue_gate,
-             case_prune_landed_worktrees, case_diverged_base_recovers,
+             case_prune_landed_worktrees, case_session_is_told_to_leave_a_landed_worktree, case_diverged_base_recovers,
              case_local_commits_are_not_the_queues_to_rebase]
     for c in cases:
         try:

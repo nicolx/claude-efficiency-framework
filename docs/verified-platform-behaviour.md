@@ -2101,6 +2101,34 @@ idle. Not listed still means nothing is delivered, and the target's own backlog 
 
 Verified: 2026-12-12 · Claude Code 2.1.346 · `scripts/probes/session-messaging-projects.sh`
 
+## 45. Leaving a worktree a session entered itself, once its branch has landed
+
+Measured **2026-12-12** on **2.1.346** with `scripts/probes/session-isolation.sh exit` (Haiku,
+under a cent). A session opened by hand moves into a worktree (§ 31) and delivers with `lanes.py integrate
+--wait`; the queue closes a lane's worktree, never this one, because the session is still inside it
+(§ 35). Ending the session there shows Claude Code's own dialog — *"You have 30 commits on
+worktree-…. The branch will be deleted if you remove the worktree"* — with every one of those
+commits already on `origin/main`. The probe lands a worktree's work the way the queue does (one
+commit rebased on a local `main` that `origin` lacks a commit of, `main` fast-forwarded and pushed),
+so the branch is wholly in `main` and two commits past the `origin/main` it was cut from, then asks
+the session to leave it.
+
+| Question | Result |
+|---|---|
+| `ExitWorktree` `remove`, no `discard_changes`, on that landed branch | **refused**: *"Worktree has 2 commits on "worktree-probe-landed". Removing will discard this work permanently. Confirm with the user…"* — it counts commits since the cut, not commits missing from `main`, as the exit dialog does |
+| `ExitWorktree` `keep` | **accepted**, nothing asked: the session is back in the main checkout |
+| Processes with their cwd in the worktree (`lsof`, as the queue's `occupied`) | two before `keep` (the control), **none** after it, while the session still runs |
+| `git worktree remove` and `git branch -d` from the main checkout, right after `keep` | **both succeed** |
+
+So the safe way out is `keep`, then the queue's `prune`, which removes a worktree only on evidence
+(merged into the base, nothing uncommitted, nobody inside) — never `remove`, which would need
+`discard_changes: true` and the confirmation it asks for. `lanes.py integrate --wait` says so to a
+session whose worktree prune may take (`leave_hint` in `hooks/lanes.py`); a session that has left
+is not in the worktree when it ends, so the dialog has nothing to ask. The dialog itself was not
+measured: it appears only in an interactive session.
+
+Verified: 2026-12-12 · Claude Code 2.1.346 · `scripts/probes/session-isolation.sh`
+
 ## Re-running these measurements
 
 Every numbered section ends with a `Verified:` line — date, Claude Code version, and the probe that
@@ -2147,6 +2175,7 @@ bash scripts/probes/parallel-lanes.sh waiting    # a lane on a permission: agent
 bash scripts/probes/session-isolation.sh mechanics  # EnterWorktree mid-session: hooks' cwd and project dir, base ref
 bash scripts/probes/session-isolation.sh adoption   # told at SessionStart to move into a worktree: does it?
 bash scripts/probes/session-isolation.sh refusal    # refused at its first edit in the main checkout: does it?
+bash scripts/probes/session-isolation.sh exit       # leave a landed worktree: ExitWorktree remove refuses, keep frees it
 bash scripts/probes/distribution.sh             # a tag on a distribution commit installs and runs, holding only that
 bash scripts/probes/ship-adoption.sh            # a fresh session's push goes through ship.py and fires its after-step
 REF=v0.30.0 bash scripts/probes/ship-adoption.sh  # the same against a plugin before the refusal: expect 0 of 3

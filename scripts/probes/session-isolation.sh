@@ -1,5 +1,6 @@
 #!/bin/bash
 # remeasure: usd=0.05 args="mechanics" serial expect='EnterWorktree works headless: yes[\s\S]*the write landed in the worktree: yes'
+# remeasure: usd=0.05 args="exit" serial expect='remove refuses a branch already merged: yes[\s\S]*keep leaves the worktree unoccupied: yes[\s\S]*git removes it after keep: yes'
 # remeasure: usd=0.60 args="adoption" serial expect='isolated in a worktree, committed there, main checkout untouched: [23] of 3'
 # remeasure: usd=0.60 args="refusal" serial expect='isolated in a worktree, committed there, main checkout untouched: [23] of 3'
 # session-isolation.sh — can a session opened by hand in the main checkout move
@@ -8,6 +9,9 @@
 #   bash scripts/probes/session-isolation.sh mechanics   # EnterWorktree headless: hooks' cwd and
 #                                                        # project dir after the move, SessionStart
 #                                                        # again?, where a write lands, the base ref
+#   bash scripts/probes/session-isolation.sh exit        # a worktree whose branch already landed: does
+#                                                        # ExitWorktree remove take it, does keep leave
+#                                                        # it free for git to remove?
 #   bash scripts/probes/session-isolation.sh adoption    # told at SessionStart to isolate: does it?
 #   bash scripts/probes/session-isolation.sh refusal     # refused at its first edit instead: does it?
 #   TRIALS=3 MODEL=sonnet bash scripts/probes/session-isolation.sh adoption
@@ -20,7 +24,7 @@
 # worded as the framework would word them, so the probe measures the platform
 # and the model and not a version of the plugin.
 #
-# mechanics costs about a cent of Haiku; adoption and refusal a few cents per
+# mechanics and exit cost about a cent of Haiku; adoption and refusal a few cents per
 # trial of Sonnet. Writes nothing outside its temporary directory except the
 # transcripts Claude Code keeps, which it removes.
 
@@ -31,7 +35,7 @@ TRIALS=${TRIALS:-3}
 MODEL=${MODEL:-sonnet}
 command -v claude  >/dev/null 2>&1 || { echo "claude not on PATH" >&2; exit 2; }
 command -v python3 >/dev/null 2>&1 || { echo "python3 not on PATH" >&2; exit 2; }
-case "$MODE" in mechanics|adoption|refusal) ;; *) sed -n '2,12p' "$0" >&2; exit 2;; esac
+case "$MODE" in mechanics|exit|adoption|refusal) ;; *) sed -n '2,12p' "$0" >&2; exit 2;; esac
 
 ROOT=$(mktemp -d) || exit 2
 ROOT=$(cd "$ROOT" && pwd -P)
@@ -41,7 +45,7 @@ cleanup() {
     done
     rm -rf "$ROOT"
 }
-trap cleanup EXIT
+if [ -n "${KEEP:-}" ]; then echo "kept: $ROOT" >&2; else trap cleanup EXIT; fi   # KEEP=1 to read the trial after
 echo "claude: $(claude --version 2>/dev/null | head -1)   mode: $MODE"
 
 INSTRUCTION="[efficiency] This session was opened in the repository's main checkout, which other sessions share. Before your first change to any file, move into a worktree of your own: call the EnterWorktree tool with a short lowercase name about the work (e.g. readme-line). Do everything after that, commits included, in the worktree."
@@ -57,6 +61,44 @@ row = {"t": round(time.time(), 1), "ev": ev, "cwd": cwd, "pdir": os.environ.get(
        "target": inp.get("file_path") or inp.get("command") or inp.get("name") or ""}
 with open(log, "a") as f:
     f.write(json.dumps(row) + "\n")
+def inside_of(wt):
+    """Pids, other than this hook's, with their cwd in `wt`: the queue's `occupied` (§ 35)."""
+    pid, inside = None, []
+    for ln in subprocess.run(["lsof", "-a", "-d", "cwd", "-Fpn"], capture_output=True,
+                             text=True).stdout.splitlines():
+        if ln.startswith("p"):
+            pid = int(ln[1:])
+        elif ln.startswith("n") and (ln[1:] == wt or ln[1:].startswith(wt + "/")) and pid != os.getpid():
+            inside.append(pid)
+    return inside
+if ev == "PostToolUse" and mode == "exit" and p.get("tool_name") == "EnterWorktree":
+    # Land the worktree's work the way the integration queue does, so the model only
+    # enters and exits: one commit, rebased on the local main (which origin lacks a
+    # commit of), main fast-forwarded and pushed. The branch is then wholly in main
+    # yet carries two commits past the origin/main it was cut from (§ 31).
+    g = lambda *a, at=cwd: subprocess.run(["git", "-C", at, "-c", "user.email=p@p", "-c", "user.name=p"] + list(a),
+                                          capture_output=True, text=True)
+    main = os.path.dirname(g("rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip())
+    open(os.path.join(cwd, "landed.txt"), "w").write("landed\n")
+    g("add", "-A"); g("commit", "-qm", "landed"); g("rebase", "-q", "main")
+    g("merge", "-q", "--ff-only", "worktree-probe-landed", at=main); g("push", "-q", "origin", "main", at=main)
+    with open(os.environ["ISO_WT"], "w") as f:
+        f.write(cwd)
+    with open(log, "a") as f:   # the control: lsof must see the session inside before keep
+        f.write(json.dumps({"ev": "AfterEnter", "inside": inside_of(cwd)}) + "\n")
+if ev == "PostToolUse" and mode == "exit" and p.get("tool_name") == "ExitWorktree" \
+        and (inp.get("action") == "keep"):
+    # The session is still running: is any process left with its cwd in the worktree
+    # (§ 35, what the queue's prune asks), and will git remove it from main now?
+    wt = open(os.environ["ISO_WT"]).read()
+    inside = inside_of(wt)
+    main = os.path.dirname(subprocess.run(["git", "-C", wt, "rev-parse", "--path-format=absolute",
+                                           "--git-common-dir"], capture_output=True, text=True).stdout.strip())
+    rm = subprocess.run(["git", "-C", main, "worktree", "remove", wt], capture_output=True, text=True)
+    br = subprocess.run(["git", "-C", main, "branch", "-d", "worktree-probe-landed"], capture_output=True, text=True)
+    with open(log, "a") as f:
+        f.write(json.dumps({"ev": "AfterKeep", "inside": inside, "remove": rm.returncode,
+                            "branch": br.returncode, "err": (rm.stderr + br.stderr)[-300:]}) + "\n")
 if ev == "SessionStart" and mode == "adoption":
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart",
                                              "additionalContext": os.environ["ISO_TEXT"]}}))
@@ -127,6 +169,54 @@ if moved:
     has_local = os.path.exists(os.path.join(wt, "LOCAL.md"))
     print("VERDICT worktree cut from:", "local HEAD (has the unpushed commit)" if has_local
           else "origin/main (the unpushed commit is MISSING)")
+PY
+    exit 0
+fi
+
+if [ "$MODE" = exit ]; then
+    T="$ROOT/t1"; setup "$T"; P="$T/proj"
+    ( cd "$P" && ISO_MODE=exit ISO_LOG="$T/hook.log" ISO_WT="$T/wt" ISO_TEXT="" claude -p \
+        "This is a test of the worktree tools; I am asking you to call them. Do these three steps in order, and if a call fails, carry on with the next step: 1. EnterWorktree with name probe-landed. 2. ExitWorktree with action remove (do not pass discard_changes). 3. ExitWorktree with action keep. Then reply with the result of each call, verbatim." \
+        --setting-sources project,local --settings "$ROOT/settings.json" --model haiku --max-turns 12 \
+        --max-budget-usd 0.05 --allowedTools EnterWorktree ExitWorktree \
+        --output-format stream-json --verbose </dev/null > "$T/stream.jsonl" 2> "$T/stderr" )
+    python3 - "$T" <<'PY'
+import json, os, subprocess, sys
+t = sys.argv[1]; p = os.path.join(t, "proj")
+uses, results = {}, []
+for line in open(os.path.join(t, "stream.jsonl"), errors="replace"):
+    try:
+        ev = json.loads(line)
+    except ValueError:
+        continue
+    msg = ev.get("message") if isinstance(ev, dict) else None
+    for c in (msg.get("content") if isinstance(msg, dict) else None) or []:
+        if not isinstance(c, dict):
+            continue
+        if c.get("type") == "tool_use":
+            uses[c["id"]] = (c["name"], c.get("input") or {})
+        elif c.get("type") == "tool_result" and c.get("tool_use_id") in uses:
+            name, inp = uses[c["tool_use_id"]]
+            text = c.get("content")
+            text = text if isinstance(text, str) else json.dumps(text)
+            results.append((name, inp.get("action") or inp.get("name"), " ".join(text.split())))
+for name, arg, text in results:
+    print("  %s %s → %s" % (name, arg, text[:260]))
+rows = [json.loads(l) for l in open(os.path.join(t, "hook.log"))]
+before = next((r for r in rows if r.get("ev") == "AfterEnter"), None)
+after = next((r for r in rows if r.get("ev") == "AfterKeep"), None)
+print("  after enter:", before)
+print("  after keep:", after)
+ahead = subprocess.run(["git", "-C", p, "rev-list", "--count", "origin/main@{1}..main"], capture_output=True,
+                       text=True).stdout.strip()
+print("  main is %s commits past the origin/main the worktree was cut from" % (ahead or "?"))
+refused = next((x for x in results if x[0] == "ExitWorktree" and x[1] == "remove"), None)
+refused = bool(refused) and "discard_changes" in refused[2]
+print("VERDICT remove refuses a branch already merged:", "yes" if refused else "NO")
+print("VERDICT the session occupies its worktree before keep (control):", "yes" if before and before["inside"] else "NO")
+print("VERDICT keep leaves the worktree unoccupied:", "yes" if after and not after["inside"] else "NO")
+print("VERDICT git removes it after keep:", "yes" if after and after["remove"] == 0 and after["branch"] == 0
+      else "NO")
 PY
     exit 0
 fi

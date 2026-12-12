@@ -640,7 +640,48 @@ def cmd_integrate(cwd, args):
     code, branch = git("rev-parse", "--abbrev-ref", "HEAD", cwd=cwd)
     if code != 0 or branch in ("", "HEAD"):
         return fail("no branch checked out here")
-    return integrate.cmd_submit(cwd, [branch] + flags)
+    code = integrate.cmd_submit(cwd, [branch] + flags)
+    if "--wait" in flags:
+        hint = leave_hint(cwd)
+        if hint:
+            print(hint)
+    return code
+
+
+def leave_hint(cwd):
+    """Tell a session whose worktree has wholly landed to leave it, or "" (G-SESSION-WORKTREE-EXIT).
+
+    Left there, the session ends on Claude Code's keep-or-remove dialog, which
+    counts the commits since the worktree was cut, not those missing from the
+    base, so landed work reads as work about to be lost. `ExitWorktree remove`
+    refuses on the same count; `keep` leaves nobody inside, and the queue's
+    prune, which removes only on evidence, then takes worktree and branch
+    (measured, § 45). Said only when this worktree is one prune may take: under
+    .claude/worktrees/, not an open lane's, nothing uncommitted, its branch an
+    ancestor of the base, and no run with work left in it."""
+    top = toplevel(cwd)
+    main = main_checkout(cwd)
+    if not top or in_main_checkout(cwd):
+        return ""
+    if not os.path.realpath(top).startswith(os.path.join(os.path.realpath(main), WORKTREES) + os.sep):
+        return ""
+    if any(os.path.realpath(r.get("worktree") or "") == os.path.realpath(top)
+           for r in records(main) if r.get("status") == "open"):
+        return ""
+    run = run_summary(top)
+    if run and run.get("status") == "ACTIVE" and any(not t["done"] for t in run.get("tasks") or []):
+        return ""
+    if uncommitted(top):
+        return ""
+    base = policy_value(main, "queue_base") or git("rev-parse", "--abbrev-ref", "HEAD", cwd=main)[1] or "main"
+    if git("merge-base", "--is-ancestor", "HEAD", base, cwd=top)[0] != 0:
+        return ""
+    return ("[efficiency] This worktree has wholly landed in `%s` and holds nothing uncommitted. Leave it "
+            "now, without asking: call the ExitWorktree tool with action \"keep\", then run "
+            "`python3 .efficiency/integrate.py prune` — it removes the worktree and its branch once no "
+            "session is inside. Never action \"remove\": it counts commits since the worktree was cut, "
+            "not commits missing from `%s`, and asks to discard work that has landed. Anything you are "
+            "asked to change next goes in a new worktree." % (base, base))
 
 
 def cmd_install_git_hook(cwd, args):

@@ -15,6 +15,25 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.39.0] — 2026-12-12
+
+### Added — a session leaves its own worktree once its work has landed (G-SESSION-WORKTREE-EXIT)
+
+- `hooks/lanes.py`: after `integrate --wait` from a session that moved itself into a worktree,
+  `leave_hint` tells the session to call `ExitWorktree` with `keep` and then run
+  `python3 .efficiency/integrate.py prune`, which removes the worktree and its branch. Said only
+  when prune may take that worktree: it is under `.claude/worktrees/`, it is not an open lane's,
+  it holds nothing uncommitted, its branch is an ancestor of the base, and no run has work left
+  in it. Before this, the session ended on Claude Code's keep-or-remove dialog, which counts the
+  commits made since the worktree was cut rather than those missing from main, so work that had
+  landed read as work about to be lost. Decided against `ExitWorktree remove`: it refuses on the
+  same count and asks for `discard_changes: true` (measured, § 45 of
+  `docs/verified-platform-behaviour.md`). Also decided against a `SessionEnd` hook: the dialog
+  comes first. A lane is not told, because the queue closes it already.
+- `scripts/probes/session-isolation.sh exit` measures all of this with an `lsof` control.
+- `hooks/selftest_integrate.py`: one case for each condition (landed, uncommitted work, not
+  merged, a run with work left, a lane), proved red with the guards removed.
+
 ## [0.38.0] — 2026-12-12
 
 ### Added — a tracked backlog moves into the shared one by itself (G-BACKLOG-MIGRATE)
