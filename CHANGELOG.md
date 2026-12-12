@@ -15,6 +15,17 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.39.1] — 2026-12-12
+
+### Fixed — keep-awake no longer occupies the folder a session is working in
+
+- `hooks/keep-awake.py` starts its guardian and `caffeinate` in `/`. Until now they started in
+  the hook's folder. A guardian started while the session was in a worktree kept that folder as
+  its own working directory until the turn ended, so the queue's `prune` treated a worktree whose
+  work had landed as occupied and kept it. That is the case 0.39.0 hands to prune. Found by the
+  session that delivered 0.39.0, whose own prune answered "nothing". `hooks/selftest_keep_awake.py`
+  covers it with a case that fails without the fix.
+
 ## [0.39.0] — 2026-12-12
 
 ### Added — a session leaves its own worktree once its work has landed (G-SESSION-WORKTREE-EXIT)

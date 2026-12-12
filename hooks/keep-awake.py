@@ -238,7 +238,8 @@ def spawn_guardian(session, mode, claude, cap, transcript):
     proc = subprocess.Popen(
         [sys.executable, os.path.abspath(__file__), "guard", session, mode,
          str(claude), str(int(cap)), transcript or ""],
-        stdin=DEVNULL, stdout=DEVNULL, stderr=DEVNULL, start_new_session=True, close_fds=True)
+        stdin=DEVNULL, stdout=DEVNULL, stderr=DEVNULL, start_new_session=True, close_fds=True,
+        cwd="/")   # never the session's folder: a worktree with a process in it is never pruned (§ 35)
     with open(pidfile(session), "w") as fh:
         fh.write(str(proc.pid))
 
@@ -327,7 +328,7 @@ def guard(session, mode, claude, cap, transcript):
     me = os.getpid()
     try:
         caffeinate = subprocess.Popen(["caffeinate", "-i", "-w", str(me)],
-                                      stdin=DEVNULL, stdout=DEVNULL, stderr=DEVNULL)
+                                      stdin=DEVNULL, stdout=DEVNULL, stderr=DEVNULL, cwd="/")
     except OSError:
         log("caffeinate not found: nothing to hold")
         release(session, own_pid=me)

@@ -29,7 +29,7 @@ HOOK = os.path.join(HERE, "keep-awake.py")
 
 FAKES = {
     # Holds while the process it waits on lives, as the real one does.
-    "caffeinate": '#!/bin/sh\necho "caffeinate $*" >> "$FAKE_LOG"\n'
+    "caffeinate": '#!/bin/sh\necho "caffeinate $* cwd=$(pwd -P)" >> "$FAKE_LOG"\n'
                   'w=""; while [ $# -gt 0 ]; do [ "$1" = -w ] && w="$2"; shift; done\n'
                   'while kill -0 "$w" 2>/dev/null; do sleep 0.1; done\n',
     # Refuses when the case says the sudoers rule is absent. Never executes anything.
@@ -92,14 +92,14 @@ class World:
         time.sleep(0.1)
         return p
 
-    def invoke(self, action, session="s1", claude=None, **env):
+    def invoke(self, action, session="s1", claude=None, cwd=None, **env):
         e = dict(self.env)
         e["EFFICIENCY_KEEP_AWAKE_CLAUDE_PID"] = str((claude or self.claude).pid)
         e.update({k: str(v) for k, v in env.items()})
         r = subprocess.run([sys.executable, HOOK, action],
                            input=json.dumps({"session_id": session,
                                              "transcript_path": self.transcript}),
-                           capture_output=True, text=True, env=e, timeout=30)
+                           capture_output=True, text=True, env=e, timeout=30, cwd=cwd)
         return r.returncode, r.stdout
 
     def guardian(self, session="s1"):
@@ -187,6 +187,25 @@ def _(name):
     w.wait(lambda: "caffeinate" in w.calls())
     check(name, code == 0 and out == "" and pid and ("caffeinate -i -w %d" % pid) in w.calls(),
           "code=%s pid=%s calls=%r" % (code, pid, w.calls()))
+    return w
+
+
+@case("start in a worktree: neither guardian nor caffeinate keeps it occupied")
+def _(name):
+    # Hooks run in the session's folder. A guardian left there made a worktree whose work
+    # had landed look occupied to the queue's prune until the turn ended
+    # (G-SESSION-WORKTREE-EXIT, found by the session that delivered it).
+    w = World()
+    folder = os.path.realpath(os.path.join(w.dir, "worktree"))
+    os.makedirs(folder)
+    code, _ = w.invoke("start", cwd=folder)
+    pid = w.wait(w.guardian) and w.guardian()
+    w.wait(lambda: "caffeinate" in w.calls())
+    lsof = subprocess.run(["lsof", "-a", "-d", "cwd", "-Fn", "-p", str(pid)], capture_output=True,
+                          text=True).stdout if pid else ""
+    check(name, code == 0 and pid and "n/" in lsof and folder not in lsof
+          and "caffeinate" in w.calls() and "cwd=" + folder not in w.calls(),
+          "pid=%s lsof=%r calls=%r" % (pid, lsof, w.calls()))
     return w
 
 
