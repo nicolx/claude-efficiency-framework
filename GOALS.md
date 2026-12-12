@@ -77,6 +77,31 @@ find the bounded, automatic version.
 - **Zero questions.** The goal is that every remaining question is one only the developer could
   answer.
 
+## When it is 1.0
+
+1.0 says to a consumer: what you pin now will not move under you. It is the developer's decision,
+taken on purpose: before 1.0 a release fragment's `bump: major` counts as minor
+(`scripts/lib/fragments.py`), so no branch can reach it by accident. These conditions make the
+decision a check rather than an opinion. All of them hold at once, observed, not expected:
+
+1. **The consumer contract has stopped moving.** No change of the changelog's *major* kind (a
+   consumer must edit their config to keep working) and no renamed or removed policy key, template
+   field, skill or agent in the last three minor releases.
+2. **Releases cut themselves.** The queue's stamp is switched on in this repo (`G-RELEASE-AT-QUEUE`,
+   phase B2), and the last three releases were written by it, with no version file edited by hand.
+3. **Unattended runs finish.** The last five autopilot runs here ended DONE or on a declared
+   `stop_for`; none was stopped by a defect of the framework itself (an unmeasured spend, a gate run
+   on a half-written tree, a guard firing on the wrong session).
+4. **No open guard defect on the critical tier.** The backlog holds no open item against a path the
+   policy lists as `critical`.
+5. **The measurements are current.** The gate reports no section due for re-measurement on the
+   installed Claude Code.
+6. **It works somewhere else.** At least one other project has adopted the framework and landed
+   autonomous work end to end with it.
+
+The numbers are a starting point; changing them is a decision like any other, made here, in
+writing, before the release and not for it.
+
 ## How the gate holds this
 
 `scripts/lib/check-no-human-step.py` fails the gate when a shipped file tells the model that a

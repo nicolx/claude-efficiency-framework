@@ -15,6 +15,14 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+### Added — when it is 1.0
+
+- `GOALS.md` gains "When it is 1.0": six observable conditions (the consumer contract unchanged for
+  three minor releases, releases cut by the queue's stamp, the last five autopilot runs finished
+  without a framework defect, no open critical-tier guard defect, measurements current, adopted and
+  used end to end in another project). The changelog defined what a major change is but never when
+  the framework would reach 1.0, so the question could only be answered by opinion.
+
 ## [0.42.0] — 2026-12-12
 
 ### Added — a queue step that stamps (G-RELEASE-AT-QUEUE)
