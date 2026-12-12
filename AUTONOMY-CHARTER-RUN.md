@@ -14,5 +14,5 @@ reaches `min_wave`, both in the policy's `parallel` block. Duration matters more
 
 The order: the developer's word first, in any language (*"go fast"*, *"fai in fretta"* force fast;
 *"save money"*, *"risparmia"* force economy), then `default_mode`, and only when that says `auto`,
-the test above. In a plan the mode is one line of it. Independent reads and searches go out in
-parallel in every mode.
+the test above. In a plan the mode is one line of it; outside one, apply the same test and log
+the choice. Independent reads and searches go out in parallel in every mode.
