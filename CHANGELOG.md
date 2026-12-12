@@ -15,6 +15,16 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.40.1] — 2026-12-12
+
+### Fixed — `integrate --wait` no longer ends in a traceback over a null run field (G-LEAVE-HINT-NONE)
+
+- `hooks/lanes.py`: `run_summary` read `task_durations` with `.get(key, [])`. In a run the hook
+  has not timed yet that field holds `null`, so `leave_hint` (0.39.0) crashed after the result had
+  already been printed. It now treats `null` or a non-list as empty. `leave_hint` is also never
+  fatal now: on a defect it says nothing, because the delivery has already happened.
+  `hooks/selftest_integrate.py` adds a case with a null field, which fails without the fix.
+
 ## [0.40.0] — 2026-12-12
 
 ### Added — a critical edit waits for the architect (G-EVAL-CRITICAL-FLAKY)

@@ -902,6 +902,14 @@ def case_session_is_told_to_leave_a_landed_worktree():
         check("a session with a run that has work left is not told to leave, and is told why",
               not told(out) and stays(out, "its run has work left"), out)
 
+        done_run = r.lane("donerun", {"donerun.txt": "d\n"})
+        os.makedirs(os.path.join(done_run, ".efficiency"), exist_ok=True)
+        r.write(".efficiency/run.md", "---\nstatus: DONE\n---\n\n## Tasks\n- [x] T1 one\n", cwd=done_run)
+        r.write(".efficiency/autopilot.json", '{"task_durations": null}', cwd=done_run)
+        code, out = integrate(done_run)
+        check("a finished run whose state holds null fields is told to leave, without a traceback",
+              told(out) and "Traceback" not in out, out)
+
         own = r.lane("ownlane", {"ownlane.txt": "o\n"}, lane_record={})
         code, out = integrate(own, sid="sess-ownlane")
         check("a lane, which the queue closes itself, is not told to leave",

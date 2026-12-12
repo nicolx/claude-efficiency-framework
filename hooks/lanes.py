@@ -659,7 +659,10 @@ def cmd_integrate(cwd, args):
         return fail("no branch checked out here")
     code = integrate.cmd_submit(cwd, [branch] + flags)
     if "--wait" in flags:
-        hint = leave_hint(cwd)
+        try:
+            hint = leave_hint(cwd)
+        except Exception:   # never fatal for its own defects: the delivery already happened
+            hint = ""
         if hint:
             print(hint)
     return code
@@ -794,7 +797,10 @@ def run_summary(wt):
             tasks.append({"id": m.group(2), "done": m.group(1) != " ",
                           "text": ANNOTATION.split(m.group(4), 1)[0].strip()})
     state = read(os.path.join(wt, ".efficiency", "autopilot.json")) or {}
-    durations = [d for d in state.get("task_durations", []) if isinstance(d, (int, float)) and d > 0]
+    state = state if isinstance(state, dict) else {}
+    durations = state.get("task_durations")   # null in a run the hook has not timed yet
+    durations = [d for d in (durations if isinstance(durations, list) else [])
+                 if isinstance(d, (int, float)) and d > 0]
     return {"status": (front.get("status") or "").upper(), "current": front.get("current_task") or "",
             "reason": front.get("blocked_reason") or "", "tasks": tasks, "durations": durations,
             "started": parse_iso(state.get("task_started_at") or front.get("task_started_at"))}
