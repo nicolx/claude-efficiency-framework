@@ -58,8 +58,40 @@ def _strip_heredocs(command):
     return "\n".join(out), bodies
 
 
+# shlex drops the quotes and the backslash, so a quoted or escaped `>` would come out
+# indistinguishable from the operator. Mask those characters before it sees them; the
+# words are unmasked in _segments, after the operators have been told apart.
+MASK = {ch: chr(0xE000 + i) for i, ch in enumerate(PUNCT) if ch != "\n"}
+UNMASK = {v: k for k, v in MASK.items()}
+
+
+def _mask_quoted(command):
+    out, quote, i = [], None, 0
+    while i < len(command):
+        ch = command[i]
+        if ch == "\\" and quote != "'" and i + 1 < len(command):
+            out.append(ch)
+            i += 1
+            out.append(MASK.get(command[i], command[i]))
+        elif quote:
+            if ch == quote:
+                quote = None
+            out.append(MASK.get(ch, ch) if quote else ch)
+        elif ch in "'\"":
+            quote = ch
+            out.append(ch)
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _unmask(word):
+    return "".join(UNMASK.get(ch, ch) for ch in word)
+
+
 def _tokens(command):
-    lex = shlex.shlex(command, posix=True, punctuation_chars=PUNCT)
+    lex = shlex.shlex(_mask_quoted(command), posix=True, punctuation_chars=PUNCT)
     lex.whitespace = " \t\r"
     lex.whitespace_split = True
     return list(lex)
@@ -91,12 +123,12 @@ def _segments(tokens):
             i += 1                      # its operand is not written
         elif t in WRITE_REDIRECTS:
             if nxt is not None and not _is_punct(nxt):
-                cur["targets"].append(nxt)
+                cur["targets"].append(_unmask(nxt))
             i += 1
         elif _is_punct(t):
             pass                        # a fused redirection nobody recognises
         else:
-            cur["words"].append(t)
+            cur["words"].append(_unmask(t))
         i += 1
     segs.append(cur)
     return segs, n_here

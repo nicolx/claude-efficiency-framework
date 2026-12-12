@@ -15,6 +15,39 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.40.2] — 2026-12-12
+
+### Fixed — a labelled reviewer verdict counts (G-VERDICT-LABEL)
+
+- `hooks/integrate.py`: `verdict_of` read only a last line that *starts* with the verdict, so a
+  reviewer ending `**Verdict: PASS**` recorded nothing and the queue refused a reviewed branch. An
+  optional `Verdict:` label, with markdown around it, may now precede the word. Still the last line
+  only: a verdict in the middle of a report does not count.
+
+### Fixed — a resumed runner does not fail a lane already closed (G-QUEUE-RESUMED-CLOSE-FAILED)
+
+- `hooks/integrate.py`: a runner resumed after its first `lanes.py close` had finished ran close
+  again and recorded `close failed` for a lane that was closed. A lane whose registry already says
+  `closed` now marks the step `ok` without running close.
+
+### Fixed — a quoted or escaped `>` is not a write (G-CLAIM-BASH-ESCAPED-REDIRECT)
+
+- `hooks/lib/shell_writes.py`: shlex drops quotes and backslashes, so `echo \> .efficiency/run.md`
+  and `echo ">" .efficiency/run.md` read as writes of the run file and could hand the run to the
+  wrong session. Quoted and escaped operator characters are masked before tokenising and restored in
+  the words, so they stay words.
+
+### Fixed — background spawns are no descendants of the session (G-DETACH-OTHER-SPAWNS)
+
+- `hooks/ship.py`: new `detach()`, the trampoline `integrate.py` already used for its runner: a
+  short-lived intermediate starts the child and exits, so the child is reparented to pid 1 and
+  `claude stop` on the session cannot take it down (§ 26, `stopkill`). The worktree setup and the
+  notifier in `hooks/lanes.py`, the tools inventory in `hooks/session-start.py` and the keep-awake
+  guardian in `hooks/keep-awake.py` now go through it, and so does `start_runner` in
+  `hooks/integrate.py`, whose own copy of the trampoline is gone. The guardian is never started
+  twice: when the trampoline times out it is killed and the pid it already printed is kept, and no
+  fallback spawn follows.
+
 ## [0.40.1] — 2026-12-12
 
 ### Fixed — `integrate --wait` no longer ends in a traceback over a null run field (G-LEAVE-HINT-NONE)

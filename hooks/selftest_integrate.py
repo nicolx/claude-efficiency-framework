@@ -638,6 +638,40 @@ def case_lane_integrates_itself():
         r.done()
 
 
+def case_verdict_label():
+    sys.path.insert(0, HERE)
+    import integrate
+    got = {t: integrate.verdict_of(t) for t in (
+        "x\n\n**Verdict: PASS**", "x\n\nVerdict: PASS", "x\n\n**Verdict:** PASS",
+        "x\n\n**verdict: changes requested**", "Verdict: PASS\n\nCHANGES REQUESTED", "Verdict: PASS\n\nthanks")}
+    vals = list(got.values())
+    check("a `Verdict:` label, with markdown around it, still records the verdict, last line only",
+          vals == ["PASS", "PASS", "PASS", "CHANGES REQUESTED", "CHANGES REQUESTED", None], repr(vals))
+
+
+def case_resumed_runner_finds_the_lane_closed():
+    r = Repo()
+    try:
+        wt = r.lane("rc", {"rc.txt": "r\n"}, lane_record={})
+        r.q("submit", "worktree-rc", "--lane", "rc", "--no-run")
+        r.git("merge", "--ff-only", "-q", "worktree-rc")
+        r.set_entry("worktree-rc", status="running", steps={"merge": {"status": "ok"}})
+        # the first runner's close finished; the second one resumes after it
+        r.git("worktree", "remove", "-f", "-f", wt)
+        r.git("branch", "-d", "worktree-rc")
+        path = os.path.join(r.dir, ".git", "efficiency", "lanes", "rc.json")
+        rec = json.load(open(path))
+        rec["status"] = "closed"
+        json.dump(rec, open(path, "w"))
+        code, out = r.q("run")
+        e = r.entry("worktree-rc")
+        check("a resumed runner finds its lane already closed: close is ok, not failed",
+              e.get("status") == "done" and (e.get("steps", {}).get("close") or {}).get("status") == "ok",
+              json.dumps(e)[:400] + out)
+    finally:
+        r.done()
+
+
 def case_close_does_not_kill_its_own_runner():
     """A lane that integrates itself with --wait sits in a Bash call; `claude stop` on it kills
     that call's descendants (§ 26, stopkill). The runner must not be one of them."""
@@ -1038,7 +1072,7 @@ def run():
              case_red_gate, case_freeze_and_thaw, case_after_step_failure_freezes, case_notifications_on_landing_and_on_freeze, case_wait_reports_a_stop,
              case_dirty_main_checkout_pauses, case_critical_integrates_without_a_person,
              case_resume_after_merge, case_uncommitted_lane_is_refused, case_lane_integrates_itself,
-             case_close_does_not_kill_its_own_runner,
+             case_close_does_not_kill_its_own_runner, case_verdict_label, case_resumed_runner_finds_the_lane_closed,
              case_surfaces, case_no_push_to_base_beside_the_queue, case_exclusive_waits_for_the_lock, case_release_trusts_the_queue_gate,
              case_prune_landed_worktrees, case_session_is_told_to_leave_a_landed_worktree, case_diverged_base_recovers,
              case_local_commits_are_not_the_queues_to_rebase]

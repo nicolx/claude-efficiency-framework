@@ -3760,6 +3760,8 @@ CLAIM_POSITIVES = [
     "python3 -c \"open('.efficiency/run.md','w').write('x')\"",
     "python3 - <<'PY'\nfrom pathlib import Path\nPath('.efficiency/run.md').write_text('x')\nPY",
     "ABS_REDIRECT",
+    "echo '>' > .efficiency/run.md",
+    "echo 2> /tmp/e > .efficiency/run.md",
 ]
 CLAIM_NEGATIVES = [
     "cat .efficiency/run.md",
@@ -3779,6 +3781,11 @@ CLAIM_NEGATIVES = [
     "(cd .efficiency && ls); cp /tmp/x run.md",
     "cd .efficiency | true; echo x > run.md",
     "cd .efficiency & echo x > run.md",
+    # a quoted or escaped redirection character is a word, not a redirection
+    "echo \\> .efficiency/run.md",
+    'echo ">" .efficiency/run.md',
+    "echo '>>' .efficiency/run.md",
+    "echo x \\>\\> .efficiency/run.md",
 ]
 
 

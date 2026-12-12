@@ -235,13 +235,24 @@ def stop_guardian(session):
 
 
 def spawn_guardian(session, mode, claude, cap, transcript):
-    proc = subprocess.Popen(
-        [sys.executable, os.path.abspath(__file__), "guard", session, mode,
-         str(claude), str(int(cap)), transcript or ""],
-        stdin=DEVNULL, stdout=DEVNULL, stderr=DEVNULL, start_new_session=True, close_fds=True,
-        cwd="/")   # never the session's folder: a worktree with a process in it is never pruned (§ 35)
+    argv = [sys.executable, os.path.abspath(__file__), "guard", session, mode,
+            str(claude), str(int(cap)), transcript or ""]
+    # cwd "/": never the session's folder, a worktree with a process in it is never pruned (§ 35)
+    try:   # a trampoline, so the guardian is no descendant of the session (ship.detach, § 26)
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import ship
+    except Exception:
+        ship = None
+    if ship is None:
+        pid = subprocess.Popen(argv, stdin=DEVNULL, stdout=DEVNULL, stderr=DEVNULL,
+                               start_new_session=True, close_fds=True, cwd="/").pid
+    else:
+        # None when the trampoline timed out: the guardian may be running, so never start a second
+        pid = ship.detach(argv, cwd="/")
+        if pid is None:
+            return
     with open(pidfile(session), "w") as fh:
-        fh.write(str(proc.pid))
+        fh.write(str(pid))
 
 
 class Lock:

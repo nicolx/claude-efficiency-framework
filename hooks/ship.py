@@ -58,6 +58,39 @@ KEEP_DAYS = 7
 TAIL = 30   # log lines quoted back to the model when a job fails
 
 
+# ── detached spawns ──────────────────────────────────────────────────────────
+
+_DETACH = ("import subprocess, sys; "
+           "p = subprocess.Popen(sys.argv[1:], start_new_session=True, close_fds=True, "
+           "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); "
+           "sys.stdout.write(str(p.pid)); sys.stdout.flush()")
+
+
+def detach(argv, cwd=None, env=None, timeout=10):
+    """Start `argv` so that it outlives, and is no descendant of, the caller. Returns its pid, or
+    None if it could not be started. Never raises: a hook must not die of its own spawn.
+
+    `start_new_session` alone leaves the child a child of the caller while the caller lives, and
+    `claude stop` kills the process tree of the Bash call in flight, setsid or not (§ 26,
+    `stopkill`). So a short-lived intermediate starts the child and exits at once: the child is
+    reparented to pid 1. stdio of the child is /dev/null."""
+    argv = [str(a) for a in argv]
+    try:
+        p = subprocess.Popen([sys.executable, "-c", _DETACH] + argv, cwd=cwd, env=env,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+        try:
+            out, _ = p.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            # Never leave a child nobody knows about: stop the intermediate, then take the pid it
+            # may already have printed. A caller that gets None starts nothing in its place.
+            p.kill()
+            out, _ = p.communicate()
+        return int(out.decode().strip())
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
 # ── where the diary is ───────────────────────────────────────────────────────
 
 def common_dir(project):

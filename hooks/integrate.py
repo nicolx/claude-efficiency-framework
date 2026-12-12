@@ -263,11 +263,14 @@ VERDICTS = ("PASS", "CHANGES REQUESTED", "NEEDS A HUMAN")
 def verdict_of(text):
     """The reviewer's verdict: the report ends with exactly one of the three
     (agents/reviewer.md), so only its last non-empty line is read — a "would PASS
-    if" in the middle of a report is not a verdict."""
+    if" in the middle of a report is not a verdict. An optional `Verdict:` label,
+    with markdown around it, may precede the word (G-VERDICT-LABEL)."""
     lines = [ln for ln in (text or "").strip().splitlines() if ln.strip()]
     if not lines:
         return None
     last = lines[-1].strip().strip("*_`#>- ").upper()
+    if last.startswith("VERDICT"):
+        last = last[len("VERDICT"):].lstrip(" :*_`-")
     return next((v for v in VERDICTS if last.startswith(v)), None)
 
 
@@ -446,18 +449,9 @@ def start_runner(project):
     then a child of pid 1, not of the submitter. `claude stop` on the lane (the
     close step) kills the process tree of the Bash call in flight, `setsid` or
     not, and the submitter sits in that call with `--wait` (§ 26, `stopkill`)."""
-    spawn = ("import subprocess, sys; subprocess.Popen(sys.argv[1:], start_new_session=True, "
-             "close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, "
-             "stderr=subprocess.DEVNULL)")
-    try:
-        own = os.path.join(project, ".efficiency", "integrate.py")
-        script = own if os.path.isfile(own) else os.path.abspath(__file__)
-        p = subprocess.Popen([sys.executable, "-c", spawn, sys.executable, script, "run"], cwd=project,
-                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
-        p.wait(timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        pass
+    own = os.path.join(project, ".efficiency", "integrate.py")
+    script = own if os.path.isfile(own) else os.path.abspath(__file__)
+    ship.detach([sys.executable, script, "run"], cwd=project)
 
 
 # ── run ──────────────────────────────────────────────────────────────────────
@@ -660,7 +654,11 @@ def integrate(project, d, e):
                           % (failed[0].get("label"), failed[0].get("log")))
         mark(e, "push", "ok", job)
 
-    if e.get("lane"):
+    # A resumed runner meets a lane its first close already closed: that is ok, not failed
+    # (G-QUEUE-RESUMED-CLOSE-FAILED).
+    if e.get("lane") and (lanes.lane(project, e["lane"]) or {}).get("status") == "closed":
+        mark(e, "close", "ok")
+    elif e.get("lane"):
         mark(e, "close", "running")   # a death inside `lanes.py close` then reads as close, not fetch
         code = subprocess.run([sys.executable, os.path.join(HERE, "lanes.py"), "close", e["lane"]],
                               cwd=project, capture_output=True, text=True).returncode

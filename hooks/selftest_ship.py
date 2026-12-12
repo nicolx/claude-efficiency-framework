@@ -24,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHIP = os.path.join(HERE, "ship.py")
@@ -577,6 +578,33 @@ def case_combined_label_triggers_its_parts():
     r.done()
 
 
+def case_detach_reparents_the_child():
+    """ship.detach must leave the child a child of pid 1, not of the caller or of any intermediate
+    that is still alive (§ 26 `stopkill`: `claude stop` kills the tree of the Bash call)."""
+    tmp = tempfile.mkdtemp(prefix="detach-")
+    try:
+        out = os.path.join(tmp, "ppid")
+        prog = ("import os, time; time.sleep(1); "
+                "open(%r, 'w').write('%%d %%d' %% (os.getpid(), os.getppid()))" % out)
+        pid = ship.detach([sys.executable, "-c", prog], cwd=tmp)
+        for _ in range(100):
+            if os.path.exists(out) and open(out).read().strip().count(" "):
+                break
+            time.sleep(0.1)
+        got = open(out).read().split() if os.path.exists(out) else []
+        child, ppid = (int(got[0]), int(got[1])) if len(got) == 2 else (None, None)
+        check("detach: starts the child and returns its pid", pid is not None and pid == child,
+              "pid=%r child=%r" % (pid, child))
+        check("detach: the child is not a child of the caller", ppid is not None and ppid != os.getpid(),
+              "ppid=%r caller=%r" % (ppid, os.getpid()))
+        check("detach: the child is reparented to init", ppid in (1,) or (ppid is not None and ppid <= 1),
+              "ppid=%r" % ppid)
+        check("detach: a command that cannot start returns None, never raises",
+              ship.detach(["/nonexistent/binary-xyz"], cwd=tmp) is None)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 CASES = [case_direct_push_is_routed_to_ship, case_deny_beats_auto_allow,
          case_shipped_and_mentioned_pushes_pass, case_push_passes_when_nothing_wants_it_shipped,
          case_push_passes_without_a_readable_policy, case_refusal_names_a_ship_py_that_exists,
@@ -590,7 +618,7 @@ CASES = [case_direct_push_is_routed_to_ship, case_deny_beats_auto_allow,
          case_failure_notification_goes_through, case_foreign_notification_is_untouched,
          case_unheard_failure_is_brought_up_once, case_interrupted_job,
          case_other_lanes_failure_stays_there, case_superseded_and_dismissed, case_status_line,
-         case_no_policy_no_noise]
+         case_no_policy_no_noise, case_detach_reparents_the_child]
 
 
 def run():

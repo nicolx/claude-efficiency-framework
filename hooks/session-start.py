@@ -238,10 +238,10 @@ def refresh_tools(project, plugin_root):
         script = os.path.join(plugin_root, "scripts", "detect-tools.sh")
         if not os.path.exists(script):
             return
-        subprocess.Popen(["bash", script, project], stdin=subprocess.DEVNULL,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True, close_fds=True)
-    except (OSError, subprocess.SubprocessError):
+        sys.path.insert(0, os.path.join(plugin_root, "hooks"))
+        import lanes
+        lanes.detach(["bash", script, project])
+    except Exception:
         return  # never fatal: a missing inventory costs tokens, not the session
 
 

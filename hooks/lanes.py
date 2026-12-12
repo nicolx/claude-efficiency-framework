@@ -60,6 +60,23 @@ def git(*args, cwd=None):
     return p.returncode, p.stdout.strip()
 
 
+def detach(argv, cwd=None):
+    """ship.detach (a spawn that outlives its caller's process tree), plain Popen if ship.py is
+    not beside us. True when the child started."""
+    try:
+        sys.path.insert(0, HERE)
+        import ship
+        return ship.detach(argv, cwd=cwd) is not None
+    except Exception:
+        pass
+    try:
+        subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
 def common_dir(cwd):
     """Files only when ship.py is beside us (the status line must not shell out);
     `git` otherwise, which is the case inside .git/hooks."""
@@ -304,9 +321,7 @@ def start_worktree_setup(wt, ship_py):
     try:
         os.makedirs(os.path.dirname(marker), exist_ok=True)
         open(marker, "w").write(setup + "\n")
-        subprocess.Popen([sys.executable, ship_py, "--label", "worktree setup", "--", setup],
-                         cwd=wt, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+        detach([sys.executable, ship_py, "--label", "worktree setup", "--", setup], cwd=wt)
     except OSError:
         return
 
@@ -1124,12 +1139,7 @@ def notify(project, title, message):
                "with title (item 1 of argv)", "-e", "end run", title, message]
     else:
         cmd = ["notify-send", title, message]
-    try:
-        subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, start_new_session=True)
-    except (OSError, ValueError):
-        return False
-    return True
+    return detach(cmd)
 
 
 def final_report(cwd, session, mark=True):
