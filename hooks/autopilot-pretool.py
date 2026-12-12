@@ -283,6 +283,35 @@ def ceiling_refusal(payload, project):
         % (task, stop.usd(spent), stop.usd(spend_max)))
 
 
+def nested_arm_refusal(payload, project):
+    """One Bash call that arms the run file and starts a nested `claude` (G-CLAIM-BASH-NESTED-RACE).
+
+    The nested session's Stop fires before this session's PostToolUse for the
+    same call (§ 46), so the nested session owns the freshly armed run. The
+    only event ahead of it is this one. Refused, with the way out in the
+    reason; never writes anything, and a command that cannot be parsed passes.
+    """
+    if payload.get("tool_name") != "Bash":
+        return None
+    command = (payload.get("tool_input") or {}).get("command")
+    if not isinstance(command, str) or "run.md" not in command:
+        return None
+    sys.path.insert(0, os.path.join(HERE, "lib"))
+    import shell_writes
+    cwd = payload.get("cwd") or project
+    run_path = os.path.normpath(os.path.join(project, RUN_FILE))
+    written = shell_writes.written_paths(command, cwd, os.environ) or []
+    if not any(os.path.normpath(w) == run_path or os.path.realpath(w) == os.path.realpath(run_path)
+               for w in written):
+        return None
+    if "claude" not in (shell_writes.command_names(command) or []):
+        return None
+    return ("This one Bash call writes .efficiency/run.md and also starts a nested `claude` session. "
+            "The nested session's Stop fires before this one's claim of the run, so it would own the "
+            "run and spend its continuations. Arm the run in its own Bash call first, then start the "
+            "nested session in a separate call.")
+
+
 def auto_allow_reason(payload, project):
     """Why this call may skip the permission prompt, or None to let the platform ask.
 
@@ -731,6 +760,13 @@ def main():
 
     # The ceiling first: a command safe enough to run unasked is still spend.
     reason = ceiling_refusal(payload, project)
+    if reason:
+        refuse(reason)
+
+    try:
+        reason = nested_arm_refusal(payload, project)
+    except Exception:
+        reason = None   # rule 2: a parse defect is today's behaviour, not a block
     if reason:
         refuse(reason)
 

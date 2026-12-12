@@ -259,3 +259,101 @@ def written_paths(command, cwd, env):
                 if path != "/dev/null":
                     out.append(os.path.normpath(path))
     return out
+
+
+KEYWORDS = {"then", "do", "else", "elif", "if", "while", "until", "{", "!"}
+SUDO_VALUE_OPTS = {"-u", "-g", "-C", "-h", "-p", "-r", "-t", "-U", "-T", "-D", "-R"}
+
+
+def _split_substitutions(text):
+    """(text with every unquoted-or-double-quoted `$(...)` / backtick body cut out, [bodies]).
+
+    Single quotes are literal and hide their contents. A body is returned whole, so a
+    caller can look inside it again; the cut-out leaves a placeholder word behind."""
+    out, bodies, quote, i, n = [], [], None, 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\\" and quote != "'" and i + 1 < n:
+            out.append(text[i:i + 2])
+            i += 2
+            continue
+        if quote == "'":
+            if ch == "'":
+                quote = None
+        elif ch == "`":
+            j = text.find("`", i + 1)
+            if j < 0:
+                raise ValueError("unbalanced backtick")
+            bodies.append(text[i + 1:j])
+            out.append("X")
+            i = j + 1
+            continue
+        elif ch == "$" and text[i + 1:i + 2] == "(":
+            depth, j = 1, i + 2
+            while j < n and depth:
+                depth += {"(": 1, ")": -1}.get(text[j], 0)
+                j += 1
+            if depth:
+                raise ValueError("unbalanced $(")
+            bodies.append(text[i + 2:j - 1])
+            out.append("X")
+            i = j
+            continue
+        elif ch in "'\"":
+            if quote is None:
+                quote = ch
+            elif ch == quote:
+                quote = None
+        out.append(ch)
+        i += 1
+    return "".join(out), bodies
+
+
+def _names_of(text, depth=0):
+    if depth > 8:
+        raise ValueError("too deep")
+    main, bodies = _split_substitutions(text)
+    segs, _ = _segments(_tokens(main))
+    names = []
+    for seg in segs:
+        words = list(seg["words"])
+        while words:
+            w = words[0]
+            if w in PREFIXES or w in KEYWORDS or ("=" in w and not w.startswith("=")
+                                                  and w.split("=", 1)[0].isidentifier()):
+                words.pop(0)
+                if w == "sudo":
+                    while words and words[0].startswith("-"):
+                        opt = words.pop(0)
+                        if opt in SUDO_VALUE_OPTS and words:
+                            words.pop(0)
+            elif w == "timeout":
+                words.pop(0)
+                while words and (words[0].startswith("-") or re.match(r"^[0-9.]+[smhd]?$", words[0])):
+                    words.pop(0)
+            else:
+                break
+        if words and words[0]:
+            names.append(os.path.basename(words[0]))
+    for body in bodies:
+        names += _names_of(body, depth + 1)
+    return names
+
+
+def command_names(command):
+    """Basenames of the program each segment of `command` runs, or None when it cannot be parsed.
+
+    Skips `env`/`exec`/`nohup`/`sudo`/... prefixes, shell keywords (`then`, `do`, ...),
+    `VAR=value` assignments and `timeout N`, and looks inside `$( )` and backticks, also
+    within double quotes. An argument is never a name: `grep claude` names `grep`.
+    `bash -c "claude"` and `xargs claude` are not recognised.
+    """
+    if not isinstance(command, str) or not command:
+        return None
+    try:
+        stripped = _strip_heredocs(command)
+        if stripped is None:
+            return None
+        return _names_of(stripped[0])
+    except ValueError:
+        return None

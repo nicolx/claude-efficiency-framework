@@ -15,6 +15,19 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.41.0] — 2026-12-12
+
+### Fixed — a nested `claude` can no longer win the run it was started beside (G-CLAIM-BASH-NESTED-RACE)
+
+- `hooks/autopilot-pretool.py`, `hooks/lib/shell_writes.py`: one Bash call that wrote
+  `.efficiency/run.md` and then started a nested `claude` in the same folder let the nested
+  session's `Stop` fire before the lane's `PostToolUse` (§ 46), so the nested session owned the
+  fresh run, spent up to five of the lane's continuations and could trip the stall guard.
+  Session ids cannot tell the two apart, so the call is now refused before it runs, with a
+  reason telling the model to arm the run in one Bash call and start the nested session in the
+  next. Either half alone passes; an unparseable command passes (rule 2). Nothing is asked of
+  the developer.
+
 ## [0.40.2] — 2026-12-12
 
 ### Fixed — a labelled reviewer verdict counts (G-VERDICT-LABEL)

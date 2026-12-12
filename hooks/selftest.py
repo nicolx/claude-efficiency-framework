@@ -4069,6 +4069,53 @@ def _():
     return p
 
 
+@case("nested arm: one Bash call that writes the run file and starts `claude` is refused")
+def _():
+    p = Project(tasks="- [ ] T1 open")
+    heredoc = "cat > .efficiency/run.md <<EOF\n---\nstatus: ACTIVE\n---\nEOF\nclaude -p hi"
+    denied = {
+        "heredoc then claude": heredoc,
+        "env prefix": "printf x > .efficiency/run.md && env FOO=1 claude -p hi",
+        "absolute path": "printf x > .efficiency/run.md ; /usr/local/bin/claude -p hi",
+        "command substitution": "printf x > .efficiency/run.md; out=$(claude -p hi)",
+        "timeout": "printf x > .efficiency/run.md && timeout 60 claude -p hi",
+        "backtick capture": "printf x > .efficiency/run.md; out=`claude -p hi`",
+        "backtick mid-segment": "printf x > .efficiency/run.md; echo `claude -p hi`",
+        "double-quoted substitution": 'printf x > .efficiency/run.md; out="$(claude -p hi)"',
+        "if/then": "printf x > .efficiency/run.md; if true; then claude -p hi; fi",
+        "for/do": "printf x > .efficiency/run.md; for i in 1; do claude -p hi; done",
+        "sudo options": "printf x > .efficiency/run.md && sudo -u me claude -p hi",
+    }
+    allowed = {
+        "run file alone": "printf x > .efficiency/run.md",
+        "claude alone": "claude -p hi",
+        "claude as an argument": "echo claude > .efficiency/run.md",
+        "reads the run file": "grep claude .efficiency/run.md && claude -p x",
+        "a .claude path": "printf x > .efficiency/run.md && ls .claude/",
+        "single-quoted substitution": "printf x > .efficiency/run.md; echo '$(claude)'",
+        "quoted word": 'printf x > .efficiency/run.md; echo "claude"',
+        "unbalanced quote": "printf 'x > .efficiency/run.md && claude -p hi",
+    }
+    bad = []
+    for name, cmd in denied.items():
+        code, out = p.invoke_pretool(command=cmd, mode="default")
+        if code != 0 or p.decision(out) != "deny":
+            bad.append("%s not denied: %s" % (name, out))
+    for name, cmd in allowed.items():
+        code, out = p.invoke_pretool(command=cmd, mode="default")
+        if code != 0 or p.decision(out) == "deny":
+            bad.append("%s denied: %s" % (name, out))
+    code, out = p.invoke_pretool(tool="Write", command=heredoc, mode="default")
+    if code != 0 or p.decision(out) == "deny":
+        bad.append("a Write call denied: %s" % out)
+    _, out = p.invoke_pretool(command=None, mode="default")
+    if p.decision(out) == "deny":
+        bad.append("a payload with no command denied: %s" % out)
+    check("nested arm: one Bash call that writes the run file and starts `claude` is refused",
+          not bad, "; ".join(bad))
+    return p
+
+
 def run():
     print("autopilot selftest")
     print("hooks: %s\n       %s" % (HOOK, PRETOOL))

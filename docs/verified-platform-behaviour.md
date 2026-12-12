@@ -1949,7 +1949,13 @@ the lane that arms its run with a heredoc owns it before any nested session's `S
 one Bash call that writes `run.md` and then starts a nested `claude -p` in the same command. The
 nested `Stop` precedes the lane's `PostToolUse` for that call (measured in § 46, `nested` mode), so
 the race is real (`G-CLAIM-BASH-NESTED-RACE`), and `CLAUDE_CODE_SESSION_ID` does not tell the nested
-session from the outer one (also § 46). A command that writes the file and exits non-zero fires
+session from the outer one (also § 46). Since 2026-12-12 `autopilot-pretool.py` refuses that
+composite call at `PreToolUse`, before either session runs, for the recognised shapes (bare, path,
+behind env/exec/nohup/command/timeout/sudo/time/nice, inside `$( )` and backticks, after shell
+keywords). Not recognised, so allowed as before: `bash -c`, `xargs`, a prefix given options
+(`nice -n`, `timeout -s`, `env -i`, `time -p`, `exec -a`), a `$(claude)` in an unquoted heredoc
+body, and any command the parser gives up on. The reason tells the model to arm the run in its own
+call first. A command that writes the file and exits non-zero fires
 `PostToolUseFailure` instead of `PostToolUse` (§ 46), so the claim is registered on both.
 
 Verified: 2026-12-12 · Claude Code 2.1.346 · `scripts/probes/spend-bg.sh`
