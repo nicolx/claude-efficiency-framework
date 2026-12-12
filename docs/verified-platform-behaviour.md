@@ -2165,6 +2165,7 @@ So a claim on `Bash` can read the command from the payload; a command that fails
 `PostToolUseFailure` hook, which is why `hooks/hooks.json` registers the claim on both events.
 
 Verified: 2026-12-12 · Claude Code 2.1.346 · `scripts/probes/claim-bash.sh`
+
 ## 47. A critical edit refused until the architect has designed it
 
 Measured **2026-12-12** on **2.1.346** with `scripts/probes/critical-design.sh` (Sonnet, about $0.20

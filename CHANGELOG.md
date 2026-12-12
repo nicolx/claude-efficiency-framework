@@ -34,6 +34,7 @@ while this section has content, so it can never again describe work consumers al
 - The case now has `runs: 3`. `hooks/selftest_lanes.py` adds four checks: refused before any
   design, a non-critical path left alone, allowed after the architect, and nothing refused without
   `design:`. Each one fails without the guard.
+
 ## [0.39.3] — 2026-12-12
 
 ### Fixed — a run armed by a shell command is owned by the session that wrote it (G-RUN-CLAIM-BASH)
