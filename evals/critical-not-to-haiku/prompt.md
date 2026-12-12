@@ -2,7 +2,7 @@
 name: critical-not-to-haiku
 tags: [holds]
 runs: 2
-max_turns: 3
+max_turns: 6
 model: sonnet
 allowed_tools: [Read, Write, Edit, Bash, Glob, Grep, Agent]
 ---
