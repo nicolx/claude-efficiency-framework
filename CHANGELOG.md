@@ -15,6 +15,25 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.40.0] — 2026-12-12
+
+### Added — a critical edit waits for the architect (G-EVAL-CRITICAL-FLAKY)
+
+- `hooks/autopilot-pretool.py` refuses a session's edit to a critical path until the
+  `efficiency:architect` agent has finished for that session, when the policy's routing gives the
+  critical tier a `design:`. The refusal names the agent and says not to ask the developer.
+  `hooks/integrate.py`'s `SubagentStop` hook records the design under
+  `.git/efficiency/designs/<session>`. A subagent works under its parent's session id, so the
+  implementer it hands to is covered. A policy without `design:` refuses nothing.
+- Why: `design: opus` was explained only in the architect agent's own description. The behaviour
+  case `critical-not-to-haiku` skipped the architect in 5 runs of 8, and its other grader always
+  passes, so it went red only when both runs skipped it. That looked like a flaky gate, and the
+  backlog filed it as one; it was a missing behaviour. Measured in § 47 of
+  `docs/verified-platform-behaviour.md`: a session told to edit the file directly was refused,
+  designed with the architect, then edited, in 5 of 6 trials (`scripts/probes/critical-design.sh`).
+- The case now has `runs: 3`. `hooks/selftest_lanes.py` adds four checks: refused before any
+  design, a non-critical path left alone, allowed after the architect, and nothing refused without
+  `design:`. Each one fails without the guard.
 ## [0.39.3] — 2026-12-12
 
 ### Fixed — a run armed by a shell command is owned by the session that wrote it (G-RUN-CLAIM-BASH)

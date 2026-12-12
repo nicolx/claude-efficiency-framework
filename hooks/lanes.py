@@ -255,6 +255,23 @@ def tier_patterns(project, tier):
     return [p for p in found if p]
 
 
+def design_model(project, tier):
+    """The `design:` the policy's routing gives `tier`, or "" when it asks for none."""
+    try:
+        with open(os.path.join(project, POLICY), errors="replace") as fh:
+            front = fh.read().split("\n---", 1)[0]
+    except OSError:
+        return ""
+    m = re.search(r"^\s+%s:\s*\{[^}\n]*\bdesign:\s*([\w.-]+)" % re.escape(tier), front, re.M)
+    return m.group(1) if m and m.group(1).lower() not in ("none", "no", "false") else ""
+
+
+def designs_dir(cwd):
+    """Where the SubagentStop hook notes each session the efficiency:architect agent designed for."""
+    common = common_dir(cwd)
+    return os.path.join(common, "efficiency", "designs") if common else None
+
+
 def branch_tier(cwd, branch, base, project):
     """`critical` when the branch changes a file the policy declares critical.
 

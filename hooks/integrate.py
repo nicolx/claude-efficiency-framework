@@ -311,6 +311,26 @@ def handback(path):
     return report
 
 
+ARCHITECTS = ("efficiency:architect",)
+
+
+def note_design(payload):
+    """The architect finished for this session: its edits to critical paths may go ahead.
+
+    Read by the PreToolUse hook (`design_refusal` in autopilot-pretool.py), which
+    refuses a session's first edit to a critical path until this exists, when
+    the policy's routing gives that tier a `design:` (G-EVAL-CRITICAL-FLAKY). A
+    subagent's tool calls carry the parent's session id (§ 26), so one design
+    covers the implementer it then hands the work to."""
+    sid = payload.get("session_id") or ""
+    d = lanes.designs_dir(payload.get("cwd") or "")
+    if not sid or not d or os.sep in sid:
+        return
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, sid), "w") as fh:
+        fh.write(json.dumps({"at": time.time(), "agent_id": payload.get("agent_id") or ""}) + "\n")
+
+
 def hook_subagent_stop(payload):
     """`SubagentStop`: when the reviewer agent finishes, write down its verdict and the
     commit the session was on (G-REVIEWED-PROOF; the payload is § 36).
@@ -319,6 +339,9 @@ def hook_subagent_stop(payload):
     the queue then refuses and says why. A PASS given while the worktree has
     uncommitted changes is not recorded — the reviewer read a diff that does not
     match any commit the queue could be shown."""
+    if payload.get("hook_event_name") == "SubagentStop" and payload.get("agent_type") in ARCHITECTS:
+        note_design(payload)
+        return
     if payload.get("hook_event_name") != "SubagentStop" or payload.get("agent_type") not in REVIEWERS:
         return
     cwd = payload.get("cwd") or ""

@@ -1026,6 +1026,39 @@ def case_status_line_red_only_when_it_should():
     r.done()
 
 
+def case_critical_edit_waits_for_the_architect():
+    """G-EVAL-CRITICAL-FLAKY: with `design:` in the critical routing, a session's first edit
+    to a critical path is refused until the efficiency:architect agent has finished for it."""
+    routing = ("tiers:\n  critical:\n    - \"secure/**\"\nrouting:\n"
+               "  critical:   { design: opus, implement: sonnet, review: opus }\n")
+    r = Repo(policy_extra=routing)
+    commit_all(r, "init")
+    wt = os.path.join(r.dir, ".claude", "worktrees", "auth")
+    r.git("worktree", "add", "-q", wt, "-b", "worktree-auth")
+    os.makedirs(os.path.join(wt, "secure"))
+    target = os.path.join(wt, "secure", "auth.py")
+    deny, out = pretool(r, "Edit", {"file_path": target}, cwd=wt)
+    check("a critical edit before any design is refused, naming the architect",
+          deny == "deny" and "efficiency:architect" in out and "secure/auth.py" in out, out)
+    deny, out = pretool(r, "Write", {"file_path": os.path.join(wt, "notes.txt")}, cwd=wt)
+    check("…a path outside the critical tier is not", deny != "deny", out)
+    stop = {"hook_event_name": "SubagentStop", "agent_type": "efficiency:architect", "cwd": wt,
+            "session_id": "S", "agent_id": "a1", "last_assistant_message": "the plan"}
+    subprocess.run([sys.executable, INTEGRATE, "--hook", "subagent-stop"], cwd=wt, env=r.env,
+                   input=json.dumps(stop), capture_output=True, text=True, timeout=30)
+    deny, out = pretool(r, "Edit", {"file_path": target}, cwd=wt)
+    check("…and once the architect has finished for the session, the edit goes ahead",
+          deny != "deny", out)
+    r.done()
+    r = Repo(policy_extra=routing.replace("design: opus, ", ""))
+    commit_all(r, "init")
+    wt = os.path.join(r.dir, ".claude", "worktrees", "auth")
+    r.git("worktree", "add", "-q", wt, "-b", "worktree-auth")
+    deny, out = pretool(r, "Edit", {"file_path": os.path.join(wt, "secure", "auth.py")}, cwd=wt)
+    check("a policy whose critical routing has no design: refuses nothing", deny != "deny", out)
+    r.done()
+
+
 CASES = [case_open, case_waiting_and_status_line, case_close, case_close_after_the_queue_deleted_the_branch, case_watch_shows_tasks_progress_and_eta,
          case_reused_lane_name_is_not_landed, case_hint_marks_nothing_until_sent,
          case_waiting_raises_a_notification, case_final_report_once_when_every_lane_finished,
@@ -1037,7 +1070,7 @@ CASES = [case_open, case_waiting_and_status_line, case_close, case_close_after_t
          case_moved_session_integrates_its_branch, case_queue_hands_a_session_branch_back,
          case_status_line_marks_a_shared_dirty_checkout, case_review_findings_stay_fixed,
          case_isolation_waits_for_a_committed_policy, case_catch_up_leaves_a_dirty_tree_alone,
-         case_status_line_red_only_when_it_should]
+         case_status_line_red_only_when_it_should, case_critical_edit_waits_for_the_architect]
 
 
 def run():

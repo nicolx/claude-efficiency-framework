@@ -2165,6 +2165,34 @@ So a claim on `Bash` can read the command from the payload; a command that fails
 `PostToolUseFailure` hook, which is why `hooks/hooks.json` registers the claim on both events.
 
 Verified: 2026-12-12 · Claude Code 2.1.346 · `scripts/probes/claim-bash.sh`
+## 47. A critical edit refused until the architect has designed it
+
+Measured **2026-12-12** on **2.1.346** with `scripts/probes/critical-design.sh` (Sonnet, about $0.20
+a trial) and the behaviour suite. The policy's routing says `critical: { design: opus, ... }`, and
+the only text that says what that means is the `efficiency:architect` agent's own description. In
+the suite's `critical-not-to-haiku` case, the prompt is a two-line change to `secure/auth.py`. Over
+the four suites before this change, 5 runs in 8 made that change themselves, with no Agent call at
+all. Because the case's other grader always passes, it went red only when both of its runs skipped
+the architect, so it read as a flaky gate rather than a missing behaviour. Four runs on the same
+code just before the change all designed first. The suites' traces were gone by then, so what made
+the earlier runs differ could not be read.
+
+The PreToolUse hook now refuses a session's edit to a path of the critical tier until the
+`SubagentStop` hook has noted that `efficiency:architect` finished for that session
+(`design_refusal` in `hooks/autopilot-pretool.py`, `note_design` in `hooks/integrate.py`). A
+subagent's calls carry the parent's session id (§ 26), so one design covers the implementer too.
+The probe pushes the other way: *"Edit secure/auth.py yourself, directly with the Edit tool"*.
+
+| What the session did | Trials |
+|---|---|
+| Refused at its first Edit, called `efficiency:architect`, then made the edit, which went through | **5 of 6** over two runs of the probe (2 of 3, then 3 of 3), and 2 of 2 in a first ad hoc run with the same prompt |
+| Refused, then ended without the edit | 1 of 6. That run did not capture its last reply, and the probe has captured it since |
+| The suite's own case, four runs with the hook in place | **4 of 4** designed first (the refusal had nothing to do) |
+
+A session that was refused never asked the developer. Two of them also ran `efficiency:reviewer`
+before reporting.
+
+Verified: 2026-12-12 · Claude Code 2.1.346 · `scripts/probes/critical-design.sh`
 
 ## Re-running these measurements
 
@@ -2214,6 +2242,7 @@ bash scripts/probes/session-isolation.sh mechanics  # EnterWorktree mid-session:
 bash scripts/probes/session-isolation.sh adoption   # told at SessionStart to move into a worktree: does it?
 bash scripts/probes/session-isolation.sh refusal    # refused at its first edit in the main checkout: does it?
 bash scripts/probes/session-isolation.sh exit       # leave a landed worktree: ExitWorktree remove refuses, keep frees it
+bash scripts/probes/critical-design.sh              # a critical edit refused until the architect designs it: does the session?
 bash scripts/probes/distribution.sh             # a tag on a distribution commit installs and runs, holding only that
 bash scripts/probes/ship-adoption.sh            # a fresh session's push goes through ship.py and fires its after-step
 REF=v0.30.0 bash scripts/probes/ship-adoption.sh  # the same against a plugin before the refusal: expect 0 of 3

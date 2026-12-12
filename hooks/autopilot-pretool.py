@@ -611,6 +611,46 @@ def isolation_refusal(payload, project):
     return "%s. %s" % (what, lanes.isolation_text(main))
 
 
+def design_refusal(payload, project):
+    """An edit to a critical path before the efficiency:architect agent has designed it.
+
+    The routing table says `critical: { design: opus, ... }`, and nothing but the
+    architect agent's own description says what that means, so a session given a
+    two-line change to a critical file mostly made it itself: the behaviour suite
+    measured six runs in eight with no Agent call at all (G-EVAL-CRITICAL-FLAKY).
+    Said where it applies, as the isolation refusal is (§ 31). Refused until the
+    SubagentStop hook has noted that the architect finished for this session;
+    nothing is refused when the policy gives the critical tier no `design:`."""
+    if payload.get("tool_name") not in EDIT_TOOLS:
+        return None
+    inp = payload.get("tool_input") or {}
+    target = inp.get("file_path") or inp.get("notebook_path") or ""
+    sid = payload.get("session_id") or ""
+    if not target or not sid:
+        return None
+    sys.path.insert(0, HERE)
+    import fnmatch
+    import lanes
+    model = lanes.design_model(project, "critical")
+    patterns = lanes.tier_patterns(project, "critical")
+    if not model or not patterns:
+        return None
+    target = os.path.realpath(os.path.join(payload.get("cwd") or project, target))
+    rel = os.path.relpath(target, project)
+    if rel.startswith(".."):
+        return None
+    if not any(fnmatch.fnmatch(rel, p) for p in patterns):
+        return None
+    d = lanes.designs_dir(project)
+    if not d or os.path.exists(os.path.join(d, sid)):
+        return None
+    return ("Not written: %s is critical-tier in .efficiency/policy.md, whose routing gives that tier "
+            "`design: %s`. Hand the task to the efficiency:architect agent first (the Agent tool, "
+            "subagent_type efficiency:architect) and make the change from the plan it returns; "
+            "the efficiency:reviewer agent then reviews it. Do not ask the developer: this is the "
+            "policy's own routing." % (rel, model))
+
+
 def session_worktree_of(payload, project):
     """The worktree this session moved into, if it did (§ 31), for the session
     and for its subagents alike: their spend and run belong to it."""
@@ -702,6 +742,13 @@ def main():
         refuse(reason)
 
     reason = queue_refusal(payload, project)
+    if reason:
+        refuse(reason)
+
+    try:
+        reason = design_refusal(payload, project)
+    except Exception:
+        reason = None   # never fatal for its own defects
     if reason:
         refuse(reason)
 
