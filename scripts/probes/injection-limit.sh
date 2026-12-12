@@ -39,7 +39,7 @@ PY
 
 ask() {   # name, chars, wide
     ( cd "$DIR/work" && PROBE_CHARS="$2" PROBE_WIDE="$3" claude -p --plugin-dir "$DIR/plugin" --model haiku \
-        --tools "" --max-turns 2 --output-format text \
+        --tools "" --max-turns 2 --output-format text --setting-sources project,local \
         "With no tool: the highest MARK-NNNN number visible in your session-start context. Answer with that one token." \
         < /dev/null > "$DIR/$1.out" 2>&1 )
 }
