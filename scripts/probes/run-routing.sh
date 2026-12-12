@@ -1,5 +1,8 @@
 #!/bin/bash
-# remeasure: manual — costs a couple of dollars, over any automatic cap
+# remeasure: usd=3.00 expect="verdict: ROUTING OBSERVED"
+# (Over the default per-probe cap on purpose: it runs a real three-task run with an Opus review and
+# a fresh report session, which is what the claim is about. `remeasure.py --probe-usd 3` raises the
+# cap for one invocation, and nothing else that is due costs anything like it.)
 # run-routing.sh — does a run actually route work to the agents it promises?
 #
 # Model routing is this framework's headline contribution and was its least

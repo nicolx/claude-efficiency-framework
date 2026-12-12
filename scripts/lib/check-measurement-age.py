@@ -132,7 +132,8 @@ def audit(root, installed):
             why = "measured on %s, %s is installed" % (version, installed)
         if why:
             stale.append({"num": num, "title": title, "name": name, "why": why,
-                          "manual": is_manual, "probes": probes, "version": version})
+                          "manual": is_manual, "probes": probes, "version": version,
+                          "how": how})
             rerun += probes
         if is_manual:
             manual.append("§" + num)

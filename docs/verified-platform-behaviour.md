@@ -448,9 +448,14 @@ add a marketplace for you would be a repository that runs arbitrary hooks the mo
 Verified afterwards: with `enabledPlugins` committed and the marketplace known, a print-mode session
 in that project listed all eight components as `efficiency:*`.
 
-*Measured 2026-09-05 on Claude Code 2.1.261 (`4550b61`). Not re-measured since.*
+*Measured 2026-09-05 on Claude Code 2.1.261 (`4550b61`). Re-derivable without a person since
+2026-12-12: `scripts/probes/plugin-reach.sh` runs `marketplace add` and `install --scope project`
+against a throwaway `CLAUDE_CONFIG_DIR` and a throwaway project, reads where each landed, and
+repeats the hand-written `extraKnownMarketplaces` case. It does not re-derive the paragraph that
+begins "Verified afterwards": that a session lists the components needs a model, and section 18's
+probe already shows a plugin's components loading.*
 
-Verified: 2026-09-05 · Claude Code 2.1.261 · manual
+Verified: 2026-12-12 · Claude Code 2.1.346 · `scripts/probes/plugin-reach.sh`
 
 ## 9. Writes into `.claude/` are governed by the permission mode
 
@@ -598,11 +603,14 @@ plugin does not move, and nothing says so.
 
 Two more edges:
 
-- `plugin update` defaults to **user** scope. Against a `--scope project` install it fails with
+- `plugin update` defaulted to **user** scope. Against a `--scope project` install it failed with
   *"Plugin is not installed at scope user"*, which reads like the plugin is missing rather than like
-  a scope mismatch.
-- After a successful update it says *"Restart to apply changes"*, and `claude plugin list` keeps
-  reporting the old version until then.
+  a scope mismatch. **Changed by 2.1.346**: a bare `plugin update` now finds the project install it
+  belongs to, from any directory, and updates it. Naming the wrong scope still fails with that
+  message, and an explicit `--scope user` against a project install moves nothing.
+- After a successful update it says *"Restart to apply changes"*. It used to keep reporting the old
+  version in `claude plugin list` until then; on 2.1.346 `list` already shows the new one, so what a
+  *running* session has loaded is the only thing the restart is for.
 
 ### And `plugin list` is harder to read than it looks
 
@@ -631,9 +639,14 @@ catalogue, and the failures those runs appeared to demonstrate were attributed t
 Check which version a project is actually on — by path, not by the first line of output — before
 believing any test result about a plugin.
 
-*Measured 2026-09-05 on Claude Code 2.1.261 (`fd43dee`). Not re-measured since.*
+*Measured 2026-09-05 on Claude Code 2.1.261 (`fd43dee`). Re-measured 2026-12-12 on 2.1.346 by
+`scripts/probes/plugin-reach.sh`, against a local marketplace whose plugin is a `file://` git url —
+a plugin given as a relative path inside the marketplace is read from its folder and has nothing to
+go stale. The two edges above that changed are the ones the probe now leaves out of its verdict,
+and it prints the bare `plugin update` outcome beside it so that a return to the old behaviour is
+visible.*
 
-Verified: 2026-09-05 · Claude Code 2.1.261 · manual
+Verified: 2026-12-12 · Claude Code 2.1.346 · `scripts/probes/plugin-reach.sh`
 
 ## 12. The status line — the only continuously visible surface
 
@@ -893,7 +906,12 @@ routing claim is unaffected; the dollar figure was never a cost.*
 reviewer, implementer-fast, three tasks closed, gate green, and the fresh report session opened with
 its verdict and spend by model, no unpriced model flagged. Unchanged.*
 
-Verified: 2026-10-19 · Claude Code 2.1.303 · `scripts/probes/run-routing.sh`
+*Re-measured 2026-12-12 on Claude Code 2.1.346 by `remeasure.py --only run-routing --probe-usd 3`
+(the probe now declares `usd=3.00` and what a confirming run prints): `ROUTING OBSERVED`, 82 s.
+It is the one probe whose declared cost is over the default $1.00 per-probe cap, so it runs only
+when that cap is raised on purpose, and the upgrade watcher of section 42 asks its lane to do so.*
+
+Verified: 2026-12-12 · Claude Code 2.1.346 · `scripts/probes/run-routing.sh`
 
 ## 16. `haiku`, `sonnet` and `opus` are not model ids, and nobody was checking what they meant
 
@@ -1276,7 +1294,14 @@ context; widths above 12; Opus as the driver; heterogeneous turn-bound items, wh
 batch the way it batched these; and anything outside a headless `-p` session. Each cell ran at most
 twice, so every crossover here is a range, not a number.
 
-Verified: 2026-10-19 · Claude Code 2.1.303 · `scripts/probes/parallel-crossover.sh`
+*Why this section is not re-measured by a script.* `parallel-crossover.sh` prints a grid of timings
+for a person to read, not a verdict, and a version number is the wrong thing to expire it by: a
+crossover moves with model latency and load, which no `claude --version` shows. It follows the
+calendar instead, and is named as due after 90 days with the reason below.
+
+Verified: 2026-10-19 · Claude Code 2.1.303 · manual (`scripts/probes/parallel-crossover.sh` prints a
+grid of wall times a person reads for the crossover; it follows the calendar, since a Claude Code
+upgrade does not move it)
 
 ## 21. A hook can grant a permission, and a deny rule still beats it
 
@@ -1961,6 +1986,41 @@ same transcript never stands in for it.
 Read from the `hook.log` line of agent af0e6031c30428e34, session of the `proof` lane.
 
 Verified: 2026-12-12 · Claude Code 2.1.345 · manual
+
+## 42. A session in this repository can start the re-measurement after an upgrade
+
+The gate has named the sections due after a Claude Code upgrade for months, and what it asked for
+was a session that read the amber line and chose to act. `scripts/lib/upgrade-watch.py` is what
+acts instead, from a `SessionStart` hook in this repository's own committed
+`.claude/settings.json` — not `hooks/hooks.json`, which is shipped and critical tier, because the
+re-measurer is development tooling and an adopting project should not pay for a need only this
+repository has.
+
+Measured **2026-12-12** on **2.1.346** with `scripts/probes/upgrade-watch.sh`: a throwaway git
+project whose `.claude/settings.json` declares a `SessionStart` hook, one headless `-p` session on
+Haiku. The probe asks the model for the token the hook printed, so that "the hook ran" and "the
+hook's line reached the model" are separate observations.
+
+| Question | Result |
+|---|---|
+| Does a project's own `SessionStart` hook run under `-p`? | **yes**, in a directory nobody has trusted (§ 7) |
+| Is `CLAUDE_PROJECT_DIR` the project directory? | **yes**; the hook finds `scripts/lib/` from it |
+| Does what the hook prints on stdout reach the model? | **yes**, so a session is told what was started on its behalf with no second channel |
+| Does a session started in a *subdirectory* of the project run it? | **no**. First run of the probe, which started the session in `proj/sub`: no hook, no token. Project settings are read from the directory the session starts in, so this holds for a session opened at this repository's root or a lane's worktree root, which is where every session here opens. Observed once, not isolated further |
+
+What the hook does with it is not platform behaviour and is held by `upgrade-watch.py --selftest`
+instead: it asks the gate's own question (a section due *because the installed version differs*, never
+the calendar's 90 days, never a `manual` one), claims the version with an `O_EXCL` marker in the
+shared git directory, and opens one lane whose brief is to run `remeasure.py` and settle what it
+reports changed. A second session for the same version starts nothing; a launch that fails releases the
+claim; the hook exits 0 whatever goes wrong in it (CLAUDE.md rule 2).
+
+Not measured: that `lanes.py open` succeeds when called from inside a hook. The selftest replaces it
+with a stub, because opening a real lane from a test would spend money. The first upgrade after this
+lands is its test, and a failure there is one line on stderr and a released claim, so the next
+session tries again.
+
+Verified: 2026-12-12 · Claude Code 2.1.346 · `scripts/probes/upgrade-watch.sh`
 
 ## Re-running these measurements
 

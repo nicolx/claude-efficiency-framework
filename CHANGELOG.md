@@ -26,6 +26,22 @@ while this section has content, so it can never again describe work consumers al
 - The refusal at `submit` now says that a session started before the plugin update still runs the
   old hook, that a fresh session fixes it, and that nobody has to write the proof by hand.
 
+### Changed — the re-measurer now covers what was left manual, and something starts it (G-REMEASURE-REST)
+
+- **§§ 8 and 11 are re-derived by a probe** (`scripts/probes/plugin-reach.sh`): a throwaway
+  `CLAUDE_CONFIG_DIR`, a local marketplace and a `file://` plugin, no model, no cost. It found § 11
+  partly stale on 2.1.346: a bare `plugin update` no longer fails against a project install, and
+  `plugin list` no longer lags the update. The section says so.
+- **§ 15 (`run-routing.sh`) declares its cost and what a confirming run prints**, so it runs when
+  `remeasure.py --probe-usd 3` raises the cap for it. **§ 20** (`parallel-crossover.sh`) is a grid of
+  timings a person reads: it follows the calendar like the other manual sections, and says why.
+- `remeasure.py --only <probe>` runs just the due sections naming that probe, and a manual
+  section's own reason is printed in place of a bare "calendar only".
+- **`scripts/lib/upgrade-watch.py`**, run by a `SessionStart` hook in this repository's own
+  `.claude/settings.json` (nothing shipped; `hooks/hooks.json` is untouched): when a section is due
+  because the installed Claude Code is not the one it was measured on, it opens one lane to run
+  `remeasure.py`, once per version. § 42, `scripts/probes/upgrade-watch.sh`.
+
 ## [0.37.0] — 2026-12-12
 
 ### Fixed — a background reviewer's PASS was never recorded, so no critical work could land

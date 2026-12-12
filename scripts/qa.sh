@@ -252,6 +252,12 @@ if command -v python3 >/dev/null 2>&1; then
         bad "the re-measurer cannot reach the outcomes it claims"
         printf '%s\n' "$out" | sed 's/^/        /'
     fi
+    if out=$(python3 scripts/lib/upgrade-watch.py --selftest 2>&1); then
+        ok "$out"
+    else
+        bad "the upgrade watcher cannot reach the outcomes it claims"
+        printf '%s\n' "$out" | sed 's/^/        /'
+    fi
     if out=$(python3 scripts/lib/remeasure.py --check 2>&1); then
         ok "$out"
     else

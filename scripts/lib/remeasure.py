@@ -3,6 +3,7 @@
 
     python3 scripts/lib/remeasure.py             # run the due, cheap, headless probes
     python3 scripts/lib/remeasure.py --dry-run   # say what would run and what it would cost
+    python3 scripts/lib/remeasure.py --only plugin-reach   # only the due sections naming that probe
     python3 scripts/lib/remeasure.py --check     # every probe declares how it is re-run
     python3 scripts/lib/remeasure.py --selftest
 
@@ -125,13 +126,30 @@ def confirms(code, output, expect, accepted="0"):
             and re.search(expect, output, re.M | re.S) is not None)
 
 
+def only_named(stale, names):
+    """The due sections whose provenance line names one of `names` (a substring of the probe path).
+    A section re-measured by itself is how a probe whose cost was declared over the default cap is
+    run once, on purpose, without running everything else that is due beside it."""
+    if not names:
+        return stale
+    return [s for s in stale if any(n in p for p in s["probes"] for n in names)]
+
+
+def why_manual(s):
+    """What the section's own line says about why it is not re-run here, so a person reading the
+    output is told the reason and not only the fact."""
+    rest = re.sub(r"^manual\s*", "", s.get("how", "")).strip(" ()\n")
+    rest = re.sub(r"\s+", " ", rest)
+    return "manual — " + (rest if rest else "calendar only, a person must re-measure")
+
+
 def plan(root, stale):
     """Per due section: what can be run, and what stops it. Pure, so it can be tested."""
     sections, wanted = [], {}
     for s in stale:
         entry = {"s": s, "blocked": None, "runs": []}
         if s["manual"]:
-            entry["blocked"] = "manual — calendar only, a person must re-measure"
+            entry["blocked"] = why_manual(s)
         for p in s["probes"]:
             if entry["blocked"]:
                 break
@@ -188,7 +206,7 @@ def record_aliases(root, output, today, version):
     return None
 
 
-def remeasure(root, installed, max_usd, probe_usd, timeout, jobs, dry, out, log, retries=1):
+def remeasure(root, installed, max_usd, probe_usd, timeout, jobs, dry, out, log, retries=1, only=()):
     age = load("check-measurement-age")
     got = age.audit(root, installed)
     if got is None:
@@ -205,6 +223,10 @@ def remeasure(root, installed, max_usd, probe_usd, timeout, jobs, dry, out, log,
     if not installed:
         log("claude is not on PATH: there is nothing to re-measure against")
         return 3
+    stale = only_named(stale, only)
+    if not stale:
+        log("nothing due names %s" % ", ".join(only))
+        return 0
 
     sections, wanted = plan(root, stale)
 
@@ -410,11 +432,21 @@ def selftest():
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+    # Selecting by probe, and the reason a manual section gives for staying due.
+    due = [{"probes": ["scripts/probes/a.sh"], "manual": False}, {"probes": ["scripts/probes/b.sh"], "manual": False}]
+    if only_named(due, ["b.sh"]) != [due[1]] or only_named(due, []) != due or only_named(due, ["zzz"]):
+        failures.append("--only did not select the section naming the probe, and only it")
+    if why_manual({"how": "manual (`scripts/probes/x.sh` prints a grid a person reads)"}) != \
+            "manual — `scripts/probes/x.sh` prints a grid a person reads":
+        failures.append("a manual section's own reason was not carried into the output")
+    if "calendar only" not in why_manual({"how": "manual"}):
+        failures.append("a bare `manual` lost its default reason")
+
     if failures:
         for f in failures:
             print("selftest FAIL " + f, file=sys.stderr)
         return 1
-    print("selftest: 13 case(s), each reaching the outcome it should")
+    print("selftest: 16 case(s), each reaching the outcome it should")
     return 0
 
 
@@ -430,6 +462,8 @@ def main():
             return cast(argv[argv.index(name) + 1])
         return default
 
+    only = [argv[i + 1] for i, a in enumerate(argv[:-1]) if a == "--only"]
+
     root = opt("--root", ROOT, str)
     installed = None
     try:
@@ -440,7 +474,7 @@ def main():
     return remeasure(root, installed, opt("--max-usd", DEFAULT_MAX_USD, float),
                      opt("--probe-usd", DEFAULT_PROBE_USD, float), opt("--timeout", DEFAULT_TIMEOUT, int),
                      opt("--jobs", 3, int), "--dry-run" in argv, out, print,
-                     opt("--retries", 1, int))
+                     opt("--retries", 1, int), only)
 
 
 if __name__ == "__main__":

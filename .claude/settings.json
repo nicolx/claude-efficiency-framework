@@ -3,5 +3,18 @@
     "type": "command",
     "command": "python3 \"$CLAUDE_PROJECT_DIR/.efficiency/statusline.py\"",
     "padding": 0
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/lib/upgrade-watch.py\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
   }
 }
