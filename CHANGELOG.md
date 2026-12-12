@@ -15,6 +15,17 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.39.2] — 2026-12-12
+
+### Fixed — a worktree kept after delivery says why
+
+- `hooks/lanes.py`: when `integrate --wait` from a session's own worktree does not tell the session
+  to leave, it now prints the reason: a run with work left, uncommitted work (the first paths), or
+  a branch not wholly in the base. Until now it printed nothing. While 0.39.1 was being delivered
+  the instruction to leave did not appear, yet a second `integrate --wait` straight afterwards did
+  give it, so some condition was briefly false and nothing showed which one. A worktree left
+  behind is never a silent miss now. The selftest cases check each reason.
+
 ## [0.39.1] — 2026-12-12
 
 ### Fixed — keep-awake no longer occupies the folder a session is working in

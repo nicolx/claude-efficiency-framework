@@ -806,6 +806,7 @@ def case_session_is_told_to_leave_a_landed_worktree():
                            capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
         return p.returncode, p.stdout + p.stderr
     told = lambda out: "ExitWorktree" in out
+    stays = lambda out, why: "This worktree stays, because " + why in out
     try:
         landed = r.lane("landed", {"landed.txt": "l\n"})
         code, out = integrate(landed)
@@ -818,23 +819,27 @@ def case_session_is_told_to_leave_a_landed_worktree():
         dirty = r.lane("dirty", {"dirty.txt": "d\n"})
         r.write("scratch.txt", "not committed\n", cwd=dirty)
         code, out = integrate(dirty)
-        check("a worktree with uncommitted work is never told to leave", not told(out), out)
+        check("a worktree with uncommitted work is never told to leave, and is told why",
+              not told(out) and stays(out, "it holds uncommitted work (scratch.txt)"), out)
 
         red = r.lane("red", {"red.txt": "the queue gate fails on this\n"})
         code, out = integrate(red)
-        check("a branch the queue did not merge is never told to leave",
-              not told(out) and r.entry("worktree-red").get("status") != "done", out)
+        check("a branch the queue did not merge is never told to leave, and is told why",
+              not told(out) and r.entry("worktree-red").get("status") != "done"
+              and stays(out, "its branch is not wholly in `main`"), out)
 
         running = r.lane("running", {"running.txt": "r\n"})
         os.makedirs(os.path.join(running, ".efficiency"), exist_ok=True)
         r.write(".efficiency/run.md", "---\nstatus: ACTIVE\n---\n\n## Tasks\n- [x] T1 one\n- [ ] T2 two\n",
                 cwd=running)
         code, out = integrate(running)
-        check("a session with a run that has work left is not told to leave", not told(out), out)
+        check("a session with a run that has work left is not told to leave, and is told why",
+              not told(out) and stays(out, "its run has work left"), out)
 
         own = r.lane("ownlane", {"ownlane.txt": "o\n"}, lane_record={})
         code, out = integrate(own, sid="sess-ownlane")
-        check("a lane, which the queue closes itself, is not told to leave", not told(out), out)
+        check("a lane, which the queue closes itself, is not told to leave",
+              not told(out) and "worktree stays" not in out, out)
     finally:
         r.done()
 

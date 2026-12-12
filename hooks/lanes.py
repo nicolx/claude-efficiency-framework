@@ -649,7 +649,7 @@ def cmd_integrate(cwd, args):
 
 
 def leave_hint(cwd):
-    """Tell a session whose worktree has wholly landed to leave it, or "" (G-SESSION-WORKTREE-EXIT).
+    """Tell a session whose worktree has wholly landed to leave it (G-SESSION-WORKTREE-EXIT).
 
     Left there, the session ends on Claude Code's keep-or-remove dialog, which
     counts the commits since the worktree was cut, not those missing from the
@@ -658,7 +658,9 @@ def leave_hint(cwd):
     prune, which removes only on evidence, then takes worktree and branch
     (measured, § 45). Said only when this worktree is one prune may take: under
     .claude/worktrees/, not an open lane's, nothing uncommitted, its branch an
-    ancestor of the base, and no run with work left in it."""
+    ancestor of the base, and no run with work left in it. Otherwise it says
+    which of those kept it, so a worktree left behind is never a silent miss;
+    "" only outside a session's own worktree."""
     top = toplevel(cwd)
     main = main_checkout(cwd)
     if not top or in_main_checkout(cwd):
@@ -668,14 +670,16 @@ def leave_hint(cwd):
     if any(os.path.realpath(r.get("worktree") or "") == os.path.realpath(top)
            for r in records(main) if r.get("status") == "open"):
         return ""
+    stays = "[efficiency] This worktree stays, because %s: end the session in it as usual."
     run = run_summary(top)
     if run and run.get("status") == "ACTIVE" and any(not t["done"] for t in run.get("tasks") or []):
-        return ""
-    if uncommitted(top):
-        return ""
+        return stays % "its run has work left"
+    dirty = uncommitted(top)
+    if dirty:
+        return stays % ("it holds uncommitted work (%s)" % ", ".join(dirty[:3]))
     base = policy_value(main, "queue_base") or git("rev-parse", "--abbrev-ref", "HEAD", cwd=main)[1] or "main"
     if git("merge-base", "--is-ancestor", "HEAD", base, cwd=top)[0] != 0:
-        return ""
+        return stays % ("its branch is not wholly in `%s`" % base)
     return ("[efficiency] This worktree has wholly landed in `%s` and holds nothing uncommitted. Leave it "
             "now, without asking: call the ExitWorktree tool with action \"keep\", then run "
             "`python3 .efficiency/integrate.py prune` — it removes the worktree and its branch once no "
