@@ -223,7 +223,7 @@ def selftest():
     open(os.path.join(nogit, "docs", "verified-platform-behaviour.md"), "w").write(
         doc.format(date=today, ver="2.1.1"))
     p = subprocess.run([sys.executable, os.path.abspath(__file__)], cwd=nogit, capture_output=True, text=True,
-                       env=dict(os.environ, CLAUDE_PROJECT_DIR=nogit))
+                       env=dict(os.environ, CLAUDE_PROJECT_DIR=nogit, UPGRADE_WATCH_VERSION="2.1.999"))
     if p.returncode != 0:
         failures.append("the hook exited %d on a defect of its own; it must exit 0" % p.returncode)
     if "upgrade-watch" not in p.stderr:
@@ -245,7 +245,8 @@ def main():
         root = os.environ.get("CLAUDE_PROJECT_DIR") or ROOT
         if not os.path.isfile(os.path.join(root, "scripts", "lib", "remeasure.py")):
             return 0   # not this repository: a project that merely adopted the framework
-        installed = load("check-priced-models").installed_claude_version()
+        installed = os.environ.get("UPGRADE_WATCH_VERSION") or \
+            load("check-priced-models").installed_claude_version()
         outcome, message = watch(root, installed, os.environ.get("UPGRADE_WATCH_COMMAND"))
         if message:
             print(message)

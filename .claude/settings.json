@@ -11,7 +11,7 @@
           {
             "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/lib/upgrade-watch.py\"",
-            "timeout": 15
+            "timeout": 120
           }
         ]
       }
