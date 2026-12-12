@@ -1947,8 +1947,9 @@ Closed since: `hooks/hooks.json` matches `Bash` on the claim hook, and `autopilo
 recognises a shell command that writes the run file (§ 46 measured what the payload carries), so
 the lane that arms its run with a heredoc owns it before any nested session's `Stop`. Still open:
 one Bash call that writes `run.md` and then starts a nested `claude -p` in the same command. The
-nested `Stop` may precede the lane's `PostToolUse` for that call, and the ordering is unmeasured
-(`G-CLAIM-BASH-NESTED-RACE`). A command that writes the file and exits non-zero fires
+nested `Stop` precedes the lane's `PostToolUse` for that call (measured in § 46, `nested` mode), so
+the race is real (`G-CLAIM-BASH-NESTED-RACE`), and `CLAUDE_CODE_SESSION_ID` does not tell the nested
+session from the outer one (also § 46). A command that writes the file and exits non-zero fires
 `PostToolUseFailure` instead of `PostToolUse` (§ 46), so the claim is registered on both.
 
 Verified: 2026-12-12 · Claude Code 2.1.346 · `scripts/probes/spend-bg.sh`
@@ -2159,10 +2160,35 @@ on `Bash` (`PostToolUse`, `PostToolUseFailure`) and `Stop` log their stdin.
 | `PostToolUse` on `Bash` carries `tool_input.command` verbatim, heredoc body included | **yes**: newlines, `it's` and the line starting with `>` arrive unchanged |
 | The payload carries `session_id` and `cwd` | **yes** (keys: `context_window, cwd, duration_ms, effort, hook_event_name, model, permission_mode, prompt_id, session_id, tool_input, tool_name, tool_response, tool_use_id, transcript_path`) |
 | `PostToolUse` fires for a command that exits non-zero | **no**: `false` produced no `PostToolUse`; `PostToolUseFailure` fired instead, with the command |
-| A nested session's `Stop` against the lane's `PostToolUse` of the same Bash call | **unmeasured** |
+| A nested session's `Stop` against the lane's `PostToolUse` of the same Bash call | see the `nested` measurement below |
 
 So a claim on `Bash` can read the command from the payload; a command that fails is seen only by a
 `PostToolUseFailure` hook, which is why `hooks/hooks.json` registers the claim on both events.
+
+**`nested` mode, measured 2026-12-12 on 2.1.346** (`bash scripts/probes/claim-bash.sh nested`, Haiku,
+about $0.10 a pass; the hooks live in the throwaway project's `.claude/settings.json`, so a nested
+session loads them too; one logger hook on `PreToolUse`/`PostToolUse`/`PostToolUseFailure` of `Bash`
+and `Stop` records the event, `session_id`, the command, the environment and the `ps` ancestry). The
+workspace was untrusted, so `permissions.allow` was ignored and `--allowedTools Bash` carried the
+allow; the `deny` rule held regardless.
+
+| Fact | Result |
+|---|---|
+| One Bash call writes `.efficiency/run.md` then runs a nested `claude -p` in the same folder: nested `Stop` against the outer `PostToolUse` | nested `Stop` **first** (log order: outer `PreToolUse`, nested `Stop`, outer `PostToolUse`, outer `Stop`), so the nested session sees the unowned run before any claim |
+| Outer `PreToolUse` carries the command verbatim | **yes**: both the `> .efficiency/run.md` write and the `claude -p` line |
+| `CLAUDE_CODE_SESSION_ID` in the nested session's `Stop` hook | **the nested session's own id**, equal to the payload's `session_id` (not the outer's, not absent) |
+| `CLAUDE_CODE_SESSION_ID` in the outer session's own hooks | **equal to the payload's `session_id`** |
+| `claude` processes above the hook (stopping at the shell that ran the probe) | nested `Stop` hook **2**, outer hook **1**; `CLAUDECODE=1` and `CLAUDE_CODE_ENTRYPOINT=sdk-cli` in every one |
+| A Bash call refused by `permissions.deny` | `PreToolUse` **fires**; no `PostToolUse` and no `PostToolUseFailure` (control: an allowed call fires `PreToolUse` and `PostToolUse`); the file was not created |
+| `claude --bg` started from a session's Bash: its own `Stop` hook | `CLAUDE_CODE_SESSION_ID` **its own id** (equals its payload's `session_id`); ancestry `claude bg-spare < claude bg-pty-host < claude` (the background daemon), with **no** link to the origin session; 1 `claude` above it |
+
+So a rule "refuse first-`Stop` ownership when the hook's `CLAUDE_CODE_SESSION_ID` differs from the
+payload's `session_id`" never fires: the variable is rewritten by every session and carries no
+parent. What does tell a nested session apart is ancestry: a second `claude` above the hook that
+leads on to the origin session, where a `--bg` session's chain ends at the daemon. That is a count
+of `claude` processes, which a wrapper or the daemon can also raise, so it is a candidate signal,
+not a measured guarantee. The only closed ordering is a `PreToolUse` claim, which sees the command
+before the nested session starts and is the sole event that precedes the nested `Stop`.
 
 Verified: 2026-12-12 · Claude Code 2.1.346 · `scripts/probes/claim-bash.sh`
 
