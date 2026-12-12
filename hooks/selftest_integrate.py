@@ -11,6 +11,7 @@ A guard without a case that shows it firing is decorative (CLAUDE.md rule 4),
 so every refusal below is made to happen.
 """
 
+import hashlib
 import json
 import os
 
@@ -18,6 +19,7 @@ import os
 # notifier name their own (EFFICIENCY_NOTIFIER) and clear this.
 os.environ.setdefault("EFFICIENCY_NO_NOTIFY", "1")
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -78,7 +80,8 @@ def check(name, ok, detail=""):
 
 
 class Repo:
-    def __init__(self, policy_extra=""):
+    def __init__(self, policy_extra="", gate="test ! -f red.txt"):
+        self.gate = gate
         self.root = tempfile.mkdtemp(prefix="integrate-selftest-")
         self.dir = os.path.join(self.root, "repo")
         self.remote = os.path.join(self.root, "remote.git")
@@ -112,7 +115,7 @@ class Repo:
 
     def policy(self, extra=""):
         with open(os.path.join(self.dir, ".efficiency", "policy.md"), "w") as fh:
-            fh.write(POLICY % extra)
+            fh.write(POLICY.replace("test ! -f red.txt", self.gate) % extra)
 
     def git(self, *args, cwd=None):
         p = subprocess.run(["git"] + list(args), cwd=cwd or self.dir, env=self.env,
@@ -1067,6 +1070,744 @@ def case_local_commits_are_not_the_queues_to_rebase():
         r.done()
 
 
+# ── the stamp step and the patch-keyed review proof (G-RELEASE-AT-QUEUE) ─────
+
+TOY_STAMP = "echo x >> STAMPED && echo 1.2.3"
+
+
+def stamp_repo(stamp=TOY_STAMP, gate="test ! -f red.txt"):
+    return Repo(policy_extra='  queue_stamp: "%s"\n' % stamp, gate=gate)
+
+
+def trailers(r, ref="main"):
+    return r.git("log", "--format=%B", ref).count("Efficiency-Stamp:")
+
+
+def run_one(r, branch):
+    r.q("submit", branch, "--no-run")
+    return r.q("run")
+
+
+def stamp_dir(r):
+    key = hashlib.sha256(os.path.realpath(r.dir).encode()).hexdigest()[:12]
+    return os.path.join(tempfile.gettempdir(), "efficiency-stamp", key)
+
+
+def stamp_path(r, branch):
+    name = "%s-%s" % (branch.replace("/", "__"), hashlib.sha256(branch.encode()).hexdigest()[:8])
+    return os.path.join(stamp_dir(r), name)
+
+
+def tmp_gone(r, branch):
+    tmp = stamp_path(r, branch)
+    return not os.path.exists(tmp) and os.path.realpath(tmp) not in \
+        r.git("worktree", "list", "--porcelain").replace("worktree ", "")
+
+
+def dep(r, wt):
+    """An ignored dependency directory in the lane: nothing the queue does may lose it."""
+    with open(os.path.join(r.dir, ".git", "info", "exclude"), "a") as fh:
+        fh.write("node_modules/\n")
+    os.makedirs(os.path.join(wt, "node_modules"), exist_ok=True)
+    r.write("node_modules/x", "dep\n", cwd=wt)
+
+
+def lane_snapshot(r, wt, br):
+    """Everything about a lane a queue run must leave alone: its tip, its git status (ignored
+    files included) and the bytes of every file in its worktree."""
+    sums = {}
+    if not os.path.isdir(wt):
+        return ("worktree gone", r.git("rev-parse", br), sums)
+    for root, dirs, files in os.walk(wt):
+        dirs[:] = [x for x in dirs if x != ".git"]
+        for f in files:
+            path = os.path.join(root, f)
+            if f == ".git" and root == wt:
+                continue
+            with open(path, "rb") as fh:
+                sums[os.path.relpath(path, wt)] = hashlib.sha256(fh.read()).hexdigest()
+    return (r.git("rev-parse", br),
+            r.git("status", "--porcelain", "--untracked-files=all", "--ignored", cwd=wt), sums)
+
+
+def case_no_stamp_declared():
+    r = Repo()
+    try:
+        wt = r.lane("a", {"a.txt": "a\n"})
+        tip = r.git("rev-parse", "worktree-a")
+        code, out = run_one(r, "worktree-a")
+        e = r.entry("worktree-a")
+        check("no queue_stamp: the step is a no-op, nothing is committed, the branch lands as it was",
+              e.get("status") == "done" and e["steps"]["stamp"]["status"] == "ok" and trailers(r) == 0
+              and r.git("rev-parse", "main") == tip and r.git("rev-list", "--count", "main") == "2",
+              out + json.dumps(e)[:300])
+        check("…and no stamp checkout was made: no directory for it, no worktree of it",
+              not os.path.exists(stamp_dir(r)) and "efficiency-stamp" not in r.git("worktree", "list"), out)
+    finally:
+        r.done()
+
+
+def case_stamp_commits_once():
+    # The gate demands the stamp's file: it is the stamped tree that is gated, and merged.
+    r = stamp_repo(gate="test -f STAMPED && test ! -f red.txt")
+    try:
+        wt = r.lane("a", {"a.txt": "a\n"})
+        dep(r, wt)
+        work = r.git("rev-parse", "worktree-a")
+        code, out = run_one(r, "worktree-a")
+        e = r.entry("worktree-a")
+        tree = r.git("rev-parse", "main^{tree}")
+        proof = json.load(open(os.path.join(r.dir, ".git", "efficiency", "queue", "gate-proof.json")))
+        check("a toy stamp: the base tip is one commit carrying the trailer, on top of the work",
+              e.get("status") == "done" and trailers(r) == 1 and r.git("rev-parse", "main~1") == work
+              and r.git("log", "-1", "--format=%s", "main") == "chore(release): 1.2.3"
+              and "Efficiency-Stamp: worktree-a" in r.git("log", "-1", "--format=%B", "main")
+              and r.git("rev-list", "--count", "main") == "3"
+              and open(os.path.join(r.dir, "STAMPED")).read() == "x\n", out + r.git("log", "--oneline", "main"))
+        # (the landed branch may already be pruned: its tip is an ancestor of main)
+        check("…the lane's branch is the work (or pruned as landed), carries no trailer, and has no STAMPED",
+              r.git("rev-parse", "--verify", "-q", "worktree-a") in ("", work) and trailers(r, "worktree-a") == 0
+              and not os.path.exists(os.path.join(wt, "STAMPED")), r.git("log", "--oneline", "worktree-a"))
+        check("…the stamp checkout is gone, from git's list and from disk", tmp_gone(r, "worktree-a"),
+              r.git("worktree", "list"))
+        check("…the gate ran on the stamped tree (it needs STAMPED) and its proof is that merged tree",
+              proof.get("tree") == tree and e["steps"]["gate"]["status"] == "ok", json.dumps(proof))
+        check("…and the stamp commit is on the remote too", r.remote_has("chore(release): 1.2.3"))
+    finally:
+        r.done()
+
+
+def case_stamp_fails():
+    r = stamp_repo(stamp="echo x >> STAMPED; echo y >> app.txt; echo boom >&2; exit 1")
+    try:
+        wt = r.lane("a", {"a.txt": "a\n"}, lane_record={})
+        dep(r, wt)
+        snap = lane_snapshot(r, wt, "worktree-a")
+        main = r.git("rev-parse", "main")
+        code, out = run_one(r, "worktree-a")
+        e = r.entry("worktree-a")
+        check("a stamp that exits 1 fails the entry at step stamp, with its output and what to do",
+              e.get("status") in ("fixing", "waiting") and e["steps"]["stamp"]["status"] == "failed"
+              and "boom" in e["steps"]["stamp"]["detail"] and "throwaway checkout" in e["steps"]["stamp"]["detail"]
+              and "do not resubmit" in e["steps"]["stamp"]["detail"] and not e["steps"].get("gate"),
+              json.dumps(e)[:600])
+        check("…the base is unchanged, the lane is byte-identical, and the stamp checkout is gone",
+              r.git("rev-parse", "main") == main and lane_snapshot(r, wt, "worktree-a") == snap
+              and tmp_gone(r, "worktree-a") and not r.frozen(), out)
+        check("…and the fix session's brief carries the stamp's instruction without telling it to submit again",
+              "Step `stamp` failed" in r.claude_calls() and "do not resubmit" in r.claude_calls()
+              and "submit it again" not in r.claude_calls(), r.claude_calls()[-600:])
+        code, out = r.q("submit", "worktree-a", "--no-run")
+        check("…so the next submit is not refused for uncommitted changes", code == 0 and "uncommitted" not in out, out)
+    finally:
+        r.done()
+
+
+def case_gate_red_after_stamp():
+    # The gate runs in the throwaway checkout: what it edits and creates is thrown away with it.
+    r = stamp_repo(gate="touch artifact.log; echo edited >> app.txt; test ! -f STAMPED")
+    try:
+        wt = r.lane("a", {"a.txt": "a\n"})
+        dep(r, wt)
+        snap = lane_snapshot(r, wt, "worktree-a")
+        main = r.git("rev-parse", "main")
+        code, out = run_one(r, "worktree-a")
+        e = r.entry("worktree-a")
+        check("a gate that is red on the stamped tree fails the entry at step gate, naming the stamp's files and the log",
+              e["steps"]["gate"]["status"] == "failed" and e["steps"]["stamp"]["status"] == "ok"
+              and "chore(release): 1.2.3" in e["steps"]["gate"]["detail"]
+              and "STAMPED" in e["steps"]["gate"]["detail"] and "gate-worktree-a.log" in e["steps"]["gate"]["detail"],
+              json.dumps(e)[:600])
+        check("…the lane is byte-identical (no stamp commit, no edit, no artifact), the base untouched, the checkout gone",
+              lane_snapshot(r, wt, "worktree-a") == snap and trailers(r, "worktree-a") == 0
+              and r.git("rev-parse", "main") == main and tmp_gone(r, "worktree-a"), out)
+        check("…and the gate log survives the checkout",
+              os.path.exists(os.path.join(r.dir, ".git", "efficiency", "queue", "gate-worktree-a.log")))
+    finally:
+        r.done()
+
+
+def case_merge_failure_leaves_lane_untouched():
+    # The base moves while the gate runs, so the merge is not a fast-forward.
+    r = stamp_repo(gate="git -C $(git rev-parse --git-common-dir)/.. commit -q --allow-empty -m moved")
+    try:
+        wt = r.lane("a", {"a.txt": "a\n"})
+        dep(r, wt)
+        snap = lane_snapshot(r, wt, "worktree-a")
+        before = r.git("rev-parse", "main")
+        code, out = run_one(r, "worktree-a")
+        e = r.entry("worktree-a")
+        check("a merge that does not fast-forward fails at step merge and leaves the lane byte-identical",
+              e["steps"]["merge"]["status"] == "failed" and lane_snapshot(r, wt, "worktree-a") == snap
+              and trailers(r) == 0 and r.git("log", "-1", "--format=%s", "main") == "moved"
+              and r.git("rev-parse", "main~1") == before and tmp_gone(r, "worktree-a"), json.dumps(e)[:500])
+    finally:
+        r.done()
+
+
+def case_lane_untouched_on_every_failure():
+    variants = [
+        ("a stamp that exits 1", dict(stamp="echo boom >&2; exit 1"), None),
+        ("a red gate", dict(gate="echo edited >> app.txt; touch artifact.log; test ! -f STAMPED"), None),
+        ("a merge that is not a fast-forward",
+         dict(gate="git -C $(git rev-parse --git-common-dir)/.. commit -q --allow-empty -m moved"), "moved"),
+        ("a gate that commits in the stamp checkout", dict(gate="git commit -q --allow-empty -m sneaky"), None),
+    ]
+    for label, kw, moved in variants:
+        r = stamp_repo(**kw)
+        try:
+            wt = r.lane("a", {"a.txt": "a\n"})
+            dep(r, wt)
+            snap = lane_snapshot(r, wt, "worktree-a")
+            main = r.git("rev-parse", "main")
+            code, out = run_one(r, "worktree-a")
+            e = r.entry("worktree-a")
+            after = r.git("rev-parse", "main~1") if moved else r.git("rev-parse", "main")
+            check("%s: the lane is byte-identical, no trailer on the branch, main is as it was, the checkout is gone"
+                  % label,
+                  lane_snapshot(r, wt, "worktree-a") == snap and trailers(r, "worktree-a") == 0
+                  and trailers(r) == 0 and after == main and tmp_gone(r, "worktree-a")
+                  and e.get("status") != "done" and r.git("log", "--format=%s", "main").count("sneaky") == 0,
+                  json.dumps(e)[:500])
+            if "commits in" in label:
+                check("…and a gate that moved HEAD is reported as the gate's defect, not to be resubmitted",
+                      "do not resubmit" in e["steps"]["gate"]["detail"] and "defect of the gate" in e["steps"]["gate"]["detail"],
+                      e["steps"]["gate"]["detail"][:300])
+        finally:
+            r.done()
+
+
+def case_stamp_without_changes():
+    r = stamp_repo(stamp="echo nothing to do")
+    try:
+        r.lane("a", {"a.txt": "a\n"})
+        work = r.git("rev-parse", "worktree-a")
+        code, out = run_one(r, "worktree-a")
+        check("a stamp that changes nothing makes no commit",
+              r.entry("worktree-a").get("status") == "done" and trailers(r) == 0
+              and r.git("rev-parse", "main") == work and tmp_gone(r, "worktree-a"),
+              out + r.git("log", "--oneline", "main"))
+    finally:
+        r.done()
+
+
+def case_resume_killed_mid_stamp():
+    r = stamp_repo()
+    try:
+        wt = r.lane("a", {"a.txt": "a\n"})
+        r.q("submit", "worktree-a", "--no-run")
+        tip = r.git("rev-parse", "worktree-a")
+        # A runner killed inside the stamp checkout: it is still registered, with a junk commit.
+        tmp = stamp_path(r, "worktree-a")
+        os.makedirs(stamp_dir(r), exist_ok=True)
+        r.git("worktree", "add", "-q", "-f", "--detach", tmp, tip)
+        r.write("JUNK", "junk\n", cwd=tmp)
+        r.git("add", "-A", cwd=tmp)
+        r.git("commit", "-q", "-m", "junk stamp", "-m", "Efficiency-Stamp: worktree-a", cwd=tmp)
+        junk = r.git("rev-parse", "HEAD", cwd=tmp)
+        r.set_entry("worktree-a", status="running", stamp_commit=junk, stamp_tip=tip,
+                    steps={s: {"status": "ok"} for s in ("check", "fetch", "rebase", "stamp", "gate")})
+        land_on_main(r, "other.txt")   # the base moved while the runner was down
+        code, out = r.q("run")
+        check("a runner killed mid-stamp, base moved: one trailer on main, fresh stamp on the new base, no junk",
+              r.entry("worktree-a").get("status") == "done" and trailers(r) == 1
+              and r.git("rev-list", "--count", "main") == "4"
+              and r.git("log", "-1", "--format=%s", "main~1") == "work of a"
+              and open(os.path.join(r.dir, "STAMPED")).read() == "x\n"
+              and not os.path.exists(os.path.join(r.dir, "JUNK")) and tmp_gone(r, "worktree-a"),
+              out + r.git("log", "--oneline", "main"))
+    finally:
+        r.done()
+
+
+def case_resume_killed_after_merge():
+    r = stamp_repo()
+    try:
+        r.lane("a", {"a.txt": "a\n"})
+        r.q("submit", "worktree-a", "--no-run")
+        tip = r.git("rev-parse", "worktree-a")
+        # The runner died right after the merge: the real checkout is still registered and on disk.
+        tmp = stamp_path(r, "worktree-a")
+        os.makedirs(stamp_dir(r), exist_ok=True)
+        r.git("worktree", "add", "-q", "-f", "--detach", tmp, tip)
+        r.write("STAMPED", "x\n", cwd=tmp)
+        r.git("add", "-A", cwd=tmp)
+        r.git("commit", "-q", "-m", "chore(release): 1.2.3", "-m", "Efficiency-Stamp: worktree-a", cwd=tmp)
+        stamp = r.git("rev-parse", "HEAD", cwd=tmp)
+        r.git("merge", "--ff-only", "-q", stamp)
+        check("(setup) the checkout is on disk and registered",
+              os.path.isdir(tmp) and "efficiency-stamp" in r.git("worktree", "list"))
+        r.set_entry("worktree-a", status="running", stamp_commit=stamp, stamp_tip=tip, stamp_checkout=tmp,
+                    steps={s: {"status": "ok"} for s in ("check", "fetch", "rebase", "stamp", "gate")})
+        code, out = r.q("run")
+        e = r.entry("worktree-a")
+        check("a runner killed after the merge: the entry is done, and main carries exactly one stamp",
+              e.get("status") == "done" and trailers(r) == 1 and r.git("rev-list", "--count", "main") == "3"
+              and e["steps"]["merge"]["status"] == "ok" and e.get("tip") == tip,
+              out + json.dumps(e)[:300] + r.git("log", "--oneline", "main"))
+        check("…and the checkout it left is removed, from disk and from git's list",
+              tmp_gone(r, "worktree-a") and "efficiency-stamp" not in r.git("worktree", "list"),
+              r.git("worktree", "list"))
+    finally:
+        r.done()
+
+
+def case_unusable_temp_location_fails_the_step():
+    r = stamp_repo()
+    try:
+        r.lane("a", {"a.txt": "a\n"})
+        td = os.path.join(r.root, "td")
+        os.makedirs(td)
+        with open(os.path.join(td, "efficiency-stamp"), "w") as fh:
+            fh.write("not a directory")
+        r.env["TMPDIR"] = td
+        wt = os.path.join(r.dir, ".claude", "worktrees", "a")
+        dep(r, wt)
+        snap = lane_snapshot(r, wt, "worktree-a")
+        main = r.git("rev-parse", "main")
+        code, out = run_one(r, "worktree-a")
+        e = r.entry("worktree-a")
+        check("a temp location that cannot hold the checkout fails the entry at step stamp, and the runner exits cleanly",
+              code == 0 and "Traceback" not in out and e["steps"]["stamp"]["status"] == "failed"
+              and e.get("status") != "running" and "efficiency-stamp" in e["steps"]["stamp"]["detail"]
+              and "do not resubmit" in e["steps"]["stamp"]["detail"],
+              out + json.dumps(e)[:500])
+        check("…the lane is untouched, main is unchanged, and the queue is not wedged",
+              lane_snapshot(r, wt, "worktree-a") == snap and r.git("rev-parse", "main") == main
+              and not r.frozen(), out)
+        os.remove(os.path.join(td, "efficiency-stamp"))
+        r.set_entry("worktree-a", status="queued", steps={})
+        code, out = r.q("run")
+        check("…and once the location is usable the same entry lands", r.entry("worktree-a").get("status") == "done"
+              and trailers(r) == 1, out)
+    finally:
+        r.done()
+
+
+def case_non_utf8_stamp_output():
+    r = stamp_repo(stamp="printf 'caf\\351\\n'; echo x >> STAMPED; printf 'v\\351\\n'; echo 1.2.3")
+    try:
+        r.lane("a", {"a.txt": "a\n"})
+        code, out = run_one(r, "worktree-a")
+        e = r.entry("worktree-a")
+        check("a stamp that prints non-UTF-8 does not crash the runner or wedge the queue: the entry lands",
+              code == 0 and "Traceback" not in out and e.get("status") == "done" and trailers(r) == 1,
+              out + json.dumps(e)[:300])
+    finally:
+        r.done()
+    r = stamp_repo(stamp="printf 'caf\\351\\n' >&2; exit 1")
+    try:
+        r.lane("a", {"a.txt": "a\n"})
+        code, out = run_one(r, "worktree-a")
+        e = r.entry("worktree-a")
+        check("…and one that fails printing non-UTF-8 fails its step, with the runner exiting cleanly",
+              code == 0 and "Traceback" not in out and e["steps"]["stamp"]["status"] == "failed"
+              and e.get("status") != "running", out + json.dumps(e)[:300])
+    finally:
+        r.done()
+
+
+def case_gate_red_on_the_lanes_own_commit_gets_the_command():
+    # The lane's own commit breaks the gate (red.txt); a stamp ran too. The fixer must be told to
+    # fix and resubmit, with the exact command.
+    r = stamp_repo()
+    try:
+        r.lane("a", {"red.txt": "r\n"}, lane_record={})
+        code, out = run_one(r, "worktree-a")
+        calls = r.claude_calls()
+        check("a red gate caused by the lane's own commit, under a stamp, tells the fixer the resubmit command",
+              r.entry("worktree-a")["steps"]["gate"]["status"] == "failed"
+              and "python3 .efficiency/lanes.py integrate a --wait" in calls
+              and "If it is red there" in calls, calls[-900:])
+    finally:
+        r.done()
+
+
+def case_unexpected_error_in_the_stamped_block():
+    # The queue's gate proof cannot be written (its path is a directory): an exception inside the block.
+    r = stamp_repo()
+    try:
+        wt = r.lane("a", {"a.txt": "a\n"})
+        dep(r, wt)
+        r.q("submit", "worktree-a", "--no-run")
+        os.makedirs(os.path.join(r.dir, ".git", "efficiency", "queue", "gate-proof.json"))
+        snap = lane_snapshot(r, wt, "worktree-a")
+        main = r.git("rev-parse", "main")
+        code, out = r.q("run")
+        e = r.entry("worktree-a")
+        check("an unexpected error before the merge ends at a stamp-fault step: runner exits 0, entry not running",
+              code == 0 and "Traceback" not in out and e.get("status") in ("fixing", "waiting")
+              and e["steps"]["stamp"]["status"] == "failed" and "unexpected error" in e["steps"]["stamp"]["detail"],
+              out + json.dumps(e)[:500])
+        check("…the checkout is gone, main unchanged, the lane byte-identical",
+              tmp_gone(r, "worktree-a") and r.git("rev-parse", "main") == main
+              and lane_snapshot(r, wt, "worktree-a") == snap, out)
+    finally:
+        r.done()
+    # The same error, after the merge (the gate itself fast-forwards the base to the stamp commit, then
+    # the proof write fails): the stamp is on the base, so the entry is landed, not a stamp fault.
+    r = stamp_repo(gate="git -C $(git rev-parse --git-common-dir)/.. merge -q --ff-only $(git rev-parse HEAD)")
+    try:
+        r.lane("a", {"a.txt": "a\n"})
+        r.q("submit", "worktree-a", "--no-run")
+        os.makedirs(os.path.join(r.dir, ".git", "efficiency", "queue", "gate-proof.json"))
+        code, out = r.q("run")
+        e = r.entry("worktree-a")
+        check("…an error after the stamp is already on the base lands the entry, with one stamp",
+              code == 0 and e.get("status") == "done" and trailers(r) == 1
+              and "landed; an error followed" in e["steps"]["merge"]["detail"] and tmp_gone(r, "worktree-a"),
+              out + json.dumps(e)[:500])
+    finally:
+        r.done()
+
+
+def case_drop_waits_for_the_lock():
+    r = stamp_repo()
+    try:
+        r.lane("a", {"a.txt": "a\n"})
+        r.q("submit", "worktree-a", "--no-run")
+        tmp = stamp_path(r, "worktree-a")
+        os.makedirs(tmp)
+        r.write("x", "x\n", cwd=tmp)
+        r.set_entry("worktree-a", status="running", stamp_checkout=tmp)
+        lock = os.path.join(r.dir, ".git", "efficiency", "queue", "lock")
+        with open(lock, "w") as fh:   # a live runner (this process) holds the lock
+            json.dump({"pid": os.getpid(), "host": socket.gethostname(), "entry": "worktree-a",
+                       "since": time.time()}, fh)
+        code, out = r.q("drop", "worktree-a")
+        check("drop does not remove a stamp checkout while a live runner holds the lock",
+              code == 0 and os.path.isdir(tmp) and not r.entry("worktree-a"), out)
+        os.remove(lock)
+        r.set_entry("worktree-a", status="running", stamp_checkout=tmp)
+        code, out = r.q("drop", "worktree-a")
+        check("…and removes it once the lock is free", code == 0 and not os.path.exists(tmp), out)
+    finally:
+        r.done()
+
+
+def case_checkout_path_is_injective():
+    sys.path.insert(0, HERE)
+    import integrate
+    check("branches a/b and a__b get different stamp checkouts",
+          integrate.stamp_checkout_path("/p", "a/b") != integrate.stamp_checkout_path("/p", "a__b"))
+
+
+def case_untracked_stamp_output_is_not_gated():
+    # The stamp writes a gitignored file; the gate would pass on it here and fail on the merged tree.
+    r = stamp_repo(stamp="echo GEN > gen.out; echo x >> STAMPED; echo 1", gate="test -f gen.out")
+    try:
+        with open(os.path.join(r.dir, ".gitignore"), "a") as fh:
+            fh.write("gen.out\n")
+        r.git("add", "-A")
+        r.git("commit", "-q", "-m", "ignore gen.out")
+        r.git("push", "-q", "origin", "main")
+        wt = r.lane("a", {"a.txt": "a\n"})
+        dep(r, wt)
+        snap = lane_snapshot(r, wt, "worktree-a")
+        main = r.git("rev-parse", "main")
+        code, out = run_one(r, "worktree-a")
+        e = r.entry("worktree-a")
+        check("an ignored file the stamp wrote is not in the gated tree: the gate is red, nothing merges",
+              e["steps"]["gate"]["status"] == "failed" and r.git("rev-parse", "main") == main
+              and lane_snapshot(r, wt, "worktree-a") == snap and tmp_gone(r, "worktree-a"),
+              json.dumps(e)[:500])
+    finally:
+        r.done()
+
+
+def case_resubmit_after_landing_restamps():
+    r = stamp_repo()
+    try:
+        wt = r.lane("a", {"a.txt": "a\n"})
+        run_one(r, "worktree-a")
+        check("(setup) the first submission landed with one stamp",
+              r.entry("worktree-a").get("status") == "done" and trailers(r) == 1)
+        # Landing pruned the worktree and the branch: it comes back at its old tip with new work.
+        tip = r.git("rev-parse", "main~1")
+        r.git("worktree", "prune")
+        r.git("worktree", "add", "-q", wt, "-B", "worktree-a", tip)
+        r.write("more.txt", "m\n", cwd=wt)
+        r.git("add", "-A", cwd=wt)
+        r.git("commit", "-q", "-m", "more work", cwd=wt)
+        code, out = run_one(r, "worktree-a")
+        check("the same branch resubmitted with new work: the new work is merged and stamped again",
+              r.entry("worktree-a").get("status") == "done" and trailers(r) == 2
+              and os.path.exists(os.path.join(r.dir, "more.txt"))
+              and open(os.path.join(r.dir, "STAMPED")).read() == "x\nx\n", out + r.git("log", "--oneline", "main"))
+    finally:
+        r.done()
+
+
+def case_lane_commit_during_gate_not_merged():
+    r = Repo()
+    try:
+        wt = r.lane("a", {"a.txt": "a\n"})
+        r.gate = "git -C %s commit -q --allow-empty -m late" % wt
+        r.policy('  queue_stamp: "%s"\n' % TOY_STAMP)
+        r.git("add", "-A")
+        r.git("commit", "-q", "-m", "policy")
+        # the policy file is tracked: the lane must carry it to rebase cleanly
+        r.git("rebase", "main", cwd=wt)
+        tip = r.git("rev-parse", "worktree-a")
+        code, out = run_one(r, "worktree-a")
+        e = r.entry("worktree-a")
+        check("a commit the lane makes while the gate runs is not merged, and the lane keeps it",
+              e.get("status") == "done" and trailers(r) == 1 and r.git("rev-parse", "main~1") == tip
+              and "late" not in r.git("log", "--format=%s", "main")
+              and r.git("log", "-1", "--format=%s", "worktree-a") == "late"
+              and tmp_gone(r, "worktree-a"), out + r.git("log", "--oneline", "--all"))
+    finally:
+        r.done()
+
+
+def case_resubmit_with_no_new_work_is_a_noop():
+    r = stamp_repo()
+    try:
+        wt = r.lane("a", {"a.txt": "a\n"})
+        run_one(r, "worktree-a")
+        tip = r.git("rev-parse", "main~1")
+        r.git("worktree", "prune")
+        r.git("worktree", "add", "-q", wt, "-B", "worktree-a", tip)   # the landed branch, nothing new on it
+        main = r.git("rev-parse", "main")
+        code, out = run_one(r, "worktree-a")
+        e = r.entry("worktree-a")
+        check("a landed branch resubmitted with no new work is done as a no-op: one trailer, main unchanged",
+              e.get("status") == "done" and trailers(r) == 1 and r.git("rev-parse", "main") == main
+              and "nothing to integrate" in e["steps"]["merge"]["detail"] and tmp_gone(r, "worktree-a"),
+              out + json.dumps(e)[:400] + r.git("log", "--oneline", "main"))
+        r.git("worktree", "prune")
+        r.git("worktree", "add", "-q", wt, "-B", "worktree-a", tip)
+        r.set_entry("worktree-a", status="queued", steps={})   # and again, from a record that says it was stamped
+        r.set_entry("worktree-a", stamp_commit=main, stamp_tip=tip)
+        code, out = r.q("run")
+        check("…also when the entry still holds the old stamp record",
+              r.entry("worktree-a").get("status") == "done" and trailers(r) == 1, out)
+    finally:
+        r.done()
+
+
+def case_stamp_base_moved_during_resume():
+    r = stamp_repo()
+    try:
+        wt = r.lane("a", {"a.txt": "a\n"})
+        r.q("submit", "worktree-a", "--no-run")
+        work = r.git("rev-parse", "worktree-a")
+        r.set_entry("worktree-a", status="running", stamp_commit=work, stamp_tip=work,
+                    steps={s: {"status": "ok"} for s in ("check", "fetch", "rebase", "stamp", "gate")})
+        land_on_main(r, "other.txt")   # the base moved while the runner was down
+        code, out = r.q("run")
+        check("the base moved during a resume: one stamp commit, on the new base, made once",
+              r.entry("worktree-a").get("status") == "done" and trailers(r) == 1
+              and r.git("rev-list", "--count", "main") == "4"
+              and r.git("log", "-1", "--format=%s", "main~1") == "work of a"
+              and open(os.path.join(r.dir, "STAMPED")).read() == "x\n"
+              and os.path.exists(os.path.join(r.dir, "other.txt")), out + r.git("log", "--oneline", "main"))
+    finally:
+        r.done()
+
+
+def case_two_stamped_lanes_either_order():
+    bump = "n=$(($(cat VERSION)+1)); echo $n > VERSION; echo $n"
+    for first, second in (("a", "b"), ("b", "a")):
+        r = stamp_repo(stamp=bump)
+        try:
+            r.write("VERSION", "1\n")
+            r.git("add", "-A")
+            r.git("commit", "-q", "-m", "version 1")
+            r.git("push", "-q", "origin", "main")
+            r.lane("a", {"a.txt": "a\n"})
+            r.lane("b", {"b.txt": "b\n"})
+            r.q("submit", "worktree-" + first, "--no-run")
+            time.sleep(0.01)
+            r.q("submit", "worktree-" + second, "--no-run")
+            code, out = r.q("run")
+            subjects = r.git("log", "--format=%s", "main")
+            check("two lanes with a version-bumping stamp, %s then %s: both land, versions 2 then 3, no conflict"
+                  % (first, second),
+                  r.entry("worktree-a").get("status") == "done" and r.entry("worktree-b").get("status") == "done"
+                  and open(os.path.join(r.dir, "VERSION")).read().strip() == "3" and trailers(r) == 2
+                  and subjects.index("chore(release): 3") < subjects.index("chore(release): 2")
+                  and not r.frozen(), out + subjects)
+            check("…and neither lane's branch carries a stamp trailer",
+                  trailers(r, "worktree-a") == 0 and trailers(r, "worktree-b") == 0)
+        finally:
+            r.done()
+
+
+def review_lane(r, name="k", files=None):
+    wt = r.lane(name, files or {"code.py": "def f():\n    return 1\n"}, lane_record={"tier": "critical"})
+    return wt, "worktree-" + name
+
+
+def land_on_main(r, name):
+    r.write(name, "o\n")
+    r.git("add", "-A")
+    r.git("commit", "-q", "-m", "landed " + name)
+
+
+def set_at(r, sha, at):
+    """Order verdicts by a number the test chooses: the clock is not what is under test."""
+    path = os.path.join(r.dir, ".git", "efficiency", "queue", "reviews", sha + ".json")
+    rec = json.load(open(path))
+    rec["at"] = at
+    json.dump(rec, open(path, "w"))
+
+
+def submit_critical(r, name="k"):
+    return r.q("submit", "worktree-" + name, "--lane", name, "--no-run")
+
+
+def case_review_survives_a_clean_rebase():
+    r = Repo()
+    try:
+        wt, br = review_lane(r)
+        r.review(wt)
+        t = r.git("rev-parse", br)
+        rec = json.load(open(os.path.join(r.dir, ".git", "efficiency", "queue", "reviews", t + ".json")))
+        check("the hook records the base and the patch id with the verdict",
+              rec.get("base") == "main" and len(rec.get("patch_id") or "") >= 40 and rec.get("verdict") == "PASS",
+              json.dumps(rec))
+        land_on_main(r, "unrelated.txt")
+        r.git("rebase", "main", cwd=wt)
+        t2 = r.git("rev-parse", br)
+        code, out = submit_critical(r)
+        e = r.entry(br)
+        check("a PASS on tip T holds after an unrelated commit landed and a clean rebase made T' != T",
+              t2 != t and code == 0 and e.get("status") == "queued" and (e.get("reviewed") or {}).get("via") == "patch-id"
+              and (e.get("reviewed") or {}).get("sha") == t, "%s %s %s" % (out, t, t2))
+    finally:
+        r.done()
+
+
+def case_review_refused_when_the_patch_changed():
+    # indentation only: the same words in a different layout is a different change
+    r = Repo()
+    try:
+        wt, br = review_lane(r)
+        r.review(wt)
+        r.write("code.py", "def f():\n        return 1\n", cwd=wt)
+        r.git("commit", "-aq", "-m", "reindent", cwd=wt)
+        code, out = submit_critical(r)
+        check("an indentation-only change after the PASS is refused", code != 0 and not r.entry(br)
+              and "no efficiency:reviewer PASS" in out, out)
+    finally:
+        r.done()
+    # an added commit
+    r = Repo()
+    try:
+        wt, br = review_lane(r)
+        r.review(wt)
+        r.write("more.txt", "m\n", cwd=wt)
+        r.git("add", "-A", cwd=wt)
+        r.git("commit", "-q", "-m", "one more", cwd=wt)
+        code, out = submit_critical(r)
+        check("an added commit after the PASS is refused", code != 0 and not r.entry(br), out)
+    finally:
+        r.done()
+    # a conflict resolved with a different hunk
+    r = Repo()
+    try:
+        wt, br = review_lane(r, files={"app.txt": "one\nTWO\nthree\n"})
+        r.review(wt)
+        r.write("app.txt", "one\n2\nthree\n")
+        r.git("commit", "-aq", "-m", "main changes the same line")
+        p = subprocess.run(["git", "rebase", "main"], cwd=wt, env=r.env, capture_output=True, text=True)
+        r.write("app.txt", "one\nTWO!\nthree\n", cwd=wt)
+        r.git("add", "-A", cwd=wt)
+        subprocess.run(["git", "rebase", "--continue"], cwd=wt, env=dict(r.env, GIT_EDITOR="true"),
+                       capture_output=True, text=True)
+        code, out = submit_critical(r)
+        check("a rebase whose conflict was resolved with a different hunk is refused",
+              "CONFLICT" in p.stdout + p.stderr and code != 0 and not r.entry(br), out)
+    finally:
+        r.done()
+    # a later CHANGES REQUESTED on the same patch withdraws the PASS
+    r = Repo()
+    try:
+        wt, br = review_lane(r)
+        r.review(wt)
+        set_at(r, r.git("rev-parse", br), 1000)
+        land_on_main(r, "m1.txt")
+        r.git("rebase", "main", cwd=wt)
+        r.review(wt, text="A finding.\n\n**CHANGES REQUESTED**")
+        set_at(r, r.git("rev-parse", br), 2000)
+        land_on_main(r, "m2.txt")
+        r.git("rebase", "main", cwd=wt)
+        code, out = submit_critical(r)
+        check("a later CHANGES REQUESTED on the same patch is not overridden by the earlier PASS",
+              code != 0 and not r.entry(br), out)
+    finally:
+        r.done()
+    # the exact tip's PASS, withdrawn by a later CHANGES REQUESTED given to the same patch on a rebased tip
+    r = Repo()
+    try:
+        wt, br = review_lane(r)
+        r.review(wt)
+        t = r.git("rev-parse", br)
+        set_at(r, t, 1000)
+        land_on_main(r, "m5.txt")
+        r.git("rebase", "main", cwd=wt)
+        r.review(wt, text="A finding.\n\n**CHANGES REQUESTED**")
+        set_at(r, r.git("rev-parse", br), 2000)
+        r.git("reset", "-q", "--hard", t, cwd=wt)
+        code, out = submit_critical(r)
+        check("a PASS on its own tip is withdrawn by a later CHANGES REQUESTED on the same patch",
+              code != 0 and not r.entry(br), out)
+    finally:
+        r.done()
+    # the exact tip's PASS, recorded for another base
+    r = Repo()
+    try:
+        wt, br = review_lane(r)
+        r.review(wt)
+        r.git("branch", "develop", "main")
+        path = os.path.join(r.dir, ".git", "efficiency", "lanes", "k.json")
+        rec = json.load(open(path))
+        rec["base"] = "develop"
+        json.dump(rec, open(path, "w"))
+        code, out = submit_critical(r)
+        check("a PASS on the exact tip, recorded for another base, does not count", code != 0 and not r.entry(br), out)
+    finally:
+        r.done()
+    # a record made for another base
+    r = Repo()
+    try:
+        wt, br = review_lane(r)
+        r.review(wt)
+        r.git("branch", "develop", "main")
+        path = os.path.join(r.dir, ".git", "efficiency", "lanes", "k.json")
+        rec = json.load(open(path))
+        rec["base"] = "develop"
+        json.dump(rec, open(path, "w"))
+        land_on_main(r, "m3.txt")
+        r.git("rebase", "main", cwd=wt)
+        code, out = submit_critical(r)
+        check("a PASS recorded against another base does not count", code != 0 and not r.entry(br), out)
+    finally:
+        r.done()
+    # a record made before patch ids existed
+    r = Repo()
+    try:
+        wt, br = review_lane(r)
+        r.review(wt)
+        t = r.git("rev-parse", br)
+        path = os.path.join(r.dir, ".git", "efficiency", "queue", "reviews", t + ".json")
+        rec = json.load(open(path))
+        rec.pop("patch_id"), rec.pop("base")
+        json.dump(rec, open(path, "w"))
+        land_on_main(r, "m4.txt")
+        r.git("rebase", "main", cwd=wt)
+        code, out = submit_critical(r)
+        check("an old-format record (no patch id) is not accepted for a rebased tip", code != 0 and not r.entry(br), out)
+        r.git("reset", "-q", "--hard", t, cwd=wt)
+        code, out = submit_critical(r)
+        check("…but still for its own commit", code == 0 and r.entry(br).get("status") == "queued"
+              and not (r.entry(br).get("reviewed") or {}).get("via"), out)
+    finally:
+        r.done()
+
+
+
 def run():
     cases = [case_two_lanes_integrate_in_order, case_lock, case_conflict_starts_a_fix_and_moves_on,
              case_red_gate, case_freeze_and_thaw, case_after_step_failure_freezes, case_notifications_on_landing_and_on_freeze, case_wait_reports_a_stop,
@@ -1075,7 +1816,17 @@ def run():
              case_close_does_not_kill_its_own_runner, case_verdict_label, case_resumed_runner_finds_the_lane_closed,
              case_surfaces, case_no_push_to_base_beside_the_queue, case_exclusive_waits_for_the_lock, case_release_trusts_the_queue_gate,
              case_prune_landed_worktrees, case_session_is_told_to_leave_a_landed_worktree, case_diverged_base_recovers,
-             case_local_commits_are_not_the_queues_to_rebase]
+             case_local_commits_are_not_the_queues_to_rebase,
+             case_no_stamp_declared, case_stamp_commits_once, case_stamp_fails, case_gate_red_after_stamp,
+             case_stamp_without_changes, case_resubmit_with_no_new_work_is_a_noop, case_stamp_base_moved_during_resume,
+             case_two_stamped_lanes_either_order, case_review_survives_a_clean_rebase,
+             case_review_refused_when_the_patch_changed,
+             case_merge_failure_leaves_lane_untouched, case_lane_untouched_on_every_failure,
+             case_resume_killed_mid_stamp, case_resume_killed_after_merge,
+             case_unusable_temp_location_fails_the_step, case_non_utf8_stamp_output,
+             case_unexpected_error_in_the_stamped_block, case_drop_waits_for_the_lock, case_checkout_path_is_injective,
+             case_gate_red_on_the_lanes_own_commit_gets_the_command, case_untracked_stamp_output_is_not_gated,
+             case_resubmit_after_landing_restamps, case_lane_commit_during_gate_not_merged]
     for c in cases:
         try:
             c()

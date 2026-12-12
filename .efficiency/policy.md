@@ -36,6 +36,8 @@ tiers:
     # here spends money unattended or wedges a session, and neither shows up
     # until it has already happened.
     - "hooks/autopilot-stop.py"
+    # Holds the review proof: what decides whether a critical branch may integrate.
+    - "hooks/integrate.py"
     - "hooks/lib/spend.py"
     - "hooks/hooks.json"
   sensitive:

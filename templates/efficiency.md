@@ -192,6 +192,11 @@ queue:
   queue_remote: origin
   # What integration requires, if not the gate above (exit 0 is green).
   queue_gate: ""
+  # A command the queue runs after the rebase and before the gate, in a throwaway checkout of the
+  # rebased tip (never the lane's worktree); what it changes is committed by the queue there (empty:
+  # no stamp step). The gate then runs in that same fresh checkout, with no installed dependencies,
+  # so queue_gate must be self-sufficient (e.g. `npm ci && npm test`). Cut at ` #` like every value.
+  queue_stamp: ""
   fix_retries: 2
   # How long a release or deploy run through `integrate.py exclusive` waits
   # for a running integration, in seconds, before giving up.

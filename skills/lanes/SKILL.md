@@ -106,6 +106,11 @@ than merge onto someone's work.
 python3 .efficiency/integrate.py status
 ```
 
+- A policy may declare `queue.queue_stamp`: a command the queue runs after the rebase and before the
+  gate, in a throwaway checkout of the rebased tip, and commits there (`Efficiency-Stamp:` trailer).
+  The lane's branch and worktree are never touched by it. When set, the gate also runs in that fresh
+  checkout with no installed dependencies, so `queue_gate` must be self-sufficient (e.g.
+  `npm ci && npm test`).
 - **A conflict or a red gate** concerns only that lane. The queue moves on, and a forked resume of
   the lane's own session is started to fix it (§ 28) and to integrate again. The attempts are
   counted by the queue, not by the lane. Past `queue.fix_retries`, the entry stops and says why:

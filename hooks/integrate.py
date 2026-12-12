@@ -23,6 +23,16 @@ stopped:
             commits are rebased onto the remote and gated, a counted number of
             times (G-DIVERGED-BASE)
     rebase  the lane's branch onto the base, in the lane's own worktree
+    stamp   only when the policy declares `queue.queue_stamp`: under the lock, on the
+            rebased tip T, in a throwaway detached checkout outside the repository
+            (`stamp_checkout_path`), never the lane's worktree. The command runs there and what it changes is
+            committed as S (trailer `Efficiency-Stamp: <branch>`; no change, S = T).
+            It is how files every branch would otherwise edit (a version, a changelog)
+            are written once, by the queue, so two branches never collide on them
+            (G-RELEASE-AT-QUEUE). The gate then runs in that same checkout, and the
+            base is fast-forwarded to S. The lane's branch and worktree are touched
+            by nothing but the rebase, so there is nothing to undo when the stamp,
+            the gate or the merge fails, and nothing a lane edits can be lost.
     gate    the policy's gate, on the rebased tree, in the lane's worktree
     merge   fast-forward the base in the main checkout
     push    through ship.py, labelled `integrate`, so the policy's `after:`
@@ -52,13 +62,22 @@ passed its current tip — recorded by a SubagentStop hook, not taken on the
 submitting agent's word (G-REVIEWED-PROOF) — and the
 queue's own guards are the gate, the retry counts and the freeze, all of which
 that agent acts on.
+
+The proof is keyed on the branch's own patch as well as on its tip: a clean
+rebase gives the same changes a new sha, and the queue must not ask for the same
+review again. A PASS recorded for a patch (`git patch-id --verbatim` of
+base...tip, same base) holds for any tip carrying that patch; a changed hunk, an
+added commit or a whitespace-only edit is another patch and has no proof.
 """
 
+import hashlib
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -67,7 +86,9 @@ import ship    # noqa: E402  the diary, the common dir, the job runner
 import lanes   # noqa: E402  the lane registry, the policy reader, the framework's files
 
 GATE_TIMEOUT = 1800
-STEPS = ["check", "fetch", "rebase", "gate", "merge", "push", "close"]
+STEPS = ["check", "fetch", "rebase", "stamp", "gate", "merge", "push", "close"]
+STAMP_TIMEOUT = 600
+STAMP_TRAILER = "Efficiency-Stamp"
 
 
 # ── where things are ─────────────────────────────────────────────────────────
@@ -82,7 +103,7 @@ def qdir(cwd):
 
 def git(*args, cwd=None, timeout=120):
     try:
-        p = subprocess.run(["git"] + list(args), cwd=cwd, capture_output=True, text=True,
+        p = subprocess.run(["git"] + list(args), cwd=cwd, capture_output=True, text=True, errors="replace",
                            timeout=timeout)
     except (OSError, subprocess.SubprocessError) as e:
         return 1, str(e)
@@ -185,6 +206,12 @@ def held_by_other(cwd):
 
 # ── submit ───────────────────────────────────────────────────────────────────
 
+def base_for(project, rec):
+    """The branch an entry integrates into: the policy's, else the lane's, else main.
+    One place, so the review hook and `submit` key a verdict on the same base."""
+    return setting(project, "queue_base", None) or (rec or {}).get("base") or "main"
+
+
 def cmd_submit(cwd, args):
     if not args:
         return fail("usage: integrate.py submit <branch> [--lane <name>]")
@@ -218,25 +245,26 @@ def cmd_submit(cwd, args):
         "session": (rec or {}).get("session") or os.environ.get("CLAUDE_CODE_SESSION_ID", ""),
         "model": (rec or {}).get("model") or "sonnet",
         "permission_mode": (rec or {}).get("permission_mode") or "auto",
-        "base": setting(project, "queue_base", None) or (rec or {}).get("base") or "main",
+        "base": base_for(project, rec),
         "submitted": e.get("submitted") or time.time(), "resubmitted": time.time(),
         "fix_attempts": e.get("fix_attempts", 0),   # never reset by a resubmission
         "steps": {}, "step": None, "detail": "", "reported": False,
+        "stamp_commit": None, "stamp_tip": None,
     })
     critical = ((rec or {}).get("tier") == "critical" if rec else
                 lanes.branch_tier(cwd, branch, e["base"], project) == "critical")
     proof = None
     if critical:
         tip = git("rev-parse", branch, cwd=cwd)[1]
-        proof = review_proof(d, tip)
+        proof = review_proof(d, tip, e["base"], cwd)
         if not proof:
             return fail("%s is critical-tier work (a lane opened --critical, or it touches a path the "
                         "policy declares critical), so it integrates only after its own review, and "
                         "the queue takes the reviewer's word, not yours: no efficiency:reviewer PASS "
                         "is recorded for its current tip %s%s. Delegate to the efficiency:reviewer "
                         "agent, from this branch's worktree, with `git diff %s...%s` and the task's "
-                        "acceptance criteria; fix what it asks for and commit (a new commit needs a "
-                        "new review); on PASS submit again. Nobody else needs to approve it. If the "
+                        "acceptance criteria; fix what it asks for and commit (a changed diff needs a "
+                        "new review; a clean rebase keeps it); on PASS submit again. Nobody else needs to approve it. If the "
                         "reviewer did answer PASS and nothing was recorded, this session started "
                         "before the plugin was updated and still runs the old hook: a fresh session "
                         "fixes it, and nobody has to write the proof by hand."
@@ -278,11 +306,84 @@ def reviews_dir(d):
     return os.path.join(d, "reviews")
 
 
-def review_proof(d, tip):
-    """The recorded PASS for exactly this commit, or None. A later verdict on the
-    same commit replaces an earlier one, and a new commit has no verdict at all."""
-    rec = ship.read(os.path.join(reviews_dir(d), tip + ".json")) if d and tip else None
-    return rec if rec and rec.get("verdict") == "PASS" and rec.get("sha") == tip else None
+def patch_id(cwd, base, tip):
+    """The id of the patch `tip` adds to `base`, or None.
+
+    Taken from the diff against the merge base, so a clean rebase of the same
+    changes onto a moved base gives the same id and any other change does not.
+    `--verbatim` keeps whitespace significant: without it an indentation-only edit
+    (re-indented Python) would keep a PASS it never earned. The diff is spelled out
+    so no user config (prefixes, external diff, textconv) can change what is hashed."""
+    code, mb = git("merge-base", base, tip, cwd=cwd)
+    if code != 0 or not mb:
+        return None
+    try:
+        diff = subprocess.run(
+            ["git", "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "diff",
+             "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--full-index",
+             "--binary", "-U3", mb, tip], cwd=cwd, capture_output=True, timeout=120)
+        if diff.returncode != 0 or not diff.stdout.strip():
+            return None
+        pid = subprocess.run(["git", "patch-id", "--verbatim"], cwd=cwd, input=diff.stdout,
+                             capture_output=True, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    fields = pid.stdout.decode("utf-8", "replace").split()
+    return fields[0] if pid.returncode == 0 and fields else None
+
+
+def review_proof(d, tip, base=None, cwd=None):
+    """The recorded PASS for this change, or None.
+
+    A record for exactly this commit decides: a later verdict on the same commit
+    replaces an earlier one. Failing that, a verdict recorded against the same
+    patch on the same base counts (`via: "patch-id"`): a clean rebase makes a new
+    tip of unchanged work, and three opus reviews per rebase were the cost of not
+    knowing it. The newest verdict for that patch is the one that counts, so a later
+    CHANGES REQUESTED withdraws an earlier PASS, on its own commit too. A record without a patch id (made
+    before this existed) is good for its own commit only."""
+    if not d or not tip:
+        return None
+    rec = ship.read(os.path.join(reviews_dir(d), tip + ".json"))
+    if rec and rec.get("sha") == tip:
+        if rec.get("verdict") != "PASS" or (rec.get("base") and base and rec["base"] != base):
+            return None
+        if rec.get("patch_id"):
+            # A newer verdict on the same patch withdraws this one, whatever commit it was
+            # given on: the branch may have been put back to this tip after it.
+            newest = newest_verdict(d, rec["patch_id"], rec.get("base"))
+            if newest and newest.get("verdict") != "PASS":
+                return None
+        return rec
+    if not base or not cwd:
+        return None
+    pid = patch_id(cwd, base, tip)
+    newest = newest_verdict(d, pid, base) if pid else None
+    if newest and newest.get("verdict") == "PASS":
+        return dict(newest, via="patch-id")
+    return None
+
+
+def newest_verdict(d, pid, base):
+    """The latest recorded review, whatever its verdict, of this patch on this base."""
+    best = None
+    try:
+        names = os.listdir(reviews_dir(d))
+    except OSError:
+        return None
+    for n in names:
+        if not n.endswith(".json"):
+            continue
+        r = ship.read(os.path.join(reviews_dir(d), n))
+        if not isinstance(r, dict) or r.get("patch_id") != pid or r.get("base") != base:
+            continue
+        try:
+            at = float(r.get("at") or 0)
+        except (TypeError, ValueError):
+            at = 0.0
+        if best is None or at > best[0]:
+            best = (at, r)
+    return best[1] if best else None
 
 
 def handback(path):
@@ -372,10 +473,19 @@ def hook_subagent_stop(payload):
     if verdict == "PASS" and lanes.uncommitted(cwd):
         verdict = "PASS-WITH-UNCOMMITTED-CHANGES"
     os.makedirs(reviews_dir(d), exist_ok=True)
-    ship.write(os.path.join(reviews_dir(d), tip + ".json"),
-               {"sha": tip, "verdict": verdict, "branch": git("rev-parse", "--abbrev-ref", "HEAD", cwd=cwd)[1],
-                "agent": payload.get("agent_type"), "session": payload.get("session_id") or "",
-                "at": time.time()})
+    branch = git("rev-parse", "--abbrev-ref", "HEAD", cwd=cwd)[1]
+    project = lanes.main_checkout(cwd)
+    rec = next((r for r in lanes.records(project) if r.get("branch") == branch and r.get("status") == "open"),
+               None)
+    base = base_for(project, rec)
+    record = {"sha": tip, "verdict": verdict, "branch": branch,
+              "agent": payload.get("agent_type"), "session": payload.get("session_id") or "",
+              "at": time.time(), "base": base}
+    if verdict != "PASS-WITH-UNCOMMITTED-CHANGES":   # the diff read is no commit's: no patch to key on
+        pid = patch_id(cwd, base, tip)
+        if pid:
+            record["patch_id"] = pid
+    ship.write(os.path.join(reviews_dir(d), tip + ".json"), record)
 
 
 SETTLED = ("done", "waiting", "frozen", "fixing")
@@ -577,6 +687,7 @@ def integrate(project, d, e):
     """Take one entry through its steps. True when the queue must pause."""
     base, branch, wt = e["base"], e["branch"], e.get("worktree")
     done = {s for s, v in e.get("steps", {}).items() if v.get("status") == "ok"}
+    drop_leftover_checkouts(project, e)   # a runner killed after the merge never reached its `finally`
 
     # check — every time, even when resuming: the checkout may have moved since.
     code, head = git("rev-parse", "--abbrev-ref", "HEAD", cwd=project)
@@ -606,6 +717,16 @@ def integrate(project, d, e):
                     return freeze(d, e, "fetch", stuck)
     mark(e, "fetch", "ok")
 
+    stamping = bool(setting(project, "queue_stamp", ""))
+    if "merge" not in done and e.get("stamp_commit") and e.get("stamp_tip") \
+            and git("rev-parse", branch, cwd=project)[1] == e["stamp_tip"] \
+            and git("merge-base", "--is-ancestor", e["stamp_commit"], base, cwd=project)[0] == 0:
+        # A runner died after the merge, before writing it down: the stamp commit is already
+        # on the base, and stamping again would land a second one.
+        e["tip"] = e["stamp_tip"]
+        mark(e, "merge", "ok", "merged by an earlier runner")
+        done.add("merge")
+
     if "merge" not in done:
         if not wt or not os.path.isdir(wt):
             return premerge(d, e, "rebase", "the branch's worktree %s is gone" % wt)
@@ -621,22 +742,106 @@ def integrate(project, d, e):
                                 % (branch, base, files.replace("\n", ", ") or "?", out))
         mark(e, "rebase", "ok")
 
-        gate = queue_gate(project)
-        if gate:
-            code, log = run_gate(d, e, gate, wt)
-            # The autopilot's rule, one rule in one place: green is exit 0.
-            if code != 0:
-                return premerge(d, e, "gate", "the gate `%s` exited %s on the rebased %s. Log: %s\n%s"
-                                % (gate, code, branch, log, ship.log_tail({"log": log}, 25)))
-        mark(e, "gate", "ok")
-        record_gate_proof(d, e, wt, gate)
+        tip = git("rev-parse", branch, cwd=project)[1]
+        if git("merge-base", "--is-ancestor", tip, base, cwd=project)[0] == 0:
+            # Nothing to integrate (a landed branch submitted again with no new work): stamping
+            # it would land a second stamp on work the base already holds.
+            e["tip"] = tip
+            mark(e, "merge", "ok", "nothing to integrate: %s is already in %s" % (branch, base))
+            done.add("merge")
 
-        code, out = git("merge", "--ff-only", "-q", branch, cwd=project)
-        if code != 0:
-            return premerge(d, e, "merge", "%s does not fast-forward onto %s: %s" % (branch, base, out))
-        # What close needs once the branch is gone (G-LANE-CLOSE-MERGED).
-        e["tip"] = git("rev-parse", branch, cwd=project)[1]
-        mark(e, "merge", "ok")
+    if "merge" not in done:
+        gate = queue_gate(project)
+        if stamping:
+            e.pop("stamp_commit", None)
+            e.pop("stamp_subject", None)
+            e["stamp_tip"] = tip
+            save(e)
+            tmp, sha = None, None
+            try:
+                try:
+                    tmp = stamp_checkout_path(project, branch)
+                    if e.get("stamp_checkout") and e["stamp_checkout"] != tmp:
+                        drop_stamp_checkout(project, e["stamp_checkout"])
+                    e["stamp_checkout"] = tmp   # recorded: a resumed runner drops what an earlier one made
+                    save(e)
+                    drop_stamp_checkout(project, tmp)   # a killed runner's leftover
+                    os.makedirs(os.path.dirname(tmp), exist_ok=True)
+                except Exception as exc:   # an unusable temp location must not wedge the queue head
+                    return premerge(d, e, "stamp", "the stamp checkout could not be prepared at %s: %s.%s"
+                                    % (tmp or "<system temp>/efficiency-stamp", exc, QUEUE_FAULT), again=False)
+                code, out = git("worktree", "add", "-f", "--detach", tmp, tip, cwd=project)
+                if code != 0:
+                    return premerge(d, e, "stamp", "could not make the stamp checkout: %s.%s" % (out[-800:], QUEUE_FAULT),
+                                    again=False)
+                failure, sha = run_stamp(project, e, tmp)
+                if failure:
+                    return premerge(d, e, "stamp", failure, again=False)
+                e["stamp_commit"] = sha
+                save(e)   # before the merge: a runner that dies after it can then tell it happened
+                mark(e, "stamp", "ok", e.get("stamp_subject") or "")
+                if gate:
+                    code, log = run_gate(d, e, gate, tmp)
+                    if code != 0:
+                        if sha != tip:
+                            _, changed = git("diff", "--name-only", tip, sha, cwd=project)
+                            why = ("The gate was red on `%s` plus the queue's stamp commit `%s`, which "
+                                   "changed: `%s`. Log: `%s`. Run the gate on your branch. If it is red "
+                                   "there, the cause is your own commit: fix it, commit, and submit again "
+                                   "with `%s`. If it is green there, the red comes from the stamp: that is "
+                                   "a stamp or script bug, not yours to fix by editing what the stamp "
+                                   "writes; do not change the branch, report it in your handback and do "
+                                   "not resubmit."
+                                   % (branch, e.get("stamp_subject") or "", changed.replace("\n", ", "), log,
+                                      resubmit_command(e)))
+                        else:
+                            why = ("the gate `%s` exited %s on the rebased %s. Log: %s"
+                                   % (gate, code, branch, log))
+                        return premerge(d, e, "gate", why + "\n" + ship.log_tail({"log": log}, 25),
+                                        again=sha == tip)
+                    if git("rev-parse", "HEAD", cwd=tmp)[1] != sha:
+                        return premerge(d, e, "gate", "The gate moved HEAD of the stamp checkout although it was "
+                                        "green: the gate command commits or checks out in its working tree. "
+                                        "That is a defect of the gate or its script, not of the branch: do "
+                                        "not change the branch, report it in your handback, and do not "
+                                        "resubmit.", again=False)
+                mark(e, "gate", "ok")
+                if gate:
+                    record_gate_proof(d, e, tmp, gate, tree=git("rev-parse", sha + "^{tree}", cwd=project)[1])
+                code, out = git("merge", "--ff-only", "-q", sha, cwd=project)
+                if code != 0:
+                    return premerge(d, e, "merge", "%s (stamped) does not fast-forward onto %s: %s"
+                                    % (branch, base, out))
+                e["tip"] = tip   # what close needs once the branch is gone: the lane's own tip
+                mark(e, "merge", "ok")
+            except Exception as exc:   # nothing unexpected may escape and leave the entry `running`
+                if sha and git("merge-base", "--is-ancestor", sha, base, cwd=project)[0] == 0:
+                    # The stamp is already on the base: the merge happened, only what followed failed.
+                    e["tip"] = tip
+                    mark(e, "merge", "ok", "landed; an error followed: %r" % (exc,))
+                else:
+                    return premerge(d, e, "stamp", "unexpected error in the stamped integration: %r.%s"
+                                    % (exc, QUEUE_FAULT), again=False)
+            finally:
+                if tmp:
+                    drop_stamp_checkout(project, tmp)
+        else:
+            mark(e, "stamp", "ok", "")
+            if gate:
+                code, log = run_gate(d, e, gate, wt)
+                # The autopilot's rule, one rule in one place: green is exit 0.
+                if code != 0:
+                    return premerge(d, e, "gate", "the gate `%s` exited %s on the rebased %s. Log: %s\n%s"
+                                    % (gate, code, branch, log, ship.log_tail({"log": log}, 25)))
+            mark(e, "gate", "ok")
+            record_gate_proof(d, e, wt, gate)
+
+            code, out = git("merge", "--ff-only", "-q", branch, cwd=project)
+            if code != 0:
+                return premerge(d, e, "merge", "%s does not fast-forward onto %s: %s" % (branch, base, out))
+            # What close needs once the branch is gone (G-LANE-CLOSE-MERGED).
+            e["tip"] = git("rev-parse", branch, cwd=project)[1]
+            mark(e, "merge", "ok")
 
     if "push" not in done:
         env = dict(os.environ, EFFICIENCY_QUEUE_HOLDER=str(os.getpid()))
@@ -669,6 +874,108 @@ def integrate(project, d, e):
     lanes.notify(project, "efficiency · %s landed" % (e.get("lane") or e["branch"]),
                  "merged into %s%s" % (base, ", and the policy's steps ran" if has_remote else ""))
     return False
+
+
+def resubmit_command(e):
+    return "python3 .efficiency/lanes.py integrate %s --wait" % (e.get("lane") or e["branch"])
+
+
+QUEUE_FAULT = (" This is a fault of the queue's environment or of the stamp script, not of the branch: "
+               "do not change the branch, report it in your handback, and do not resubmit.")
+
+
+def drop_leftover_checkouts(project, e):
+    """Remove the stamp checkout a killed runner left, from the path recorded on the entry (the
+    computed one too, when a stamp is declared). The lock is held, so no live runner owns it."""
+    paths = [e.get("stamp_checkout")]
+    try:
+        if setting(project, "queue_stamp", ""):
+            paths.append(stamp_checkout_path(project, e["branch"]))
+    except Exception:
+        pass
+    for path in dict.fromkeys(p for p in paths if p):
+        drop_stamp_checkout(project, path)
+
+
+def stamp_checkout_path(project, branch):
+    """Where the throwaway stamp checkout lives: deterministic per (project, branch), and outside
+    the repository. Under `.git` a tool that fences `.git` refuses a plugin there (the gate of this
+    very repo runs `claude plugin eval`), so a gate run in the checkout must not sit inside it."""
+    key = hashlib.sha256(os.path.realpath(project).encode()).hexdigest()[:12]
+    name = "%s-%s" % (branch.replace("/", "__"), hashlib.sha256(branch.encode()).hexdigest()[:8])
+    return os.path.join(tempfile.gettempdir(), "efficiency-stamp", key, name)   # injective: a/b != a__b
+
+
+def drop_stamp_checkout(project, tmp):
+    """Remove the throwaway stamp checkout, whatever state it is in. Never `worktree prune`:
+    that is repo-wide and would touch other worktrees' records."""
+    git("worktree", "remove", "-f", "-f", tmp, cwd=project)
+    shutil.rmtree(tmp, ignore_errors=True)
+
+
+def run_stamp(project, e, tmp):
+    """Run `queue.queue_stamp` in the stamp checkout `tmp` and commit what it changed.
+
+    (failure, sha): `failure` is None when it worked (nothing changed, or committed), else
+    why not; `sha` is HEAD of `tmp` afterwards (the commit, or the tip when nothing changed).
+    The commit is made here, not by the command: the framework's own files are left out of
+    it, and the trailer marks it as the queue's stamp. Its subject is the command's last
+    line of output. `tmp` is thrown away by the caller, so a failure leaves nothing to
+    revert, and the lane's branch and worktree are never touched."""
+    cmd = setting(project, "queue_stamp", "")
+    head = git("rev-parse", "HEAD", cwd=tmp)[1]
+    if not cmd:
+        return None, head
+    env = dict(os.environ, EFFICIENCY_STAMP_BRANCH=e["branch"], EFFICIENCY_STAMP_BASE=e["base"])
+    try:
+        p = subprocess.run(cmd, shell=True, cwd=tmp, env=env, capture_output=True, text=True,
+                           errors="replace",
+                           timeout=STAMP_TIMEOUT)
+        code, out = p.returncode, (p.stdout or "")
+        err = (p.stdout or "") + (p.stderr or "")
+    except subprocess.TimeoutExpired:
+        code, out, err = -1, "", "timed out after %ds" % STAMP_TIMEOUT
+    except OSError as exc:
+        code, out, err = -1, "", str(exc)
+    if code != 0:
+        return ("The queue's stamp `%s` exited %s on `%s` rebased onto `%s`. It ran in a throwaway "
+                "checkout that has been removed; your branch and worktree were not touched. Do not "
+                "edit the files the stamp writes (VERSION, CHANGELOG...) on this branch. If the output "
+                "names an input your branch provides (e.g. a release fragment), fix that and submit "
+                "again with `%s`. Otherwise this is a bug in the stamp script: say so in your handback and do "
+                "not resubmit.\n%s" % (cmd, code, e["branch"], e["base"], resubmit_command(e), err[-1500:])), head
+    if not lanes.uncommitted(tmp):
+        return settle(tmp, None, head)
+    git("add", "-A", "--", ".", *[":(exclude)" + f for f in sorted(lanes.FRAMEWORK_FILES)], cwd=tmp)
+    if git("diff", "--cached", "--quiet", cwd=tmp)[0] == 0:
+        return settle(tmp, None, head)
+    lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
+    subject = "chore(release): %s" % (lines[-1] if lines else "stamp")
+    code, msg = git("commit", "-q", "-m", subject[:200], "-m", "%s: %s" % (STAMP_TRAILER, e["branch"]), cwd=tmp)
+    if code != 0:
+        return "committing the stamp of `%s` failed: %s.%s" % (cmd, msg[-800:], QUEUE_FAULT), head
+    e["stamp_subject"] = subject[:200]
+    return settle(tmp, None, git("rev-parse", "HEAD", cwd=tmp)[1])
+
+
+def settle(tmp, failure, sha):
+    """The gate must see exactly the tree that will be merged. The checkout is ours alone, so
+    whatever the stamp wrote and did not commit (ignored files, the framework's own files left
+    out of the commit) is removed; if anything is still there, the stamp is refused."""
+    if failure:
+        return failure, sha
+    git("clean", "-fdxq", cwd=tmp)
+    left = git("status", "--porcelain", "--ignored", cwd=tmp)[1]
+    if left:
+        lines = left.splitlines()
+        tracked = [ln[3:] for ln in lines if not ln.startswith(("??", "!!"))]
+        return ("the stamp left changes that its commit does not carry, so the gate would run on a tree "
+                "that is not the one merged. Paths left: %s.%s%s"
+                % (", ".join(ln[3:] for ln in lines[:8]),
+                   (" A tracked file the stamp modified and the queue does not commit (a framework "
+                    "file) is the cause: %s." % ", ".join(tracked[:5])) if tracked else "",
+                   QUEUE_FAULT)), sha
+    return None, sha
 
 
 def queue_gate(project):
@@ -737,7 +1044,7 @@ def rebase_onto_remote(project, d, e, remote, base, why):
     return None
 
 
-def record_gate_proof(d, e, wt, gate):
+def record_gate_proof(d, e, wt, gate, tree=None):
     """Write down that the gate was green on this exact tree.
 
     A release that follows the integration runs the same gate on the same tree,
@@ -746,7 +1053,9 @@ def record_gate_proof(d, e, wt, gate):
     sha is what makes the claim checkable rather than trusted."""
     if not gate:
         return
-    code, tree = git("rev-parse", "HEAD^{tree}", cwd=wt)
+    code = 0
+    if tree is None:
+        code, tree = git("rev-parse", "HEAD^{tree}", cwd=wt)
     if code == 0:
         ship.write(os.path.join(d, "gate-proof.json"),
                    {"tree": tree, "gate": gate, "branch": e["branch"], "at": time.time(),
@@ -776,8 +1085,9 @@ def cmd_gate_proof(cwd, args):
     return 0
 
 
-def premerge(d, e, step, detail):
-    """Only this lane is affected: record, start its fix, move on."""
+def premerge(d, e, step, detail, again=True):
+    """Only this lane is affected: record, start its fix, move on. `again=False` when the detail
+    itself says not to submit again (a stamp failure, a red gate the stamp caused)."""
     mark(e, step, "failed", detail)
     project = lanes.main_checkout(e.get("worktree") or os.getcwd())
     retries = int(setting(project, "fix_retries", "2") or 2)
@@ -795,13 +1105,15 @@ def premerge(d, e, step, detail):
                        % (e["fix_attempts"] - 1, detail.splitlines()[0]))
         save(e)
         return False
-    brief = ("The integration queue could not take branch %s into %s. Step `%s` failed:\n\n%s\n\n"
-             "Fix it on this branch, in this worktree: rebase onto %s yourself if the failure was a "
-             "conflict, make the gate green, commit. Then submit it again with "
-             "`python3 .efficiency/lanes.py integrate %s --wait`. Do not merge into %s yourself. "
-             "Carry this through to completion without checking in."
-             % (e["branch"], e["base"], step, detail[:3000], e["base"], e.get("lane") or e["branch"],
-                e["base"]))
+    if again:
+        how = ("Fix it on this branch, in this worktree: rebase onto %s yourself if the failure was a "
+               "conflict, make the gate green, commit. Then submit it again with "
+               "`python3 .efficiency/lanes.py integrate %s --wait`. " % (e["base"], e.get("lane") or e["branch"]))
+    else:
+        how = "Follow the instructions above; they say whether to submit again. "
+    brief = ("The integration queue could not take branch %s into %s. Step `%s` failed:\n\n%s\n\n%s"
+             "Do not merge into %s yourself. Carry this through to completion without checking in."
+             % (e["branch"], e["base"], step, detail[:3000], how, e["base"]))
     code, out = claude_bg(e["worktree"], e["session"], e.get("model"), e.get("permission_mode"), brief)
     e["status"] = "fixing" if code == 0 else "waiting"
     e["fix_session"] = out if code == 0 else ""
@@ -957,7 +1269,17 @@ def cmd_drop(cwd, args):
     p = entry_path(d, args[0]) if args and d else ""
     if not os.path.exists(p):
         return fail("no entry %s" % (args[0] if args else ""))
+    project = lanes.main_checkout(cwd)
+    e = ship.read(p) or {}
     os.remove(p)
+    if e.get("stamp_checkout"):
+        # Only with the lock: a live runner owns its checkout (and removes it itself).
+        ok, _ = acquire(d, entry="drop")
+        if ok:
+            try:
+                drop_stamp_checkout(project, e["stamp_checkout"])
+            finally:
+                release(d)
     print("%s dropped from the queue" % args[0])
     return 0
 

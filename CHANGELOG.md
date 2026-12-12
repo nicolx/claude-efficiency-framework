@@ -15,6 +15,59 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.42.0] — 2026-12-12
+
+### Added — a queue step that stamps (G-RELEASE-AT-QUEUE)
+
+- `hooks/integrate.py`: a new step `stamp`, between `rebase` and `gate`, enabled by the policy key
+  `queue.queue_stamp` (default empty: the step does nothing and nothing changes for a consumer).
+  Under the queue's lock and after the rebase, the lane's tip T is checked out detached in a
+  throwaway worktree outside the repository (`<system temp>/efficiency-stamp/<project
+  hash>/<branch>-<hash>`, recorded on the entry; under `.git` the eval section of a gate such as
+  this repo's refuses a plugin it finds there), never the lane's own. The command runs there and
+  what it changes is committed as S, `chore(release): <its last line of output>` with the trailer
+  `Efficiency-Stamp: <branch>`, the framework's own files left out (nothing changed: S is T). The
+  gate runs in that same checkout, so the tree gated is the tree merged, and the base is
+  fast-forwarded to S. The lane's branch and worktree are touched by nothing but the rebase: a
+  failed stamp, a red gate, a gate that moves HEAD or a merge that does not fast-forward leaves
+  nothing to undo, and nothing the lane has edited can be lost (an earlier design committed the
+  stamp on the lane branch and undid it; the branch can change between do and undo). The checkout is
+  removed whatever happens, and whatever a killed runner left (from the path recorded on the entry,
+  also by `drop`) is removed whenever an entry is next processed; one killed after the merge is
+  recognised by its recorded stamp commit being on the base, so a stamp lands once. What the stamp
+  writes without committing (ignored files, the framework's own files) is cleaned out before the
+  gate, so the gated tree is the merged tree, and a temp location that cannot hold the checkout
+  fails the entry at step `stamp` instead of wedging the queue. Output that is not UTF-8 is decoded
+  with replacement and any unexpected error in the stamped block ends the entry at step `stamp`, or
+  as landed when the stamp commit is already on the base, so nothing leaves an entry `running`. The
+  checkout path carries a hash of the branch name (`a/b` and `a__b` cannot collide), and `drop`
+  removes a checkout only while holding the queue lock. The fix brief is explicit about what to do:
+  a stamp failure, a fault of the queue's environment or a red gate caused by the stamp says not to
+  resubmit and to report it, and a red gate that is the branch's own says to fix it and gives the
+  exact resubmit command; a branch already in the base (landed, submitted again with no new work) is
+  done as a no-op, not stamped a second time. Because the checkout is fresh, with no installed
+  dependencies, `queue_gate` must be self-sufficient when a stamp is declared. Why: parallel
+  sessions collided on the files every branch edits (version, changelog), not on their work; a stamp
+  writes them once, at merge time, in the order branches land.
+
+### Changed — a review PASS survives a clean rebase (G-RELEASE-AT-QUEUE)
+
+- `hooks/integrate.py`: the reviewer's verdict is recorded with the base and the `git patch-id
+  --verbatim` of the branch's diff against it, and a critical branch is accepted on a PASS for its
+  tip or for the same patch on the same base (`via: patch-id`). A clean rebase over someone else's
+  landing makes a new sha of unchanged work; it cost three extra opus reviews in one delivery. An
+  indentation-only edit, an added commit, a conflict resolved with a different hunk, a later
+  CHANGES REQUESTED on the patch, or a record for another base gets no proof. A record without a
+  patch id is good for its own commit only. `hooks/integrate.py` is now a critical path of this
+  repository's own policy.
+
+### Added — the repository's half of the release fragments (G-RELEASE-AT-QUEUE)
+
+- `scripts/lib/fragments.py` and `scripts/lib/new-sections.py`, not distributed: the fragment format
+  (`changes/*.md` with a `bump:` line; before 1.0 a `major` counts as `minor`) and pending
+  measurement sections (`changes/sections/NEW-<slug>.md`, cited as `§ NEW-<slug>`, numbered when
+  they land). Switched on by a later policy change, not by this release.
+
 ## [0.41.0] — 2026-12-12
 
 ### Fixed — a nested `claude` can no longer win the run it was started beside (G-CLAIM-BASH-NESTED-RACE)
