@@ -1803,7 +1803,7 @@ Measured **2026-12-11** on **2.1.345** with `scripts/probes/session-messaging.sh
 | Does `SendMessage` by name reach it? | **Yes**: `success: true`, "in that session's inbox" |
 | Does it wake an idle one? | **Yes**: both finished sessions read the message and did what it asked (a file each) with no one prompting them |
 | Across worktrees? | Yes — the sender, and each receiver, were in three different worktrees |
-| Across projects? | Listing: yes (above). Delivery was **not** measured across two projects: a background session refuses a directory the developer has not trusted, so the probe cannot open a throwaway project, and sending to a real session of another project would have disturbed it. The routing is by session name, not by directory |
+| Across projects? | Listing: yes (above). Delivery across two projects is § 44: a background session refuses a directory the developer has not trusted, so it was measured with `claude -p` sessions, which skip that dialog. The routing is by session name, not by directory |
 | Delivery guarantees | The result says the message is in the inbox, "not yet read by its Claude"; a session in a different permission mode may hold it for its user's approval, or refuse (a `[Cross-session delivery notice]` says so) |
 | A session that is **not running** (stopped, or exited) | Not listed; "a session that is not listed cannot be looked up" — nothing is delivered |
 
@@ -2076,6 +2076,31 @@ those are the head.
 
 Verified: 2026-12-12 · Claude Code 2.1.346 · `scripts/probes/injection-limit.sh`
 
+## 44. SendMessage across two projects, to a busy session and to one waiting for input
+
+Measured **2026-12-12** on **2.1.346** with `scripts/probes/session-messaging-projects.sh` (Haiku,
+a few cents). § 34 left this open because `claude --bg` refuses a directory nobody trusted, so a throwaway
+project could not host a session. `claude -p` skips the trust dialog and its session is listed by
+`ListAgents` like any other, so the probe uses two throwaway git repositories under a temp dir, each
+with its own `-p` session: a **busy** one (a background `sleep` still running) and an **idle** one
+(`--input-format stream-json` with stdin held open after its first turn — finished its turn, waiting
+for the next input, as an interactive session at its prompt does). A third session in the *other*
+repository listed the sessions and sent each a request to create a file.
+
+| Question | Result |
+|---|---|
+| Does `ListAgents` in project P2 show P1's sessions? | **Yes**, with their state: `interactive · busy` and `interactive · idle` (a `-p` session counts as `interactive`) |
+| Does `SendMessage` by name cross projects? | **Yes**: `success: true`, "in that session's inbox, not yet read by its Claude" — the same wording as across worktrees |
+| Is a **busy** session of another project acted on? | **Yes**: the file appeared, with nobody prompting it |
+| Is an **idle** session of another project acted on? | **Yes**: the message woke it and the file appeared |
+| A real interactive session at its prompt? | Not sent to: other projects' sessions are real work. The listing shows them `interactive · idle` like the probe's idle one |
+
+So the routing is by session name across the whole machine, and `skills/backlog`'s "handing
+something to another session or project" holds for a target in another repository, listed busy or
+idle. Not listed still means nothing is delivered, and the target's own backlog is the fallback.
+
+Verified: 2026-12-12 · Claude Code 2.1.346 · `scripts/probes/session-messaging-projects.sh`
+
 ## Re-running these measurements
 
 Every numbered section ends with a `Verified:` line — date, Claude Code version, and the probe that
@@ -2126,6 +2151,7 @@ bash scripts/probes/distribution.sh             # a tag on a distribution commit
 bash scripts/probes/ship-adoption.sh            # a fresh session's push goes through ship.py and fires its after-step
 REF=v0.30.0 bash scripts/probes/ship-adoption.sh  # the same against a plugin before the refusal: expect 0 of 3
 bash scripts/probes/session-messaging.sh        # ListAgents / SendMessage across worktrees, and an idle session
+bash scripts/probes/session-messaging-projects.sh  # the same across two projects, to a busy and an idle session
 bash scripts/probes/stop-systemmessage.sh       # a Stop hook's systemMessage with no decision: shown, model not woken
 bash scripts/probes/worktree-liveness.sh        # a live session is a process with its cwd in the worktree; a finished one leaves none
 bash scripts/probes/subagent-stop.sh           # SubagentStop for efficiency:reviewer: agent_type, last_assistant_message, cwd (a few cents of Opus)

@@ -2413,6 +2413,129 @@ def _():
     return p
 
 
+LEGACY_TRACKED = (
+    "# Backlog\n\n## Open\n\n"
+    "- [ ] 2026-12-10 \u00b7 **[OPEN-ONE]** first\n"
+    "- [ ] 2026-12-11 \u00b7 **[OPEN-TWO]** second\n\n"
+    "## Closed\n\n"
+    "- [x] 2026-12-09 \u00b7 **[DONE-ONE]** closed 2026-12-09: delivered\n")
+
+
+def _tracked_backlog_project():
+    """A repository whose backlog is still the tracked file, and a lane (worktree) of it."""
+    p = Project(run_file=False).write_policy()
+    _git(p.dir, "init", "-q", "-b", "main")
+    _git(p.dir, "config", "user.email", "t@t")
+    _git(p.dir, "config", "user.name", "t")
+    p.write_backlog(LEGACY_TRACKED)
+    _git(p.dir, "add", ".efficiency")
+    _git(p.dir, "commit", "-q", "-m", "adopt")
+    wt = os.path.join(p.dir, "wt-lane")
+    _git(p.dir, "worktree", "add", "-q", wt, "-b", "wt-lane")
+    return p, wt
+
+
+def _entry_lines(path):
+    try:
+        return [l for l in open(path).read().split("\n") if l.startswith("- [")]
+    except OSError:
+        return []
+
+
+@case("backlog migration: a tracked backlog is merged once and removed, in a commit of its own")
+def _():
+    name = "backlog migration: a tracked backlog is merged once and removed, in a commit of its own"
+    sys.path.insert(0, os.path.join(HERE, "lib"))
+    import backlog_migrate
+    p, wt = _tracked_backlog_project()
+    shared = os.path.join(p.dir, ".git", "efficiency", "backlog.md")
+    legacy = os.path.join(wt, ".efficiency", "backlog.md")
+    first = backlog_migrate.merge(legacy, shared)
+    again = backlog_migrate.merge(legacy, shared)
+    lines = _entry_lines(shared)
+    check(name + " (entries preserved, open and closed)",
+          first == 3 and len(lines) == 3 and sum("- [x]" in l for l in lines) == 1
+          and any("OPEN-TWO" in l for l in lines) and any("DONE-ONE" in l for l in lines), lines)
+    check(name + " (twice: no duplicates)", again == 0 and len(_entry_lines(shared)) == 3,
+          _entry_lines(shared))
+    # a shared copy still open when the tracked file has closed it is closed, not duplicated
+    with open(shared, "w") as fh:
+        fh.write("# Backlog\n\n## Open\n\n- [ ] 2026-12-11 \u00b7 **[DONE-ONE]** closed 2026-12-09\n\n## Closed\n")
+    backlog_migrate.merge(legacy, shared)
+    lines = _entry_lines(shared)
+    check(name + " (closed there closes the open twin)",
+          len(lines) == 3 and sum("DONE-ONE" in l for l in lines) == 1
+          and [l for l in lines if "DONE-ONE" in l][0].startswith("- [x]"), lines)
+    why = backlog_migrate.retire(p.dir)
+    check(name + " (refuses the default branch)", why and os.path.exists(os.path.join(p.dir, ".efficiency", "backlog.md")), why)
+    why = backlog_migrate.retire(wt)
+    log = subprocess.run(["git", "log", "--format=%s", "-1", "--", ".efficiency/backlog.md"],
+                         cwd=wt, capture_output=True, text=True).stdout
+    check(name + " (file removed, committed on the lane's branch)",
+          why == "" and not os.path.exists(legacy) and "move the tracked backlog" in log, (why, log))
+    return p
+
+
+@case("backlog migration: session start migrates a lane by itself, and leaves other sessions a one-line task")
+def _():
+    name = "backlog migration: session start migrates a lane by itself, and leaves other sessions a one-line task"
+    p, wt = _tracked_backlog_project()
+    shared = os.path.join(p.dir, ".git", "efficiency", "backlog.md")
+    main_dir = p.dir
+    try:
+        _c, main_text = p.invoke_session_start()
+        main_left = os.path.exists(os.path.join(main_dir, ".efficiency", "backlog.md"))
+        p.dir = wt
+        _c, lane_text = p.invoke_session_start()
+        _c, again = p.invoke_session_start()
+        _c, line = p.invoke_statusline()
+    finally:
+        p.dir = main_dir
+    check(name + " (main checkout: merged, not removed, told to remove it)",
+          main_left and "3 open" not in main_text and "2 open backlog item" in main_text
+          and "git rm .efficiency/backlog.md" in main_text and len(_entry_lines(shared)) == 3,
+          main_text[:300])
+    check(name + " (lane: removed, no duplicates, no instruction)",
+          not os.path.exists(os.path.join(wt, ".efficiency", "backlog.md"))
+          and "2 open backlog item" in lane_text and "git rm" not in lane_text
+          and "2 open backlog item" in again and len(_entry_lines(shared)) == 3, lane_text[:300])
+    check(name + " (status line counts each entry once)", "2 open" in line, line)
+    return p
+
+
+@case("backlog migration: an entry closed in the shared file is not counted open from the tracked one")
+def _():
+    name = "backlog migration: an entry closed in the shared file is not counted open from the tracked one"
+    p = Project(run_file=False).write_policy().write_backlog(
+        "# Backlog\n\n## Open\n\n- [ ] 2026-12-10 \u00b7 **[X]** thing\n")
+    _git(p.dir, "init", "-q", "-b", "main")
+    sh = os.path.join(p.dir, ".git", "efficiency")
+    os.makedirs(sh)
+    with open(os.path.join(sh, "backlog.md"), "w") as fh:
+        fh.write("# Backlog\n\n## Open\n\n## Closed\n\n- [x] 2026-12-10 \u00b7 **[X]** thing \u00b7 closed 2026-12-11\n")
+    _c, text = p.invoke_session_start()
+    _c, line = p.invoke_statusline()
+    check(name, "open backlog item" not in text and "1 open" not in line, (text[:200], line))
+    return p
+
+
+@case("backlog migration: a project with no tracked backlog is left alone")
+def _():
+    name = "backlog migration: a project with no tracked backlog is left alone"
+    p = Project(run_file=False).write_policy()
+    _git(p.dir, "init", "-q", "-b", "main")
+    _git(p.dir, "config", "user.email", "t@t")
+    _git(p.dir, "config", "user.name", "t")
+    _git(p.dir, "add", "-A")
+    _git(p.dir, "commit", "-q", "-m", "adopt")
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=p.dir, capture_output=True, text=True).stdout
+    _c, text = p.invoke_session_start()
+    after = subprocess.run(["git", "rev-parse", "HEAD"], cwd=p.dir, capture_output=True, text=True).stdout
+    check(name, head == after and "git rm" not in text
+          and not os.path.exists(os.path.join(p.dir, ".git", "efficiency", "backlog.md")), text[:200])
+    return p
+
+
 @case("shared backlog: a submodule's git directory is its own common directory")
 def _():
     name = "shared backlog: a submodule's git directory is its own common directory"

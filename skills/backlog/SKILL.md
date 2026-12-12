@@ -22,8 +22,11 @@ it is written and filing one never dirties a checkout (a tracked backlog did bot
 the main checkout it paused the integration queue; filed from a worktree it stayed invisible until
 that branch merged). If it does not exist, create it with `# Backlog`, `## Open` and `## Closed`.
 
-A project adopted before this may still track `.efficiency/backlog.md`. It is read too, so
-nothing filed there is hidden: close an entry in the file that holds it, and file new ones in `$B`.
+A project adopted before this may still track `.efficiency/backlog.md`. The `SessionStart` hook
+moves its entries into `$B` by itself (and, in a lane, removes the tracked file in a commit that
+lands through the queue); until that has happened it is read too, so nothing filed there is hidden.
+If you are told to remove it, `git rm .efficiency/backlog.md` in your next commit. File new entries
+in `$B`.
 Not a git project: `.efficiency/backlog.md`.
 
 ## Filing something

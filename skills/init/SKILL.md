@@ -457,6 +457,9 @@ write it from section 1c, committed: unlike `tools.md` it describes the project,
 exists. It goes to `$(git rev-parse --path-format=absolute --git-common-dir)/efficiency/backlog.md`
 (`.efficiency/backlog.md` outside git): **not committed**, and shared by every worktree of the
 repository, so filing an entry never dirties a checkout. `/efficiency:backlog` explains why.
+A project that still tracks `.efficiency/backlog.md` needs nothing from `init`: the `SessionStart`
+hook moves its entries into the shared file by itself and removes the tracked one in a lane's own
+commit (`hooks/lib/backlog_migrate.py`).
 
 ````markdown
 # Backlog

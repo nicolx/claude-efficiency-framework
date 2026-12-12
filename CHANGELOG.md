@@ -15,6 +15,20 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+### Added — a tracked backlog moves into the shared one by itself (G-BACKLOG-MIGRATE)
+
+- `hooks/lib/backlog_migrate.py`: `SessionStart` merges the entries of a tracked
+  `.efficiency/backlog.md`, open and closed, into `.git/efficiency/backlog.md` (idempotent: no
+  duplicates, an entry closed there closes its open twin) in every session. In a lane, on its own
+  branch with the file itself committed, it also `git rm`s the tracked file in a commit of its
+  own, which lands through the queue with the lane's work; any other session is told in one line
+  to remove it in its next commit. Decided against waiting for an `/efficiency:init` re-run: that
+  is a command for the developer (GOALS.md priority 3) and nothing would ever prompt it; the hook
+  runs in the project's own sessions, so no repository is edited from outside. The status line and
+  the injection count an entry present in both files once.
+- § 44: `SendMessage` across two projects, to a busy session and to one waiting for input, measured
+  with `scripts/probes/session-messaging-projects.sh` (§ 34's open item).
+
 ### Fixed — the review proof no longer depends on a transcript being tidy
 
 - `handback()` guards each transcript row: a malformed row is skipped and a later `PASS` still

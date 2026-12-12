@@ -156,6 +156,27 @@ def shared_backlog(project):
         return legacy
 
 
+def migrate_backlog(project, legacy, shared, lane):
+    """Move a tracked `.efficiency/backlog.md` into the shared backlog. Returns a note for the model.
+
+    Always merges (idempotent, touches no git state). Removes the file only where that is safe to do
+    unasked: a lane, whose branch goes through the queue. Never fatal.
+    """
+    try:
+        sys.path.insert(0, os.path.join(HERE, "lib"))
+        import backlog_migrate
+        backlog_migrate.merge(legacy, shared)
+        if not backlog_migrate.tracked(project, BACKLOG):
+            return ""
+        if lane and not backlog_migrate.retire(project, BACKLOG):
+            return ""
+        return ("The tracked `.efficiency/backlog.md` has been moved into the shared one: remove it in "
+                "your next commit (`git rm .efficiency/backlog.md`), so the removal lands with your "
+                "work through the queue. Nothing in it is lost.\n\n")
+    except Exception:  # never fatal: the entries are read from both files either way
+        return ""
+
+
 def display_path(project, path):
     """A path as the developer reads it: relative to the project when it is inside it."""
     rel = os.path.relpath(path, project)
@@ -439,11 +460,26 @@ def main():
     # adopted before the backlog moved out of the tracked tree. Both are read; new entries go to
     # the shared one.
     shared = shared_backlog(project)
-    count, items = open_backlog(shared)
     legacy = os.path.join(project, BACKLOG)
+    # A tracked backlog is moved into the shared one by this hook, with no one asked: the
+    # entries are merged in every session, and the file is removed — a commit that goes through
+    # the queue with the lane's own work — only in a lane, on its own branch, with the file itself committed.
+    # Anywhere else the session is told to remove it in its next commit.
+    retire_note = ""
+    if os.path.realpath(legacy) != os.path.realpath(shared) and os.path.exists(legacy):
+        retire_note = migrate_backlog(project, legacy, shared, lane)
+    count, items = open_backlog(shared)
     if os.path.realpath(legacy) != os.path.realpath(shared):
         n, more_items = open_backlog(legacy)
-        count, items = count + n, items + more_items
+        # entries already merged are in both files, open or closed in the shared one: count each once
+        try:
+            sys.path.insert(0, os.path.join(HERE, "lib"))
+            import backlog_migrate
+            seen = {backlog_migrate.key(l) for _c, l in backlog_migrate.entries(shared)}
+            more_items = [i for i in more_items if backlog_migrate.key("- [ ] " + i) not in seen]
+        except ImportError:
+            more_items = [i for i in more_items if i not in items]
+        count, items = count + len(more_items), items + more_items
 
     def backlog_block(compact):
         if not count:
@@ -461,7 +497,7 @@ def main():
                 "**Tell the developer this once, in your first reply, in no more than two lines.** "
                 "Do not start on any of it unless they ask: these were set aside on purpose, and "
                 "picking one up uninvited is the scope creep the deferral existed to prevent.\n\n"
-                "---\n\n" % (count, display_path(project, shared), shown, more))
+                "%s---\n\n" % (count, display_path(project, shared), shown, more, retire_note))
 
     # The dialogue language goes above everything, the backlog included: it decides the language of
     # every reply in the session.

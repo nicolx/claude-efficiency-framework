@@ -216,7 +216,26 @@ def shared_backlog(project):
         return legacy
 
 
-def open_items(path):
+ENTRY_ID = re.compile(r"\*\*\[([^\]]+)\]\*\*")
+
+
+def entry_key(line):
+    """What makes two lines the same entry; `hooks/lib/backlog_migrate.py` `key()` is the same rule."""
+    m = ENTRY_ID.search(line)
+    if m:
+        return "id:" + m.group(1)
+    return "text:" + " ".join(re.sub(r"^\s*- \[[ xX]\]\s*", "", line).split())[:80]
+
+
+def entry_keys(path):
+    try:
+        with open(path, errors="replace") as fh:
+            return {entry_key(l) for l in fh if l.strip().startswith("- [") and l.strip()[3:4] in " xX"}
+    except OSError:
+        return set()
+
+
+def open_items(path, keyed=False):
     """(date, headline) for each unclosed entry, in file order.
 
     Fenced blocks are skipped: the shipped backlog template documents the entry
@@ -238,7 +257,7 @@ def open_items(path):
             date = match.group(1) if match else ""
             if match:
                 text = text[match.end():]
-            items.append((date, headline(text)))
+            items.append(((entry_key(stripped), (date, headline(text))) if keyed else (date, headline(text))))
     return items
 
 
@@ -422,7 +441,9 @@ def main():
     legacy = os.path.join(project, BACKLOG)
     for path in dict.fromkeys([shared, legacy]):
         try:
-            items += open_items(path)
+            # an entry merged from the tracked file into the shared one is in both, open or closed there: once
+            skip = entry_keys(shared) if path != shared else set()
+            items += [i for k, i in open_items(path, True) if k not in skip and i not in items]
             readable = True
         except OSError:
             pass
