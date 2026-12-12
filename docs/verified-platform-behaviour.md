@@ -1929,13 +1929,36 @@ queue was then shown, and the queue recorded none of them.
 | How a session started the reviewer | `.meta.json` beside the agent's transcript: `"requestShape":"background"`, `"requestNonInteractive":true`. The Agent tool starts subagents in the background here unless told otherwise |
 | How a background subagent delivers its report | a final `SubagentHandback` tool call, `{"message": "<the report>"}`; the transcript's last row is that tool's result, `Report delivered to your caller.` |
 | What § 36's `last_assistant_message` then holds | not the report. § 36 measured a foreground subagent in `claude -p`, where the final text is the report |
-| Whether `SubagentStop` fires at all for a background subagent | **not yet known**. `integrate.py --hook subagent-stop` now appends one line to `queue/reviews/hook.log` per firing, with where the verdict came from, so the next real review settles it |
+| Whether `SubagentStop` fires at all for a background subagent | **yes, measured in § 41**. `integrate.py --hook subagent-stop` appends one line to `queue/reviews/hook.log` per firing, with where the verdict came from, so the next real review settles it |
 
 So the hook reads the verdict from `last_assistant_message` and, failing that, from the last
 `SubagentHandback` in `agent_transcript_path`. One PASS was recorded by hand for `3bef0e1`, on the
 developer's authorisation in chat after reading the handback; the record says so in its `note`.
 
 Read from session 77308ee7, agents a18f5d83f3d884715, abd06536ddbca331c and ae4b81ed32cd8d2f9.
+
+Verified: 2026-12-12 · Claude Code 2.1.345 · manual
+
+## 41. `SubagentStop` fires for a background reviewer, and its verdict is read from the handback
+
+Measured **2026-12-12** on **2.1.345**, plugin 0.37.0, from the `proof` lane of this repository: one
+`efficiency:reviewer` run started by the Agent tool, which runs it in the background (§ 40), then
+`.git/efficiency/queue/reviews/hook.log` read from the repository's common git dir. Before the run the
+directory held no `hook.log`; after it, exactly one line:
+
+| Fact | Result |
+|---|---|
+| Does `SubagentStop` fire for a background subagent | **yes**: one `hook.log` line, written by `integrate.py --hook subagent-stop` |
+| Where the verdict came from | `"from": "handback"`: `last_assistant_message` was not the report, the last `SubagentHandback` in `agent_transcript_path` was |
+| Was the PASS recorded against the commit | yes: `reviews/<tip sha>.json` appeared for the tip under review |
+
+So § 40's open question is closed and a transcript-scanning fallback in `submit` is not needed: the
+hook fires and the handback read is sufficient. What can still lose a proof is a session that started
+before the plugin update, which runs the old hook; the refusal at `submit` now says so, and that a fresh
+session fixes it. A handback the hook cannot read counts as an empty one, so an earlier verdict in the
+same transcript never stands in for it.
+
+Read from the `hook.log` line of agent af0e6031c30428e34, session of the `proof` lane.
 
 Verified: 2026-12-12 · Claude Code 2.1.345 · manual
 

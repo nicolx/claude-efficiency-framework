@@ -511,18 +511,22 @@ def case_critical_integrates_without_a_person():
                                                           "input": "oops"}]}}) + "\n")
             fh.write(json.dumps(["SubagentHandback"]) + "\n")
             fh.write(json.dumps(ok) + "\n")
+        rl = os.path.join(r.dir, ".git", "efficiency", "queue", "reviews", "hook.log")
+        before = len(open(rl).read().splitlines()) if os.path.exists(rl) else 0
         r.review(we, text="", transcript=hb2)
         code, out = r.q("submit", "worktree-e", "--wait")
         check("a malformed transcript row does not drop a later PASS",
               code == 0 and r.entry("worktree-e").get("status") == "done", out)
-        rl = os.path.join(r.dir, ".git", "efficiency", "queue", "reviews", "hook.log")
-        check("…and the hook.log line is written for it", os.path.exists(rl) and "handback" in open(rl).read())
+        check("…and the hook.log line is written for it",
+              len(open(rl).read().splitlines()) == before + 1 and "handback" in open(rl).read().splitlines()[-1])
         wf = r.lane("f", {"f.txt": "f\n"}, lane_record={"tier": "critical"})
         hb3 = os.path.join(r.dir, ".git", "agent-hb3.jsonl")
         with open(hb3, "w") as fh:
             for text in ("**PASS**", ""):
                 fh.write(json.dumps({"type": "assistant", "message": {"content": [
                     {"type": "tool_use", "name": "SubagentHandback", "input": {"message": text}}]}}) + "\n")
+            fh.write(json.dumps({"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "name": "SubagentHandback", "input": {}}]}}) + "\n")
         r.review(wf, text="", transcript=hb3)
         code, out = r.q("submit", "worktree-f", "--wait")
         check("an empty last handback does not let an earlier PASS stand",

@@ -301,6 +301,7 @@ def handback(path):
                     row = json.loads(line)
                     for c in (row["message"]["content"]):
                         if c["type"] == "tool_use" and c["name"] == "SubagentHandback":
+                            report = ""   # a handback that cannot be read is an empty one
                             msg = c["input"]["message"]
                             report = msg if isinstance(msg, str) else ""
                 except (ValueError, LookupError, TypeError, AttributeError):
