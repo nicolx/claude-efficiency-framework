@@ -29,6 +29,7 @@ Added: **2026-12-10** · Claude Code **2.1.341** — § 26, parallel lanes and w
 Added: **2026-12-10** · Claude Code **2.1.341** — § 27, who a command runs as, and a lane that waits.
 Added: **2026-12-10** · Claude Code **2.1.341** — § 28, a lane's context brought back in the background.
 Added: **2026-12-10** · Claude Code **2.1.341** — § 29, a plugin installed from a distribution commit.
+Added: **2026-12-12** · Claude Code **2.1.346** — § 46, what a `PostToolUse` hook on `Bash` receives.
 
 The re-measurement is the point of the exercise, and it earned its keep on the first attempt: one
 finding had quietly stopped being true, and only running the probe again revealed it.
@@ -1580,6 +1581,20 @@ is what `after:` task steps in `hooks/ship.py` rest on.
 Not measured here: whether a notification arriving while an autopilot run is live counts as a block
 without progress. A notification turn ends at `Stop` like any other.
 
+**`stopkill` — `claude stop` on a session inside a Bash call kills that call's descendants, even a
+`setsid` one; only a child already reparented to pid 1 survives.** Measured **2026-12-12** on
+**2.1.346** with `scripts/probes/parallel-lanes.sh stopkill`, about five cents of Haiku, once. A lane
+made one foreground Bash call (`timeout 300000`) that started three markers, each sleeping 45 s and
+then writing a file, and slept 120 s itself: (a) a plain child, (b) a `start_new_session=True` child
+whose parent stayed alive, (c) a double-forked child (ppid 1 when recorded). `claude stop` was run
+with the call in flight; 60 s later: plain child survives claude stop: **NO**, setsid child of a
+running command survives claude stop: **NO**, reparented child survives claude stop: **yes**. So the
+`survive` result above holds for an **idle** session only (its commands had already returned): a
+session stopped mid-command takes its process tree with it, new session id or not, and `setsid`
+protects nothing while the command that started it is still running. What protects a process is
+having no live ancestor in that tree, which is what a trampoline that exits at once achieves
+(`hooks/integrate.py` `start_runner`).
+
 Verified: 2026-12-12 · Claude Code 2.1.346 · `scripts/probes/parallel-lanes.sh`
 
 ## 27. Who a command runs as, and how a lane says it is waiting
@@ -1928,10 +1943,13 @@ wrong about whom it was looking at. `autopilot-stop.py` now leaves a run unowned
 asking to take it names a transcript that is not on disk; an owner with an unreadable transcript
 still stops the run.
 
-Not closed by this: a nested session in the lane's folder that **does** persist its transcript still
-claims an unowned run first, and the lane's own turns are then treated as a bystander's. Claiming on
-a shell-written run file needs the `PostToolUse` matcher to include `Bash`, a change to
-`hooks/hooks.json` filed as `G-RUN-CLAIM-BASH`.
+Closed since: `hooks/hooks.json` matches `Bash` on the claim hook, and `autopilot-stop.py --claim`
+recognises a shell command that writes the run file (§ 46 measured what the payload carries), so
+the lane that arms its run with a heredoc owns it before any nested session's `Stop`. Still open:
+one Bash call that writes `run.md` and then starts a nested `claude -p` in the same command. The
+nested `Stop` may precede the lane's `PostToolUse` for that call, and the ordering is unmeasured
+(`G-CLAIM-BASH-NESTED-RACE`). A command that writes the file and exits non-zero fires
+`PostToolUseFailure` instead of `PostToolUse` (§ 46), so the claim is registered on both.
 
 Verified: 2026-12-12 · Claude Code 2.1.346 · `scripts/probes/spend-bg.sh`
 
@@ -2129,6 +2147,25 @@ measured: it appears only in an interactive session.
 
 Verified: 2026-12-12 · Claude Code 2.1.346 · `scripts/probes/session-isolation.sh`
 
+## 46. What a `PostToolUse` hook on `Bash` receives
+
+Measured **2026-12-12** on **2.1.346** with `scripts/probes/claim-bash.sh` (Haiku, about five
+cents). One headless turn makes three Bash calls: a heredoc `cat > .efficiency/run.md <<'EOF'` whose
+body holds an apostrophe and a line starting with `>`, `cat` of the file, and `false`. Hooks matched
+on `Bash` (`PostToolUse`, `PostToolUseFailure`) and `Stop` log their stdin.
+
+| Fact | Result |
+|---|---|
+| `PostToolUse` on `Bash` carries `tool_input.command` verbatim, heredoc body included | **yes**: newlines, `it's` and the line starting with `>` arrive unchanged |
+| The payload carries `session_id` and `cwd` | **yes** (keys: `context_window, cwd, duration_ms, effort, hook_event_name, model, permission_mode, prompt_id, session_id, tool_input, tool_name, tool_response, tool_use_id, transcript_path`) |
+| `PostToolUse` fires for a command that exits non-zero | **no**: `false` produced no `PostToolUse`; `PostToolUseFailure` fired instead, with the command |
+| A nested session's `Stop` against the lane's `PostToolUse` of the same Bash call | **unmeasured** |
+
+So a claim on `Bash` can read the command from the payload; a command that fails is seen only by a
+`PostToolUseFailure` hook, which is why `hooks/hooks.json` registers the claim on both events.
+
+Verified: 2026-12-12 · Claude Code 2.1.346 · `scripts/probes/claim-bash.sh`
+
 ## Re-running these measurements
 
 Every numbered section ends with a `Verified:` line — date, Claude Code version, and the probe that
@@ -2167,6 +2204,7 @@ bash scripts/probes/plugin-update.sh      # plugin update with no TTY: updated, 
 bash scripts/probes/keep-awake.sh sleeps  # every "sleeping now" in the diary, paired with the Sleep that followed
 bash scripts/probes/parallel-lanes.sh lifecycle  # --bg --worktree, hooks' project dir, rm, forked resume
 bash scripts/probes/parallel-lanes.sh survive    # jobs outlive `claude stop`; their notification does not
+bash scripts/probes/parallel-lanes.sh stopkill   # `claude stop` mid-Bash-call: plain and setsid children die, a reparented one lives
 bash scripts/probes/parallel-lanes.sh notify     # a finished command opens a turn; UserPromptSubmit can swallow it
 bash scripts/probes/parallel-lanes.sh subagent   # isolation: worktree — own cwd, the parent's CLAUDE_PROJECT_DIR
 bash scripts/probes/parallel-lanes.sh after      # a hook's step on a background job's success notification: acted on?

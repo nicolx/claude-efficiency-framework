@@ -417,14 +417,23 @@ def branch_worktree(cwd, branch):
 
 
 def start_runner(project):
-    """Detached, so the lane that submitted can end its turn while the gate runs."""
+    """Detached, so the lane that submitted can end its turn while the gate runs.
+
+    Through a trampoline that starts the runner and exits at once: the runner is
+    then a child of pid 1, not of the submitter. `claude stop` on the lane (the
+    close step) kills the process tree of the Bash call in flight, `setsid` or
+    not, and the submitter sits in that call with `--wait` (§ 26, `stopkill`)."""
+    spawn = ("import subprocess, sys; subprocess.Popen(sys.argv[1:], start_new_session=True, "
+             "close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, "
+             "stderr=subprocess.DEVNULL)")
     try:
         own = os.path.join(project, ".efficiency", "integrate.py")
         script = own if os.path.isfile(own) else os.path.abspath(__file__)
-        subprocess.Popen([sys.executable, script, "run"], cwd=project,
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
-    except OSError:
+        p = subprocess.Popen([sys.executable, "-c", spawn, sys.executable, script, "run"], cwd=project,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+        p.wait(timeout=10)
+    except (OSError, subprocess.SubprocessError):
         pass
 
 
@@ -629,6 +638,7 @@ def integrate(project, d, e):
         mark(e, "push", "ok", job)
 
     if e.get("lane"):
+        mark(e, "close", "running")   # a death inside `lanes.py close` then reads as close, not fetch
         code = subprocess.run([sys.executable, os.path.join(HERE, "lanes.py"), "close", e["lane"]],
                               cwd=project, capture_output=True, text=True).returncode
         mark(e, "close", "ok" if code == 0 else "failed")

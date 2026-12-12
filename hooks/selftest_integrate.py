@@ -34,7 +34,32 @@ echo "claude $*" >> "$FAKE_LOG"
 case "$1" in
   --bg) echo "backgrounded · fe12ab34" ;;
   agents) echo "[]" ;;
-  stop) echo "stopped $2" ;;
+  stop) echo "stopped $2"
+    # What `claude stop` does to a session inside a Bash call (§ 26, stopkill): its whole
+    # process tree dies. A test registers the session's pid in $FAKE_SESSIONS/<id>.pid.
+    [ -n "$FAKE_SNAPSHOT" ] && cat "$FAKE_SNAPSHOT_FROM"/entry-*.json > "$FAKE_SNAPSHOT" 2>/dev/null
+    if [ -n "$FAKE_SESSIONS" ] && [ -f "$FAKE_SESSIONS/$2.pid" ]; then
+      python3 - "$(cat "$FAKE_SESSIONS/$2.pid")" <<'PY'
+import os, signal, subprocess, sys
+root = int(sys.argv[1])
+kids = {}
+for line in subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True).stdout.split("\n"):
+    f = line.split()
+    if len(f) == 2:
+        kids.setdefault(int(f[1]), []).append(int(f[0]))
+tree, todo = [], [root]
+while todo:
+    pid = todo.pop()
+    tree.append(pid)
+    todo += kids.get(pid, [])
+me = os.getpid()
+for pid in [x for x in tree if x not in (root, me)] + [root]:
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except OSError:
+        pass
+PY
+    fi ;;
   rm) echo "removed $2" ;;
 esac
 '''
@@ -613,6 +638,47 @@ def case_lane_integrates_itself():
         r.done()
 
 
+def case_close_does_not_kill_its_own_runner():
+    """A lane that integrates itself with --wait sits in a Bash call; `claude stop` on it kills
+    that call's descendants (§ 26, stopkill). The runner must not be one of them."""
+    r = Repo()
+    try:
+        sessions = os.path.join(r.root, "sessions")
+        os.makedirs(sessions)
+        snap = os.path.join(r.root, "entry-at-stop.json")
+        r.env.update({"FAKE_SESSIONS": sessions, "FAKE_SNAPSHOT": snap,
+                      "FAKE_SNAPSHOT_FROM": os.path.join(r.dir, ".git", "efficiency", "queue")})
+        wt = r.lane("kill", {"kill.txt": "k\n"}, lane_record={})
+        p = subprocess.Popen([sys.executable, LANES, "integrate", "--wait"], cwd=wt,
+                             env=dict(r.env, CLAUDE_CODE_SESSION_ID="sess-kill"),
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        with open(os.path.join(sessions, "idkill.pid"), "w") as fh:
+            fh.write(str(p.pid))
+        for _ in range(600):
+            if r.entry("worktree-kill").get("status") == "done" and not os.path.exists(
+                    os.path.join(r.dir, ".git", "efficiency", "queue", "lock")):
+                break
+            time.sleep(0.1)
+        e = r.entry("worktree-kill")
+        detail = json.dumps(e)[:400] + " | " + r.claude_calls()[-300:]
+        check("a lane that integrates itself with --wait: the runner survives the close's claude stop and finishes",
+              e.get("status") == "done" and (e.get("steps", {}).get("close") or {}).get("status") == "ok", detail)
+        check("…the queue lock is released, the worktree is gone, the remote has the work",
+              not os.path.exists(os.path.join(r.dir, ".git", "efficiency", "queue", "lock"))
+              and not os.path.isdir(wt) and r.remote_has("work of kill"), detail)
+        check("…claude stop was called on the lane", "claude stop idkill" in r.claude_calls(), detail)
+        try:
+            at_stop = json.load(open(snap))
+        except (OSError, ValueError):
+            at_stop = {}
+        check("…and while it closed, the entry said so: step close, not fetch",
+              at_stop.get("step") == "close" and (at_stop.get("steps", {}).get("close") or {}).get("status") == "running",
+              json.dumps(at_stop)[:300])
+        p.kill()
+    finally:
+        r.done()
+
+
 def case_surfaces():
     r = Repo()
     try:
@@ -964,6 +1030,7 @@ def run():
              case_red_gate, case_freeze_and_thaw, case_after_step_failure_freezes, case_notifications_on_landing_and_on_freeze, case_wait_reports_a_stop,
              case_dirty_main_checkout_pauses, case_critical_integrates_without_a_person,
              case_resume_after_merge, case_uncommitted_lane_is_refused, case_lane_integrates_itself,
+             case_close_does_not_kill_its_own_runner,
              case_surfaces, case_no_push_to_base_beside_the_queue, case_exclusive_waits_for_the_lock, case_release_trusts_the_queue_gate,
              case_prune_landed_worktrees, case_session_is_told_to_leave_a_landed_worktree, case_diverged_base_recovers,
              case_local_commits_are_not_the_queues_to_rebase]

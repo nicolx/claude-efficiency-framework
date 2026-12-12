@@ -15,6 +15,31 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.39.3] — 2026-12-12
+
+### Fixed — a run armed by a shell command is owned by the session that wrote it (G-RUN-CLAIM-BASH)
+
+- `hooks/hooks.json` registers the claim (`autopilot-stop.py --claim`) on `Bash` as well as
+  `Write|Edit|MultiEdit`, on `PostToolUse` and on `PostToolUseFailure`: a Bash call that exits
+  non-zero fires only the latter (§ 46). A lane that arms its run with a heredoc no longer loses it
+  to the first session that ends a turn, such as a nested `claude -p` (§ 38).
+- `hooks/lib/shell_writes.py` reads the files a command writes — redirections, `tee`, `cp`/`mv`/
+  `install`, `sed -i`, a few literal `python` shapes — with heredoc bodies stripped first. Anything
+  it cannot resolve claims nothing, and the run file must exist after the command. The claim still
+  writes only `owner`.
+- Still open, filed as `G-CLAIM-BASH-NESTED-RACE`: one Bash call that writes the run file and then
+  starts a nested `claude -p` can hand the run to the nested session for one `Stop`.
+- § 46 measured with `scripts/probes/claim-bash.sh`.
+
+### Fixed — the queue runner survives closing the lane that submitted it (G-QUEUE-CLOSE-KILLS-RUNNER)
+
+- `claude stop` on a session with a Bash call in flight kills that call's whole process tree,
+  `start_new_session` children included; only a process already reparented to pid 1 survives
+  (§ 26, `stopkill`). The runner was a child of the lane's `integrate --wait`, so the close step
+  killed it after the push: the entry stayed `running` and the lock held a dead pid until another
+  run took it over. `start_runner` now starts it through a process that exits at once.
+- The entry reads step `close` while the lane is being closed, no longer the stale `fetch`.
+
 ## [0.39.2] — 2026-12-12
 
 ### Fixed — a worktree kept after delivery says why

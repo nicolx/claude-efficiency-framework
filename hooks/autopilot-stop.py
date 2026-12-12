@@ -487,12 +487,13 @@ def known_run(priv, run):
 # the parent's on a subagent's calls), kept in the private state as
 # {"session": id, "fingerprint": fp or None}.
 #
-#   * autopilot-pretool.py claims it for the session that Writes or Edits the
-#     run file — arming, re-planning, or resuming it from another session — with
-#     fingerprint None: "being written, not yet seen".
+#   * `autopilot-stop.py --claim` (PostToolUse) claims it for the session that
+#     Writes, Edits or shell-writes the run file — arming, re-planning, or
+#     resuming it from another session — with fingerprint None: "being written,
+#     not yet seen".
 #   * The first Stop of the owner stamps the fingerprint it sees.
 #   * A run with no owner, or whose task list changed under a stamped owner with
-#     no tool claim (a run file written by a shell command), goes to the first
+#     no claim (a shell write the recogniser does not see), goes to the first
 #     session that ends a turn on it: the behaviour before 0.34, for that run only.
 #
 # Changing the owner never raises a ceiling, so it is not the model holding its
@@ -1184,7 +1185,16 @@ def session_worktree(payload, project):
 
 
 def claim_main():
-    """PostToolUse on Write|Edit|MultiEdit: the session that wrote the run file owns it.
+    """PostToolUse on Write|Edit|MultiEdit|Bash, PostToolUseFailure on Bash: the session that wrote the run file owns it.
+
+    A Write or Edit names the file. A Bash call is read for the files its command
+    writes (hooks/lib/shell_writes.py, a short list of recognised shapes, claiming
+    nothing when unsure) and claims only if one of them is the run file and the
+    file exists afterwards: § 38's race, a lane arming its run by heredoc while a
+    nested session ends a turn first. A command that exits non-zero fires
+    PostToolUseFailure instead of PostToolUse (§ 46), with the same command, so
+    the claim is registered on both: a heredoc that wrote the file is a write
+    whatever the rest of the command did, and the file must still exist.
 
     After the tool, not before it: a write the developer refused must not move
     the run. Never fatal (rule 2), and silent: this is bookkeeping, not a verdict.
@@ -1192,15 +1202,28 @@ def claim_main():
     try:
         payload = json.load(sys.stdin)
         session = payload.get("session_id") or ""
-        target = (payload.get("tool_input") or {}).get("file_path") or ""
+        tool_input = payload.get("tool_input") or {}
         cwd = payload.get("cwd") or ""
         project = os.environ.get("CLAUDE_PROJECT_DIR") or cwd
-        if not (session and target and project and os.path.isdir(project)):
+        bash = payload.get("tool_name") == "Bash"
+        command = tool_input.get("command") if bash else None
+        if bash and not (isinstance(command, str) and "run.md" in command):
+            allow_silently()    # before any heavy import: this fires on every Bash call
+        target = "" if bash else tool_input.get("file_path") or ""
+        if not (session and (target or bash) and project and os.path.isdir(project)):
             allow_silently()
         project = os.path.realpath(project)
         project = session_worktree(payload, project) or project
         run_path = os.path.join(project, RUN_FILE)
-        if os.path.realpath(os.path.join(cwd or project, target)) != os.path.realpath(run_path):
+        if bash:
+            sys.path.insert(0, os.path.join(HERE, "lib"))
+            import shell_writes
+            written = shell_writes.written_paths(command, cwd or project, os.environ) or []
+            mine = os.path.realpath(run_path)
+            if not (os.path.isfile(run_path)
+                    and any(os.path.realpath(w) == mine for w in written)):
+                allow_silently()
+        elif os.path.realpath(os.path.join(cwd or project, target)) != os.path.realpath(run_path):
             allow_silently()
         if os.path.dirname(os.path.realpath(run_path)) != os.path.join(project, ".efficiency"):
             allow_silently()   # confinement, as in main()

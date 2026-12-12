@@ -352,18 +352,26 @@ class Project:
             out = json.loads(done.stdout.strip().split("\n")[-1])
         return done.returncode, out
 
-    def invoke_claim(self, session, tool="Write", file_path=None):
-        """The PostToolUse claim, after a Write or Edit of `file_path` (the run file)."""
+    def invoke_claim(self, session, tool="Write", file_path=None, command=None, raw_payload=None,
+                     cwd=None):
+        """The PostToolUse claim, after a Write or Edit of `file_path` (the run file), or after
+        a Bash call running `command` (any value, so a malformed one can be sent)."""
         payload = {
             "session_id": session,
-            "cwd": self.dir,
+            "cwd": cwd or self.dir,
             "hook_event_name": "PostToolUse",
             "tool_name": tool,
             "tool_input": {"file_path": file_path or self.run_path},
         }
+        if command is not None:
+            payload["tool_name"] = "Bash"
+            payload["tool_input"] = {"command": command}
+        if raw_payload is not None:
+            payload = raw_payload
         env = dict(os.environ, CLAUDE_PROJECT_DIR=self.dir)
         done = subprocess.run([sys.executable, HOOK, "--claim"], input=json.dumps(payload),
                               capture_output=True, text=True, env=env, timeout=60)
+        self.claim_stderr = done.stderr
         return done.returncode, done.stdout.strip()
 
     def decision(self, out):
@@ -3714,6 +3722,162 @@ def _():
           code == 0 and printed == "" and p.private()["owner"]["session"] == "armer",
           "code=%s printed=%r owner=%s" % (code, printed, p.private().get("owner")))
     return p
+
+
+HEREDOC_ARM = ("cat > .efficiency/run.md <<'EOF'\n---\nstatus: ACTIVE\n---\nit's armed\n"
+               "> a quoted line\nEOFX\n- [ ] T1 open\nEOF")
+
+
+@case("claim: a run armed by a shell heredoc is owned before a nested session's Stop (§ 38)")
+def _():
+    p = Project(tasks="- [ ] T1 open").seed_private(spend_max=1_000_000)
+    p.write_transcript([])
+    code, printed = p.invoke_claim("lane", command=HEREDOC_ARM)
+    _, nested = p.invoke(session="nested-1")
+    owner_after_nested = (p.private().get("owner") or {}).get("session")
+    _, lane = p.invoke(session="lane")
+    owner = p.private().get("owner") or {}
+    check("claim: a run armed by a shell heredoc is owned before a nested session's Stop (§ 38)",
+          code == 0 and printed == "" and nested.get("decision") != "block"
+          and owner_after_nested == "lane" and lane.get("decision") == "block"
+          and owner.get("session") == "lane" and owner.get("fingerprint") == p.private().get("fingerprint")
+          and owner.get("fingerprint"),
+          "code=%s printed=%r nested=%s owner_after_nested=%s lane=%s owner=%s"
+          % (code, printed, nested, owner_after_nested, lane.get("decision"), owner))
+    return p
+
+
+CLAIM_POSITIVES = [
+    "cat <<EOF > .efficiency/run.md\nx\nEOF",
+    "printf 'x\\n' | tee .efficiency/run.md",
+    'tee -a "$CLAUDE_PROJECT_DIR/.efficiency/run.md" < /tmp/x',
+    "cp /tmp/x .efficiency/run.md",
+    "cp /tmp/run.md .efficiency/",
+    "mv /tmp/new.md .efficiency/run.md",
+    "cd .efficiency && printf 'x' > run.md",
+    "sed -i '' 's/a/b/' .efficiency/run.md",
+    "sed -i.bak 's/a/b/' .efficiency/run.md",
+    "python3 -c \"open('.efficiency/run.md','w').write('x')\"",
+    "python3 - <<'PY'\nfrom pathlib import Path\nPath('.efficiency/run.md').write_text('x')\nPY",
+    "ABS_REDIRECT",
+]
+CLAIM_NEGATIVES = [
+    "cat .efficiency/run.md",
+    "grep T1 .efficiency/run.md",
+    "sed -n 1,5p .efficiency/run.md",
+    "git diff -- .efficiency/run.md",
+    "cp .efficiency/run.md /tmp/b.md",
+    "cat .efficiency/run.md > /tmp/x",
+    "python3 -c \"print(open('.efficiency/run.md').read())\"",
+    "cat > notes.md <<'EOF'\necho x > .efficiency/run.md\nEOF",
+    "echo .efficiency/run.md",
+    "echo x > other/.efficiency/run.md",
+    'echo x > "$X/run.md"',
+    "cat > .efficiency/run.md <<'EOF'\nnever closed",
+    "echo \"unbalanced > .efficiency/run.md",
+    # a `cd` in a subshell or a pipeline stage does not move what follows it
+    "(cd .efficiency && ls); cp /tmp/x run.md",
+    "cd .efficiency | true; echo x > run.md",
+    "cd .efficiency & echo x > run.md",
+]
+
+
+def _claim_case(label, command, expect_owner, rewrite=None):
+    p = _owned_by(Project(tasks="- [ ] T1 open").seed_private(), "armer")
+    os.makedirs(os.path.join(p.dir, "other", ".efficiency"), exist_ok=True)
+    if command == "ABS_REDIRECT":
+        command = "echo x > %s" % p.run_path
+    code, printed = p.invoke_claim("claimer", command=command)
+    owner = (p.private().get("owner") or {}).get("session")
+    return p, code, printed, owner
+
+
+@case("claim: a shell command that writes the run file claims it, whichever way it writes")
+def _():
+    p = None
+    for command in CLAIM_POSITIVES:
+        p, code, printed, owner = _claim_case("positive", command, "claimer")
+        check("claim: bash positive %r" % command[:60],
+              code == 0 and printed == "" and owner == "claimer",
+              "code=%s printed=%r owner=%s" % (code, printed, owner))
+    return p
+
+
+@case("claim: a shell command that only reads the run file, or writes elsewhere, claims nothing")
+def _():
+    p = None
+    for command in CLAIM_NEGATIVES:
+        p, code, printed, owner = _claim_case("negative", command, "armer")
+        check("claim: bash negative %r" % command[:60],
+              code == 0 and printed == "" and owner == "armer",
+              "code=%s printed=%r owner=%s" % (code, printed, owner))
+    return p
+
+
+@case("claim: a recognised write that leaves no run file behind claims nothing")
+def _():
+    p = _owned_by(Project(tasks="- [ ] T1 open").seed_private(), "armer")
+    os.remove(p.run_path)
+    code, printed = p.invoke_claim("claimer", command="cat > .efficiency/run.md <<'EOF'\nx\nEOF")
+    owner = (p.private().get("owner") or {}).get("session")
+    check("claim: a recognised write that leaves no run file behind claims nothing",
+          code == 0 and printed == "" and owner == "armer", "code=%s printed=%r owner=%s" % (code, printed, owner))
+    return p
+
+
+@case("claim: a bash claim changes the owner and nothing else (rule 3), and hands a run over with counters intact")
+def _():
+    p = _owned_by(Project(tasks="- [x] T1 done\n- [ ] T2 open").seed_private(continuations_used=3),
+                  "old")
+    before = p.private()
+    p.invoke_claim("new", command="cat > .efficiency/run.md <<'EOF'\nx\nEOF")
+    after = p.private()
+    same = {k: v for k, v in after.items() if k != "owner"} == {k: v for k, v in before.items() if k != "owner"}
+    _, old = p.invoke(session="old")
+    _, new = p.invoke(session="new")
+    check("claim: a bash claim changes the owner and nothing else (rule 3), and hands a run over with counters intact",
+          same and after["owner"] == {"session": "new", "fingerprint": None}
+          and old.get("decision") != "block" and new.get("decision") == "block"
+          and p.private()["continuations_used"] == 4,
+          "same=%s owner=%s old=%s new=%s used=%s" % (same, after.get("owner"), old, new.get("decision"),
+                                                      p.private().get("continuations_used")))
+    return p
+
+
+@case("claim: a malformed Bash payload is never fatal (rule 2)")
+def _():
+    p = _owned_by(Project(tasks="- [ ] T1 open").seed_private(), "armer")
+    results = []
+    for command in (["cat", ">", ".efficiency/run.md"], 7, {"a": 1}):
+        results.append(p.invoke_claim("claimer", command=command) + (p.claim_stderr,))
+    results.append(p.invoke_claim("claimer", raw_payload={"session_id": "claimer", "cwd": p.dir,
+                                                          "tool_name": "Bash"}) + (p.claim_stderr,))
+    owner = (p.private().get("owner") or {}).get("session")
+    check("claim: a malformed Bash payload is never fatal (rule 2)",
+          all(c == 0 and out == "" and "Traceback" not in err for c, out, err in results) and owner == "armer",
+          "results=%s owner=%s" % (results, owner))
+    return p
+
+
+@case("claim: the hook registration matches Bash and Write, and a failing Bash call")
+def _():
+    import re
+    hooks = json.load(open(os.path.join(PLUGIN, "hooks", "hooks.json")))["hooks"]["PostToolUse"]
+    claim = [h for h in hooks if any("--claim" in x.get("command", "") for x in h["hooks"])]
+    matcher = claim[0].get("matcher", "") if claim else ""
+    check("claim: the hook registration matches Bash and Write",
+          len(claim) == 1 and all(re.fullmatch(matcher, t) for t in ("Bash", "Write", "Edit", "MultiEdit"))
+          and not re.fullmatch(matcher, "Read"),
+          "matcher=%r" % matcher)
+    # § 46: a Bash call that exits non-zero fires PostToolUseFailure, not
+    # PostToolUse; a heredoc that wrote the run file before a failing command
+    # must still claim it.
+    failure = json.load(open(os.path.join(PLUGIN, "hooks", "hooks.json")))["hooks"].get("PostToolUseFailure", [])
+    fclaim = [h for h in failure if any("--claim" in x.get("command", "") for x in h["hooks"])]
+    fmatcher = fclaim[0].get("matcher", "") if fclaim else ""
+    check("claim: a failing Bash call is claimed too (PostToolUseFailure)",
+          len(fclaim) == 1 and re.fullmatch(fmatcher, "Bash") is not None,
+          "matcher=%r" % fmatcher)
 
 
 @case("owner: a run nobody claimed goes to the first session that ends a turn on it")

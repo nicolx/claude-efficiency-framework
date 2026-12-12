@@ -1,6 +1,7 @@
 #!/bin/bash
 # remeasure: usd=0.05 args="lifecycle" serial expect='rm removes the worktree: yes[\s\S]*rm removes the branch: yes[\s\S]*forked resume gets a new session id: yes'
 # remeasure: usd=0.05 args="survive" serial expect='outlives claude stop: yes'
+# remeasure: usd=0.05 args="stopkill" serial expect='setsid child of a running command survives claude stop: NO[\s\S]*reparented child survives claude stop: yes'
 # remeasure: usd=0.05 args="notify" serial expect='reaches UserPromptSubmit as <task-notification>:\s+yes'
 # remeasure: usd=0.05 args="subagent" serial expect='subagent cwd is its own worktree: yes[\s\S]*is the PARENT.s: yes'
 # remeasure: usd=0.05 args="after" serial expect='carried out: yes'
@@ -11,6 +12,7 @@
 #
 #   bash scripts/probes/parallel-lanes.sh lifecycle  # --bg --worktree, hooks' project dir, rm, forked resume
 #   bash scripts/probes/parallel-lanes.sh survive    # do jobs outlive `claude stop`?
+#   bash scripts/probes/parallel-lanes.sh stopkill   # does `claude stop` kill the children of a Bash call in flight?
 #   bash scripts/probes/parallel-lanes.sh notify     # does a finished background command open a turn,
 #                                                    # and can UserPromptSubmit swallow it?
 #   bash scripts/probes/parallel-lanes.sh after      # does the model act on a step a hook hands it
@@ -193,6 +195,38 @@ survive)
         [ -f "$D/m-$m" ] && echo "VERDICT $m job outlives claude stop: yes" || echo "VERDICT $m job outlives claude stop: NO"
     done
     echo "  (a run_in_background job that outlives its session has no one left to notify)"
+    ;;
+stopkill)
+    settings ""
+    cat > "$D/mk.py" <<EOF2
+import os, subprocess, sys, time
+d = "$D"
+def sh(name):
+    return ["sh", "-c", "echo \$\$ > %s/p-%s; sleep 45; echo ok > %s/m-%s" % (d, name, d, name)]
+subprocess.Popen(sh("plain"))
+subprocess.Popen(sh("setsid"), start_new_session=True)
+if os.fork() == 0:
+    os.setsid()
+    if os.fork() == 0:
+        os.execvp("sh", sh("reparented"))
+    os._exit(0)
+time.sleep(120)
+EOF2
+    ID=$(lane probe-lane-k "Make exactly one Bash call, in the foreground (not run_in_background), with timeout 300000, running: python3 $D/mk.py . It takes two minutes; wait for it. Then reply: done."); LANES+=("$ID")
+    end=$((SECONDS + 90))
+    until { [ -f "$D/p-plain" ] && [ -f "$D/p-setsid" ] && [ -f "$D/p-reparented" ]; } || [ $SECONDS -ge $end ]; do sleep 1; done
+    if ! { [ -f "$D/p-plain" ] && [ -f "$D/p-setsid" ] && [ -f "$D/p-reparented" ]; }; then
+        echo "VERDICT the lane did not start the three markers — re-run"; exit 1
+    fi
+    for m in plain setsid reparented; do echo "  $m pid $(cat "$D/p-$m") ppid $(ps -o ppid= -p "$(cat "$D/p-$m")" | tr -d ' ')"; done
+    claude stop "$ID" >/dev/null 2>&1
+    echo "session stopped at $(date +%T) with the Bash call in flight; waiting up to 60 s"
+    end=$((SECONDS + 60))
+    until { [ -f "$D/m-plain" ] && [ -f "$D/m-setsid" ] && [ -f "$D/m-reparented" ]; } || [ $SECONDS -ge $end ]; do sleep 1; done
+    [ -f "$D/m-plain" ] && echo "VERDICT plain child survives claude stop: yes" || echo "VERDICT plain child survives claude stop: NO"
+    [ -f "$D/m-setsid" ] && echo "VERDICT setsid child of a running command survives claude stop: yes" || echo "VERDICT setsid child of a running command survives claude stop: NO"
+    [ -f "$D/m-reparented" ] && echo "VERDICT reparented child survives claude stop: yes" || echo "VERDICT reparented child survives claude stop: NO"
+    echo "  (§ 26's survive mode stops an IDLE session; this one stops a session inside a Bash call)"
     ;;
 notify)
     settings "LANES_SWALLOW=1"
