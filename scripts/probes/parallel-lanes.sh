@@ -287,7 +287,7 @@ print('VERDICT agents --json shows a lane waiting on a permission:', 'yes' if x.
         && echo "VERDICT rm right after stop on a blocked lane leaves its worktree: yes — verify, never trust the message" \
         || echo "VERDICT rm right after stop on a blocked lane leaves its worktree: no (this time)"
     git -C "$MAIN" worktree remove -f -f "$MAIN/.claude/worktrees/probe-lane-w" 2>/dev/null
-    git -C "$MAIN" branch -D worktree-probe-lane-w >/dev/null 2>&1
+    git -C "$MAIN" branch -D worktree-probe-lane-w >/dev/null 2>&1 || true
     ;;
 forkbg)
     # The integration queue starts a lane's fix this way: a forked resume of the

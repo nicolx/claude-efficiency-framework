@@ -42,6 +42,16 @@ while this section has content, so it can never again describe work consumers al
   because the installed Claude Code is not the one it was measured on, it opens one lane to run
   `remeasure.py`, once per version. § 42, `scripts/probes/upgrade-watch.sh`.
 
+### Changed — re-measured on Claude Code 2.1.346
+
+Repo-internal: `docs/` and `scripts/probes/` only; nothing a consumer receives.
+
+Every section of `docs/verified-platform-behaviour.md` with a runnable probe held on 2.1.346 and its
+`Verified:` line moved. `parallel-lanes.sh waiting` had exited 1 only because its cleanup `branch -D`
+failed on a branch already gone; it now ends clean. `supervisor-checkpoint.sh converging 70` failed
+once (the worker wrote several files a turn) and passed on the rerun; §23 says so. Still due, manual
+only (a person must re-measure): §20, §33. §8, §11 and §15 are covered by the entry above.
+
 ## [0.37.0] — 2026-12-12
 
 ### Fixed — a background reviewer's PASS was never recorded, so no critical work could land
