@@ -21,10 +21,10 @@ while this section has content, so it can never again describe work consumers al
 
 - `hooks/lanes.py`: when `integrate --wait` from a session's own worktree does not tell the session
   to leave, it now prints the reason: a run with work left, uncommitted work (the first paths), or
-  a branch not wholly in the base. Until now it printed nothing. While 0.39.1 was being delivered
-  the instruction to leave did not appear, yet a second `integrate --wait` straight afterwards did
-  give it, so some condition was briefly false and nothing showed which one. A worktree left
-  behind is never a silent miss now. The selftest cases check each reason.
+  a branch not wholly in the base. Until now it printed nothing, so a worktree left behind could
+  not be told apart from a `.efficiency/lanes.py` too old to know the rule. That is what happened
+  while 0.39.1 was being delivered: in this repository the copy is refreshed only when the gate
+  runs. The selftest cases check each reason.
 
 ## [0.39.1] — 2026-12-12
 
