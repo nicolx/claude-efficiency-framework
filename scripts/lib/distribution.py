@@ -26,7 +26,7 @@ import tempfile
 
 # The shipped roots, as CLAUDE.md's table defines them: everything a consumer
 # session loads. `scripts/`, `docs/` and `CLAUDE.md` are deliberately absent.
-SHIPPED = ("AUTONOMY-CHARTER.md", "agents", "skills", "hooks", "output-styles", "templates",
+SHIPPED = ("AUTONOMY-CHARTER.md", "AUTONOMY-CHARTER-LANE.md", "AUTONOMY-CHARTER-RUN.md", "agents", "skills", "hooks", "output-styles", "templates",
            ".claude-plugin")
 
 # Read by a person, or by this repo's own checks against a tag, but loaded by

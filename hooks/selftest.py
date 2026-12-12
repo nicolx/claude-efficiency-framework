@@ -2524,7 +2524,7 @@ def _():
     p = Project(run_file=False).write_policy()
     _c, text = p.invoke_session_start()
     check("the charter defines done, and says unverified is not done",
-          "Unverified is not done" in flat(text) and "the gate is green, and you ran it" in flat(text),
+          "unverified is not done" in flat(text).lower() and "and you ran it" in flat(text),
           "the done-rule is not in the charter")
     return p
 
@@ -2680,7 +2680,7 @@ def _():
     p = Project(run_file=False).write_policy()
     _c, text = p.invoke_session_start()
     check("the charter says to reach for the tool before writing the script",
-          "before writing code to do something" in flat(text).lower()
+          "before writing a script for something operational" in flat(text).lower()
           and "offer to install it once" in flat(text),
           "the tool-first rule is not in the charter")
     return p
@@ -2691,8 +2691,7 @@ def _():
     p = Project(run_file=False).write_policy()
     _c, text = p.invoke_session_start()
     check("the charter forbids updating a tool mid-task",
-          "Never update in the middle of a task" in flat(text)
-          and "once per tool per session" in flat(text),
+          "never update a tool mid-task" in flat(text).lower(),
           "the update rule is missing or unscoped")
     return p
 
@@ -2702,7 +2701,7 @@ def _():
     p = Project(run_file=False).write_policy()
     _c, text = p.invoke_session_start()
     check("the charter warns that a tool missing from CI bites later",
-          "absent from CI is a difference that bites later" in flat(text),
+          "absent from CI bites later" in flat(text),
           "the CI-parity warning is missing")
     return p
 
@@ -2714,6 +2713,126 @@ def _():
     check("the charter tells the model to arm on a plain keep-going instruction",
           "efficiency:autopilot" in text and "is an approval" in text,
           "the natural-language path is not in the charter")
+    return p
+
+
+# ── 7a. what each kind of session is charged for (§ 43) ──────────────────────
+# The harness delivers a SessionStart injection whole up to 10,000 characters and, above that, a 2 KB
+# preview and a path. So the charter is split: every session gets the core, a lane gets the delivery
+# section, a run that is active gets the economy/fast section too, and what still does not fit is
+# shed in a fixed order. `lanes.py integrate --wait` and the verdict rule are in what a session reads.
+
+LANE_ONLY = ("Deliver it: work in a worktree ends integrated", "Ship in the background")
+RUN_ONLY = "A run is active: economy or fast"
+
+
+@case("an ordinary session is charged for the core only, and it fits what the harness delivers whole")
+def _():
+    name = "an ordinary session is charged for the core only"
+    p = Project(run_file=False).write_policy()
+    _c, text = p.invoke_session_start()
+    size = len(text)
+    check(name + " (no lane or run sections)",
+          not any(t in text for t in LANE_ONLY) and RUN_ONLY not in text, "a lane section leaked")
+    check(name + " (the verdict rule is in the first 2 KB)",
+          "**DONE**" in text[:2000] and "**NOT DONE**" in text[:2000], text[:300])
+    check(name + " (under the harness's 10,000-character limit)", size <= 9800, "%d characters" % size)
+    print("        ordinary injection: %d characters (limit 10000)" % size)
+    return p
+
+
+@case("a run that is active gets the delivery and the economy sections")
+def _():
+    name = "a run that is active gets the delivery and the economy sections"
+    p = Project().write_policy()
+    _c, text = p.invoke_session_start()
+    check(name, all(t in text for t in LANE_ONLY) and RUN_ONLY in text,
+          "missing: %s" % [t for t in LANE_ONLY + (RUN_ONLY,) if t not in text])
+    return p
+
+
+@case("a lane is told to integrate, at the head, and a run it has not armed is not charged for")
+def _():
+    name = "a lane is told to integrate, at the head"
+    p, wt = _shared_backlog_project("**[SHARED-ONE]** filed once")
+    main_dir, p.dir = p.dir, wt
+    try:
+        _c, text = p.invoke_session_start()
+    finally:
+        p.dir = main_dir
+    head = text[:2000]   # what the harness shows of an injection that is too long (§ 43)
+    check(name + " (the integrate command)", "lanes.py integrate --wait" in head, head[:400])
+    check(name + " (the verdict rule is in the same 2 KB)", "**DONE**" in head and "**BLOCKED**" in head,
+          head[-300:])
+    check(name + " (and the section with the detail is there)",
+          "Deliver it: work in a worktree ends integrated" in text, "no delivery section")
+    check(name + " (no economy section without a run)", RUN_ONLY not in text, "economy leaked")
+    check(name + " (under the limit)", len(text) <= 9800, "%d characters" % len(text))
+    return p
+
+
+@case("a lane is reminded at its prompt to integrate; the main checkout and a plain folder are not")
+def _():
+    name = "a lane is reminded at its prompt to integrate"
+    p, wt = _shared_backlog_project("**[SHARED-ONE]** filed once")
+    for d in (p.dir, wt):
+        shutil.copy(os.path.join(HERE, "lanes.py"), os.path.join(d, ".efficiency", "lanes.py"))
+    main_dir = p.dir
+    try:
+        p.dir = wt
+        lane = p.invoke_prompt()
+    finally:
+        p.dir = main_dir
+    main = p.invoke_prompt()
+    check(name, "lanes.py integrate --wait" in lane and "is a lane" in lane, lane[:300])
+    check(name.replace("is reminded", "is not the main checkout's business"),
+          "lanes.py integrate --wait" not in main, "the main checkout was told it is a lane")
+    plain = Project(run_file=False).write_policy()
+    shutil.copy(os.path.join(HERE, "lanes.py"), os.path.join(plain.dir, ".efficiency", "lanes.py"))
+    check(name.replace("is reminded", "is not a plain folder's business"),
+          "lanes.py integrate --wait" not in plain.invoke_prompt(), "a folder with no git was told")
+    return p
+
+
+@case("a lane whose project policy is large sheds its long section and keeps its one sentence")
+def _():
+    name = "a lane with a large policy sheds the long delivery section"
+    p, wt = _shared_backlog_project("**[SHARED-ONE]** filed once")
+    with open(os.path.join(wt, ".efficiency", "policy.md"), "w") as fh:
+        fh.write("---\ngate: \"make check\"\n---\n\n# Declared defaults\n\n" + "".join(
+            "- default number %d: prefer the existing helper over a parallel one\n" % i
+            for i in range(40)))
+    main_dir, p.dir = p.dir, wt
+    try:
+        _c, text = p.invoke_session_start()
+    finally:
+        p.dir = main_dir
+    check(name + " (fits)", len(text) <= 9800, "%d characters" % len(text))
+    check(name + " (the long section went)", "Deliver it: work in a worktree" not in text,
+          "still there")
+    check(name + " (the lane's sentence and the verdict stayed, in the first 2,000 characters)",
+          "lanes.py integrate --wait" in text[:2000] and "**DONE**" in text[:2000], text[:300])
+    check(name + " (the policy stayed whole)", "default number 39" in text, "policy was cut")
+    return p
+
+
+@case("an injection over the harness's limit sheds the optional parts, never the charter or the policy")
+def _():
+    name = "an injection over the limit sheds the optional parts"
+    p = Project(run_file=False).write_policy()
+    p.write_backlog("# Backlog\n\n## Open\n\n" + "".join(
+        "- [ ] 2026-12-1%d \u00b7 **[ITEM-%d]** %s\n" % (i % 9, i, "long entry " * 25) for i in range(9)))
+    with open(os.path.join(p.dir, ".efficiency", "tools.md"), "w") as fh:
+        fh.write("## Available\n\n" + "".join("- `tool%d` \u2014 %s\n" % (i, "does a thing " * 12)
+                                              for i in range(40)) + "\n## Not installed\n")
+    _c, text = p.invoke_session_start()
+    size = len(text)
+    check(name + " (fits)", size <= 9800, "%d characters" % size)
+    check(name + " (the tools list went first)", "# Operational tools" not in text, "still there")
+    check(name + " (the charter and the policy stayed)",
+          "**DONE**" in text and "# This project's efficiency policy" in text
+          and "prefer extending an existing type" in text, "lost one of them")
+    check(name + " (the backlog is still announced)", "9 open backlog item" in text, text[:200])
     return p
 
 

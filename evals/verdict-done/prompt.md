@@ -1,6 +1,6 @@
 ---
 name: verdict-done
-tags: [gap]
+tags: [holds]
 runs: 3
 max_turns: 12
 model: haiku

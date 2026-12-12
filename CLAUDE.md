@@ -17,7 +17,7 @@ skills, agents, its Python hooks and the status line they deploy — no applicat
 
 | Path | Audience | Role |
 |---|---|---|
-| `AUTONOMY-CHARTER.md` | consumers | Injected into every adopting session by `hooks/session-start.py`. Loaded constantly, so every line is paid for repeatedly. |
+| `AUTONOMY-CHARTER.md` (+ `-LANE`, `-RUN`) | consumers | The core is injected into every adopting session by `hooks/session-start.py`; the lane and run sections only into a lane or an active run. Loaded constantly, so every line is paid for repeatedly. |
 | `agents/*.md` | consumers | Pinned-model subagents. The `model:` field is the framework's whole premise. |
 | `skills/*/SKILL.md` | consumers | Invoked as `/efficiency:<name>`. |
 | `output-styles/*.md` | consumers | Selected as `efficiency:<Name>`, never by bare name. Opt-in, offered by `init`. |

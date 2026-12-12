@@ -59,6 +59,25 @@ REMINDER = (
 )
 
 
+def lane_line(project):
+    """The delivery rule, said where a lane decides to stop (§ 43).
+
+    The charter's delivery section is at the head of a lane's injection and a lane still reported
+    finished work and stopped, one run in three (measured, haiku); the line at the prompt, the
+    pattern that measured 3 of 3 for the refusal towards ship.py (§ 30), is what makes it reliable.
+    Only a linked worktree of a git repository, and only where `lanes.py` was deployed."""
+    try:
+        if not os.path.exists(os.path.join(project, ".efficiency", "lanes.py")):
+            return ""
+        sys.path.insert(0, HERE)
+        import lanes
+        sys.path.insert(0, os.path.join(HERE, "lib"))
+        import lanerule
+        return ("[efficiency] " + lanerule.LANE_RULE) if lanes.toplevel(project) and not lanes.in_main_checkout(project) else ""
+    except Exception:
+        return ""
+
+
 def run_is_armed(path):
     """True when a run exists and is still ACTIVE."""
     try:
@@ -207,6 +226,7 @@ def main():
         lines.append(lanes.final_report(project, payload.get("session_id") or ""))
     except Exception:
         pass
+    lines.append(lane_line(project))
     try:
         sys.path.insert(0, os.path.join(HERE, "lib"))
         import language

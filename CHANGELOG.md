@@ -52,6 +52,28 @@ failed on a branch already gone; it now ends clean. `supervisor-checkpoint.sh co
 once (the worker wrote several files a turn) and passed on the rerun; §23 says so. Still due, manual
 only (a person must re-measure): §20, §33. §8, §11 and §15 are covered by the entry above.
 
+### Changed — the charter reaches the session, and costs an ordinary one less
+
+G-CHARTER-HEAD and G-CHARTER-ON-DEMAND.
+
+- **Measured** (§ 43, `injection-limit.sh`): a `SessionStart` injection arrives whole up
+  to **10,000 characters**; above that the model holds a ~2,000-character preview and a path. The
+  18 KB charter was always above it, so the verdict rule and a lane's delivery step were never in a
+  session's context. § 37 is corrected (the cut is by size, not position).
+- **The charter is split.** `AUTONOMY-CHARTER.md` is the core, 5.2 KB from 17.6, with the verdict rule
+  at its head; a lane (a linked worktree) also gets `AUTONOMY-CHARTER-LANE.md` (delivery, shipping in
+  the background), a run that is ACTIVE also `AUTONOMY-CHARTER-RUN.md` (economy or fast). An ordinary
+  session's injection is about 7,000 characters, a lane's under 9,800 with the language line, the
+  policy and the backlog.
+- A lane is told in one sentence, above the core and at every prompt (`hooks/lib/lanerule.py`,
+  `prompt-reminder.py`), to run `lanes.py integrate --wait` itself. What still does not fit is shed in
+  a fixed order — the status-line offer, the tools inventory, the plugin's path, the backlog list, then
+  the long lane and run sections — never the core or the policy.
+- `evals/`: `verdict-done`, `verdict-not-done` and `lane-integrates` are retagged `holds` (3 of 3, 3
+  of 3, and 8 of 9 runs over three suites); the lane case's prompt no longer tells the session git is
+  unavailable, which it read as a reason not to integrate. `check-charter-budget.py` holds all three
+  files; `distribution.py` ships them.
+
 ## [0.37.0] — 2026-12-12
 
 ### Fixed — a background reviewer's PASS was never recorded, so no critical work could land

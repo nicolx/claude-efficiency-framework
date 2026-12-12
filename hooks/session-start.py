@@ -41,6 +41,15 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_ROOT = os.path.dirname(HERE)
 CHARTER = os.path.join(PLUGIN_ROOT, "AUTONOMY-CHARTER.md")
+# Sections only some sessions need (§ 43): delivery and background shipping for a lane or a run,
+# the economy/fast trade for a run that is active. An ordinary session is not charged for them.
+CHARTER_LANE = os.path.join(PLUGIN_ROOT, "AUTONOMY-CHARTER-LANE.md")
+CHARTER_RUN = os.path.join(PLUGIN_ROOT, "AUTONOMY-CHARTER-RUN.md")
+
+# The harness hands the model a SessionStart injection whole up to 10,000 characters (characters,
+# not bytes) and, above that, a preview of about 2,000 characters and a path (§ 43). The margin
+# is for the harness's own framing of the text.
+INJECTION_LIMIT = 9800
 
 POLICY = os.path.join(".efficiency", "policy.md")
 RUN = os.path.join(".efficiency", "run.md")
@@ -257,6 +266,27 @@ def isolation_line(project, plugin_root):
         return ""
 
 
+def is_lane(project, plugin_root):
+    """True in a linked worktree of a git repository: a lane, or a session that moved into one.
+
+    The main checkout and a folder with no git are not lanes. A lane is the session that has to
+    deliver its own work, so it is the one that gets the delivery section (§ 43)."""
+    try:
+        sys.path.insert(0, os.path.join(plugin_root, "hooks"))
+        import lanes
+        return bool(lanes.toplevel(project)) and not lanes.in_main_checkout(project)
+    except Exception:
+        return False
+
+
+def read_text(path):
+    try:
+        with open(path, errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
 def prepare_lane(project, plugin_root):
     """Keep the commit-signing hook current, and set a new lane's worktree up.
 
@@ -366,20 +396,38 @@ def main():
             }}))
         return 0  # not adopted here, or adopted at a version whose files have moved
 
-    try:
-        text = open(CHARTER, errors="replace").read()
-    except OSError:
+    core = read_text(CHARTER)
+    if not core:
         return 0
+
+    # Which sections this session is charged for (§ 43). A lane delivers its own work; a run that
+    # is active trades money for time; every other session gets the core and nothing it will not use.
+    run_path = os.path.join(project, RUN)
+    run_status = (frontmatter_value(run_path, "status") or "").upper() if os.path.exists(run_path) else ""
+    lane = is_lane(project, PLUGIN_ROOT)
+    delivery = read_text(CHARTER_LANE) if (lane or run_status == "ACTIVE") else ""
+    economy = read_text(CHARTER_RUN) if run_status == "ACTIVE" else ""
+    # The core goes first, with the verdict rule at its head. A lane's one sentence about delivering
+    # (hooks/lib/lanerule.py) sits above it, with the language line, so both essentials are inside
+    # the 2 KB preview a too-long injection is cut to; the long sections follow.
+    lane_head = ""
+    if lane:
+        try:
+            sys.path.insert(0, os.path.join(HERE, "lib"))
+            import lanerule
+            lane_head = "# This session is a lane\n\n%s\n\n---\n\n" % lanerule.LANE_RULE
+        except ImportError:
+            pass
 
     # The policy is the project's own file, so a failure to read it must not cost
     # the charter as well — ship what can be shipped.
+    policy_text = ""
     try:
         policy = strip_comments(open(os.path.join(project, POLICY), errors="replace").read())
-        text += ("\n\n---\n\n# This project's efficiency policy\n\n"
-                 "From `.efficiency/policy.md`, with frontmatter comments stripped. These are the "
-                 "project's own declarations: its criticality tiers, its routing table, the only "
-                 "reasons it accepts for stopping, and the defaults that answer questions you would "
-                 "otherwise have to ask.\n\n" + policy)
+        policy_text = ("\n\n---\n\n# This project's efficiency policy\n\n"
+                       "From `.efficiency/policy.md`: its tiers, routing, the only reasons it accepts "
+                       "for stopping, and the defaults that answer questions you would otherwise ask.\n\n"
+                       + policy)
     except OSError:
         pass
 
@@ -396,34 +444,40 @@ def main():
     if os.path.realpath(legacy) != os.path.realpath(shared):
         n, more_items = open_backlog(legacy)
         count, items = count + n, items + more_items
-    if count:
-        shown = "\n".join("  - %s" % i for i in items[:5])
-        more = "\n  …and %d more" % (count - 5) if count > 5 else ""
-        text = ("# ⚠ %d open backlog item(s) in this project\n\n"
+
+    def backlog_block(compact):
+        if not count:
+            return ""
+        if compact:
+            # Over the injection limit: the count and the instruction stay, the list is left to the
+            # status line and to the file (§ 43).
+            shown, more = "", ""
+        else:
+            shown = "\n".join("  - %s" % i for i in items[:5]) + "\n\n"
+            more = "\n  …and %d more" % (count - 5) if count > 5 else ""
+        return ("# ⚠ %d open backlog item(s) in this project\n\n"
                 "From `%s` (shared by every worktree) — work earlier sessions deliberately deferred so it "
                 "could be done with a clear head:\n\n%s%s\n\n"
                 "**Tell the developer this once, in your first reply, in no more than two lines.** "
                 "Do not start on any of it unless they ask: these were set aside on purpose, and "
                 "picking one up uninvited is the scope creep the deferral existed to prevent.\n\n"
-                "---\n\n" % (count, display_path(project, shared), shown, more)) + text
+                "---\n\n" % (count, display_path(project, shared), shown, more))
 
-    # The dialogue language goes above everything, the backlog included. The
-    # harness shows this injection as a 2 KB preview of ~18 KB, and a line below
-    # the cut is a line the model may never read; this one decides the language
-    # of every reply in the session.
-    text = load_language().session_line(project) + isolation_line(project, PLUGIN_ROOT) + text
+    # The dialogue language goes above everything, the backlog included: it decides the language of
+    # every reply in the session.
+    head = (load_language().session_line(project) + isolation_line(project, PLUGIN_ROOT)
+            + lane_head)
 
     # The backlog is also published continuously, under the prompt, by a status
-    # line — because announcing it here once is demonstrably not enough: this
-    # injection is ~18 KB, the harness truncates it to a 2 KB preview, and the
-    # instruction above asks for two lines in one reply. The script is refreshed
+    # line — because announcing it here once is demonstrably not enough. The script is refreshed
     # unconditionally; wiring it into settings stays the developer's call.
     refresh_statusline(project, PLUGIN_ROOT)
     prepare_lane(project, PLUGIN_ROOT)
+    statusline_offer = ""
     if (not statusline_declared(project)
             and (frontmatter_value(os.path.join(project, POLICY), "statusline")
                  or "").lower() != "off"):
-        text += ("\n\n---\n\n# The backlog is not permanently visible here\n\n"
+        statusline_offer = ("\n\n---\n\n# The backlog is not permanently visible here\n\n"
                  "This project has no `statusLine`, so the backlog above is announced once per "
                  "session and then scrolls away. `.efficiency/statusline.py` is already in place "
                  "and prints the open count and the top three items under the prompt, re-rendered "
@@ -445,39 +499,49 @@ def main():
 
     refresh_tools(project, PLUGIN_ROOT)
     tools = available_tools(os.path.join(project, TOOLS))
+    tools_block = ""
     if tools:
-        text += ("\n\n---\n\n# Operational tools already on this machine\n\n"
+        tools_block = ("\n\n---\n\n# Operational tools already on this machine\n\n"
                  "From `.efficiency/tools.md`. **Use these instead of writing a script to do the "
-                 "same thing** — that is what they are listed for, and the saving is large: one "
-                 "command where a reimplementation costs thousands of tokens and gets the edge "
-                 "cases wrong.\n\n" + "\n".join(tools) +
-                 "\n\nA tool not listed here is not installed. If you need one, name it and offer "
-                 "to install it once, rather than working around its absence.\n")
+                 "same thing**; a tool not listed here is not installed.\n\n" + "\n".join(tools) + "\n")
 
-    text += ("\n\n---\n\n# Where this plugin lives\n\n`%s`\n\n"
-             "**You cannot read or execute anything in there** — it is outside the directory this "
-             "session may touch, and that is the platform's rule, not a missing permission. The path "
-             "is here so you can hand the developer a command they can run themselves:\n\n"
-             "- `bash %s/scripts/check-install.sh .` — is this project's install working?\n"
-             "- `python3 %s/hooks/autopilot-stop.py --selftest` — is the autopilot's plumbing sound?\n\n"
-             "Everything you need yourself is inside the project, put there by these hooks.\n"
-             % (PLUGIN_ROOT, PLUGIN_ROOT, PLUGIN_ROOT))
+    where_block = ("\n\n---\n\n# Where this plugin lives\n\n`%s`\n\n"
+             "You cannot read or execute anything in there (outside the directory this session may "
+             "touch); the path is for commands you hand the developer: "
+             "`bash %s/scripts/check-install.sh .` checks this project's install. Everything you "
+             "need yourself is inside the project, put there by these hooks.\n"
+             % (PLUGIN_ROOT, PLUGIN_ROOT))
 
-    run_path = os.path.join(project, RUN)
-    if os.path.exists(run_path):
-        status = (frontmatter_value(run_path, "status") or "").upper()
+    run_block = ""
+    if run_status == "ACTIVE":
         task = frontmatter_value(run_path, "current_task") or "unknown"
-        if status == "ACTIVE":
-            text += ("\n\n## A run is active right now\n\n"
+        run_block = ("\n\n## A run is active right now\n\n"
                      "`.efficiency/run.md` holds an approved run, currently on **%s**. "
                      "The autopilot will refuse to end the turn while tasks remain open and the "
                      "gate is green, so keep working through the list.\n" % task)
-        elif status == "BLOCKED":
-            reason = frontmatter_value(run_path, "blocked_reason") or "no reason recorded"
-            text += ("\n\n## A run is BLOCKED and needs the developer\n\n"
+    elif run_status == "BLOCKED":
+        reason = frontmatter_value(run_path, "blocked_reason") or "no reason recorded"
+        run_block = ("\n\n## A run is BLOCKED and needs the developer\n\n"
                      "`.efficiency/run.md` stopped on its own: %s\n\n"
                      "Do not resume it silently — this is one of the interruptions the charter "
                      "says is genuinely theirs.\n" % reason)
+
+    # Whole up to the harness's limit, a 2 KB preview above it (§ 43): so what does not fit is
+    # shed in a fixed order, cheapest to lose first, never the core, the policy or the run.
+    def assemble(level):
+        # Last resort (5): the long lane and run sections go; a lane keeps its one sentence at the
+        # head and at every prompt, and the refusal of a bare push carries the ship.py command.
+        sections = "" if level >= 5 else "".join("\n\n---\n\n" + t for t in (delivery, economy) if t)
+        return (head + backlog_block(level >= 4) + core + sections + policy_text
+                + ("" if level >= 1 else statusline_offer)
+                + ("" if level >= 2 else tools_block)
+                + ("" if level >= 3 else where_block) + run_block)
+
+    level = 0
+    text = assemble(level)
+    while len(text) > INJECTION_LIMIT and level < 5:
+        level += 1
+        text = assemble(level)
 
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": "SessionStart",

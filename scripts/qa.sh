@@ -534,7 +534,7 @@ if command -v python3 >/dev/null 2>&1; then
 
     BASE=$(git merge-base HEAD main 2>/dev/null || true)
     CHANGED=$( { [ -n "$BASE" ] && git diff --name-only "$BASE"; git status --porcelain | cut -c4-; } 2>/dev/null )
-    TOUCHED=$(printf '%s\n' "$CHANGED" | grep -E '^(AUTONOMY-CHARTER\.md|agents/|skills/|output-styles/|evals/|hooks/(session-start|prompt-reminder|autopilot-pretool|lanes)\.py|templates/efficiency\.md)' | head -3)
+    TOUCHED=$(printf '%s\n' "$CHANGED" | grep -E '^(AUTONOMY-CHARTER(-LANE|-RUN)?\.md|agents/|skills/|output-styles/|evals/|hooks/(session-start|prompt-reminder|autopilot-pretool|lanes)\.py|templates/efficiency\.md)' | head -3)
     if [ "${EVALS:-}" = 0 ]; then
         skip "behaviour suite" "EVALS=0"
     elif [ "${EVALS:-}" = 1 ] || [ -n "$TOUCHED" ]; then
