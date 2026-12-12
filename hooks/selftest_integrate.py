@@ -153,10 +153,11 @@ class Repo:
     def frozen(self):
         return os.path.exists(os.path.join(self.dir, ".git", "efficiency", "queue", "frozen.json"))
 
-    def review(self, wt, text="Nothing else to say.\n\n**PASS**", agent="efficiency:reviewer"):
-        """What the platform tells a SubagentStop hook when the reviewer finishes (§ 36)."""
+    def review(self, wt, text="Nothing else to say.\n\n**PASS**", agent="efficiency:reviewer", transcript=""):
+        """What the platform tells a SubagentStop hook when the reviewer finishes (§ 36); a
+        background reviewer's report is in its transcript's last SubagentHandback (§ 40)."""
         payload = {"hook_event_name": "SubagentStop", "agent_type": agent, "cwd": wt,
-                   "session_id": "s", "last_assistant_message": text}
+                   "session_id": "s", "last_assistant_message": text, "agent_transcript_path": transcript}
         return subprocess.run([sys.executable, INTEGRATE, "--hook", "subagent-stop"], cwd=wt,
                               env=self.env, input=json.dumps(payload), capture_output=True, text=True).returncode
 
@@ -352,6 +353,13 @@ def case_freeze_and_thaw():
             time.sleep(0.1)
         check("…and the queue resumes, integrating what waited",
               r.entry("worktree-q").get("status") == "done", json.dumps(r.entry("worktree-q"))[:300])
+        # The runner that integrated q may still hold the lock: z submitted under it
+        # would be taken and integrated before the drop (seen under a loaded gate).
+        lock = os.path.join(r.dir, ".git", "efficiency", "queue", "lock")
+        for _ in range(100):
+            if not os.path.exists(lock):
+                break
+            time.sleep(0.1)
         r.lane("z", {"z.txt": "z\n"})
         r.q("submit", "worktree-z", "--no-run")
         code, out = r.q("drop", "worktree-z")
@@ -475,9 +483,21 @@ def case_critical_integrates_without_a_person():
               code == 0 and r.entry("worktree-k").get("status") == "done"
               and os.path.exists(os.path.join(r.dir, "k.txt")) and "integrated into main" in out, out)
         wc = r.lane("c", {"c.txt": "c\n"})
-        r.review(wc)
+        r.review(wc, text="")
         code, out = r.q("submit", "worktree-c", "--wait")
-        check("so is a reviewed branch touching a path the policy declares critical, with no flag at all",
+        check("a reviewer whose final text is not its report has recorded nothing yet",
+              code != 0 and not r.entry("worktree-c"), out)
+        hb = os.path.join(r.dir, ".git", "agent-hb.jsonl")   # outside the work tree: not dirt
+        with open(hb, "w") as fh:
+            for text in ("**CHANGES REQUESTED**", "Looked again, all fine.\n\n**PASS**"):
+                fh.write(json.dumps({"type": "assistant", "message": {"content": [
+                    {"type": "tool_use", "name": "SubagentHandback", "input": {"message": text}}]}}) + "\n")
+                fh.write(json.dumps({"type": "user", "message": {"content": [
+                    {"type": "tool_result", "content": "Report delivered to your caller."}]}}) + "\n")
+        r.review(wc, text="", transcript=hb)
+        code, out = r.q("submit", "worktree-c", "--wait")
+        check("a background reviewer's PASS, handed back in a tool call, is recorded from its transcript; "
+              "so is a reviewed branch touching a path the policy declares critical, with no flag at all",
               code == 0 and r.entry("worktree-c").get("status") == "done", out)
         check("a hook handed garbage records nothing and does not fail",
               subprocess.run([sys.executable, INTEGRATE, "--hook", "subagent-stop"], cwd=r.dir, env=r.env,

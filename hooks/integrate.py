@@ -279,6 +279,29 @@ def review_proof(d, tip):
     return rec if rec and rec.get("verdict") == "PASS" and rec.get("sha") == tip else None
 
 
+def handback(path):
+    """The report a background subagent handed back. Such an agent ends with a
+    `SubagentHandback` tool call whose `message` is its report, so its final text,
+    `last_assistant_message`, is not the report at all: three reviewer PASSes in a
+    lane were lost that way. Read from the agent's own transcript, its last one."""
+    report = None
+    try:
+        with open(path or "", errors="replace") as fh:
+            for line in fh:
+                if "SubagentHandback" not in line:
+                    continue
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                for c in (row.get("message") or {}).get("content") or []:
+                    if isinstance(c, dict) and c.get("type") == "tool_use" and c.get("name") == "SubagentHandback":
+                        report = (c.get("input") or {}).get("message") or report
+    except OSError:
+        return None
+    return report
+
+
 def hook_subagent_stop(payload):
     """`SubagentStop`: when the reviewer agent finishes, write down its verdict and the
     commit the session was on (G-REVIEWED-PROOF; the payload is § 36).
@@ -290,9 +313,19 @@ def hook_subagent_stop(payload):
     if payload.get("hook_event_name") != "SubagentStop" or payload.get("agent_type") not in REVIEWERS:
         return
     cwd = payload.get("cwd") or ""
-    verdict = verdict_of(payload.get("last_assistant_message"))
     d = qdir(cwd) if cwd and os.path.isdir(cwd) else None
-    if not d or not verdict:
+    if not d:
+        return
+    report = payload.get("last_assistant_message")
+    verdict = verdict_of(report) or verdict_of(handback(payload.get("agent_transcript_path")))
+    # Every firing is logged, verdict or not: whether this hook runs at all for a
+    # given kind of subagent is the platform fact the proof rests on (§ 40).
+    os.makedirs(reviews_dir(d), exist_ok=True)
+    with open(os.path.join(reviews_dir(d), "hook.log"), "a") as fh:
+        fh.write(json.dumps({"at": time.time(), "agent_id": payload.get("agent_id") or "",
+                             "verdict": verdict or "", "from": "message" if verdict_of(report) else
+                             ("handback" if verdict else "none")}) + "\n")
+    if not verdict:
         return
     code, tip = git("rev-parse", "HEAD", cwd=cwd)
     if code != 0:

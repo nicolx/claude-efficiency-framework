@@ -1918,6 +1918,27 @@ Haiku) and on this machine's notifier (`notify`, nothing):
 
 Verified: 2026-12-11 · Claude Code 2.1.345 · `scripts/probes/observer.sh`
 
+## 40. A background reviewer hands its verdict back in a tool call, not in its final text
+
+Read **2026-12-12** from the transcripts of a real lane on **2.1.345**, not from a probe: three
+`efficiency:reviewer` runs of the `observer-land` lane, two of which answered `PASS` for the tip the
+queue was then shown, and the queue recorded none of them.
+
+| Fact | Result |
+|---|---|
+| How a session started the reviewer | `.meta.json` beside the agent's transcript: `"requestShape":"background"`, `"requestNonInteractive":true`. The Agent tool starts subagents in the background here unless told otherwise |
+| How a background subagent delivers its report | a final `SubagentHandback` tool call, `{"message": "<the report>"}`; the transcript's last row is that tool's result, `Report delivered to your caller.` |
+| What § 36's `last_assistant_message` then holds | not the report. § 36 measured a foreground subagent in `claude -p`, where the final text is the report |
+| Whether `SubagentStop` fires at all for a background subagent | **not yet known**. `integrate.py --hook subagent-stop` now appends one line to `queue/reviews/hook.log` per firing, with where the verdict came from, so the next real review settles it |
+
+So the hook reads the verdict from `last_assistant_message` and, failing that, from the last
+`SubagentHandback` in `agent_transcript_path`. One PASS was recorded by hand for `3bef0e1`, on the
+developer's authorisation in chat after reading the handback; the record says so in its `note`.
+
+Read from session 77308ee7, agents a18f5d83f3d884715, abd06536ddbca331c and ae4b81ed32cd8d2f9.
+
+Verified: 2026-12-12 · Claude Code 2.1.345 · manual
+
 ## Re-running these measurements
 
 Every numbered section ends with a `Verified:` line — date, Claude Code version, and the probe that

@@ -15,6 +15,17 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.37.0] — 2026-12-12
+
+### Fixed — a background reviewer's PASS was never recorded, so no critical work could land
+
+- The Agent tool starts subagents in the background, and a background subagent delivers its report
+  in a final `SubagentHandback` tool call: its `last_assistant_message`, which the `SubagentStop`
+  hook read, is not the report. Every reviewer PASS was lost and the queue refused every critical
+  branch, its own fix included. The hook now falls back to the last `SubagentHandback` in the
+  agent's transcript, and logs each firing to `queue/reviews/hook.log`, since whether it fires for
+  a background subagent at all is still unmeasured (docs/verified-platform-behaviour.md § 40).
+
 ### Added — the observer: the developer sees autonomous work happen (G-OBSERVER)
 
 - **`lanes.py watch`**: a self-refreshing view of every lane, read from their own files: one overall
