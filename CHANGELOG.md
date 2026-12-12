@@ -15,6 +15,14 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+### Fixed — the review proof no longer depends on a transcript being tidy
+
+- `handback()` guards each transcript row: a malformed row is skipped and a later `PASS` still
+  counts, and the `queue/reviews/hook.log` line is written whatever the transcript held. The last
+  handback is the report even when empty, so an earlier verdict does not stand in for a later silence.
+- The refusal at `submit` now says that a session started before the plugin update still runs the
+  old hook, that a fresh session fixes it, and that nobody has to write the proof by hand.
+
 ## [0.37.0] — 2026-12-12
 
 ### Fixed — a background reviewer's PASS was never recorded, so no critical work could land

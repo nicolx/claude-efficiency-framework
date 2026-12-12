@@ -499,6 +499,39 @@ def case_critical_integrates_without_a_person():
         check("a background reviewer's PASS, handed back in a tool call, is recorded from its transcript; "
               "so is a reviewed branch touching a path the policy declares critical, with no flag at all",
               code == 0 and r.entry("worktree-c").get("status") == "done", out)
+        # T1: a malformed row does not drop a later PASS; an empty last handback is not rescued by an earlier one.
+        we = r.lane("e", {"e.txt": "e\n"}, lane_record={"tier": "critical"})
+        ok = {"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": "SubagentHandback", "input": {"message": "**PASS**"}}]}}
+        hb2 = os.path.join(r.dir, ".git", "agent-hb2.jsonl")
+        with open(hb2, "w") as fh:
+            fh.write('{"SubagentHandback": [1, 2\n')
+            fh.write(json.dumps({"message": "SubagentHandback"}) + "\n")
+            fh.write(json.dumps({"message": {"content": [{"type": "tool_use", "name": "SubagentHandback",
+                                                          "input": "oops"}]}}) + "\n")
+            fh.write(json.dumps(["SubagentHandback"]) + "\n")
+            fh.write(json.dumps(ok) + "\n")
+        r.review(we, text="", transcript=hb2)
+        code, out = r.q("submit", "worktree-e", "--wait")
+        check("a malformed transcript row does not drop a later PASS",
+              code == 0 and r.entry("worktree-e").get("status") == "done", out)
+        rl = os.path.join(r.dir, ".git", "efficiency", "queue", "reviews", "hook.log")
+        check("…and the hook.log line is written for it", os.path.exists(rl) and "handback" in open(rl).read())
+        wf = r.lane("f", {"f.txt": "f\n"}, lane_record={"tier": "critical"})
+        hb3 = os.path.join(r.dir, ".git", "agent-hb3.jsonl")
+        with open(hb3, "w") as fh:
+            for text in ("**PASS**", ""):
+                fh.write(json.dumps({"type": "assistant", "message": {"content": [
+                    {"type": "tool_use", "name": "SubagentHandback", "input": {"message": text}}]}}) + "\n")
+        r.review(wf, text="", transcript=hb3)
+        code, out = r.q("submit", "worktree-f", "--wait")
+        check("an empty last handback does not let an earlier PASS stand",
+              code != 0 and not r.entry("worktree-f"), out)
+        check("…and the refusal says a session started before the plugin update is the cause, and a fresh one fixes it",
+              "before the plugin was updated" in out and "fresh session" in out, out)
+        os.remove(os.path.join(r.dir, ".git", "efficiency", "lanes", "f.json"))
+        r.git("worktree", "remove", "--force", wf)
+        r.git("branch", "-D", "worktree-f")
         check("a hook handed garbage records nothing and does not fail",
               subprocess.run([sys.executable, INTEGRATE, "--hook", "subagent-stop"], cwd=r.dir, env=r.env,
                              input="not json", capture_output=True, text=True).returncode == 0)

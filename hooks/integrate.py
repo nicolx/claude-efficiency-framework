@@ -236,7 +236,10 @@ def cmd_submit(cwd, args):
                         "is recorded for its current tip %s%s. Delegate to the efficiency:reviewer "
                         "agent, from this branch's worktree, with `git diff %s...%s` and the task's "
                         "acceptance criteria; fix what it asks for and commit (a new commit needs a "
-                        "new review); on PASS submit again. Nobody else needs to approve it."
+                        "new review); on PASS submit again. Nobody else needs to approve it. If the "
+                        "reviewer did answer PASS and nothing was recorded, this session started "
+                        "before the plugin was updated and still runs the old hook: a fresh session "
+                        "fixes it, and nobody has to write the proof by hand."
                         % (branch, tip[:8], " (--reviewed does not stand in for it)"
                            if "--reviewed" in args else "", e["base"], branch))
     e["status"] = "queued"
@@ -283,7 +286,11 @@ def handback(path):
     """The report a background subagent handed back. Such an agent ends with a
     `SubagentHandback` tool call whose `message` is its report, so its final text,
     `last_assistant_message`, is not the report at all: three reviewer PASSes in a
-    lane were lost that way. Read from the agent's own transcript, its last one."""
+    lane were lost that way. Read from the agent's own transcript, its last one.
+
+    Each row is guarded on its own: a row of an unexpected shape is skipped and a
+    later PASS still counts. The last handback is the report even when it is empty,
+    so an earlier verdict does not stand in for a later silence."""
     report = None
     try:
         with open(path or "", errors="replace") as fh:
@@ -292,11 +299,12 @@ def handback(path):
                     continue
                 try:
                     row = json.loads(line)
-                except ValueError:
+                    for c in (row["message"]["content"]):
+                        if c["type"] == "tool_use" and c["name"] == "SubagentHandback":
+                            msg = c["input"]["message"]
+                            report = msg if isinstance(msg, str) else ""
+                except (ValueError, LookupError, TypeError, AttributeError):
                     continue
-                for c in (row.get("message") or {}).get("content") or []:
-                    if isinstance(c, dict) and c.get("type") == "tool_use" and c.get("name") == "SubagentHandback":
-                        report = (c.get("input") or {}).get("message") or report
     except OSError:
         return None
     return report
@@ -317,7 +325,11 @@ def hook_subagent_stop(payload):
     if not d:
         return
     report = payload.get("last_assistant_message")
-    verdict = verdict_of(report) or verdict_of(handback(payload.get("agent_transcript_path")))
+    try:
+        hb = handback(payload.get("agent_transcript_path"))
+    except Exception:   # never fatal: the log line below must still be written
+        hb = None
+    verdict = verdict_of(report) or verdict_of(hb)
     # Every firing is logged, verdict or not: whether this hook runs at all for a
     # given kind of subagent is the platform fact the proof rests on (§ 40).
     os.makedirs(reviews_dir(d), exist_ok=True)
