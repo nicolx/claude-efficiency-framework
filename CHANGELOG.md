@@ -15,6 +15,8 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.38.0] — 2026-12-12
+
 ### Added — a tracked backlog moves into the shared one by itself (G-BACKLOG-MIGRATE)
 
 - `hooks/lib/backlog_migrate.py`: `SessionStart` merges the entries of a tracked
