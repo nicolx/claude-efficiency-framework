@@ -602,6 +602,13 @@ def cmd_close(cwd, args):
     if wt and os.path.isdir(wt):
         git("worktree", "remove", "-f", "-f", wt, cwd=cwd)
     git("branch", "-d" if merged else "-D", r["branch"], cwd=cwd)
+    if wt:
+        try:
+            sys.path.insert(0, HERE)
+            import ship
+            ship.close_dir(cwd, wt, "lane %s %s" % (r["name"], "closed" if merged else "abandoned"))
+        except Exception:
+            pass   # a red line left behind is not worth failing the close for
     r.update(status="closed" if merged else "abandoned", closed=time.time(), tip=tip,
              handoff=handoff[:4000])
     path = r.pop("_path", None) or os.path.join(registry_dir(cwd), r["name"] + ".json")

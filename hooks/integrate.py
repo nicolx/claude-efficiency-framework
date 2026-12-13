@@ -656,6 +656,7 @@ def prune(project, d):
                 continue
             if git("worktree", "remove", wt, cwd=project)[0] == 0:
                 git("branch", "-d", br, cwd=project)
+                ship.close_dir(project, wt, "worktree removed: %s landed in %s" % (br, base))
                 removed.append(br)
     return removed
 

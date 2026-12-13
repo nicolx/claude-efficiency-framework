@@ -15,6 +15,24 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.42.1] — 2026-12-13
+
+### Fixed — a failed background job outlived the worktree it ran in
+
+- `hooks/ship.py`: a failure closed only when a later job with the same label succeeded in the same
+  directory, and a removed worktree never has one. In a project whose `worktree_setup` failed in
+  three worktrees, all three already integrated and gone, the status line kept
+  `🔴 failed in background: worktree setup (…)` for good, about work that had landed. New
+  `close_dir(project, cwd, why)` dismisses the open failures of a directory and records why.
+- `hooks/integrate.py` (the prune sweep, which removes a worktree only once its branch is in the
+  base) and `hooks/lanes.py` (`close`) call it when they remove a worktree. A directory that merely
+  vanished is deliberately not closed: a worktree deleted by hand may still hold the commits its
+  failed push left.
+- `hooks/statusline.py`: the red line ends with `→ ask Claude`, because it said what failed and
+  nothing about what to do; the next session is told the details and can re-run or dismiss it.
+- Cases in `hooks/selftest_integrate.py` and `hooks/selftest_lanes.py` show the close firing, and a
+  failure in a worktree that stays still open.
+
 ### Added — when it is 1.0
 
 - `GOALS.md` gains "When it is 1.0": six observable conditions (the consumer contract unchanged for

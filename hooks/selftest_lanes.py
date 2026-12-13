@@ -198,8 +198,15 @@ def case_close():
     check("close refuses a lane whose branch is not merged into its base",
           code != 0 and "not merged" in out and os.path.isdir(wt), out)
     r.git("merge", "-q", "--ff-only", "worktree-alpha")
+    jobs = os.path.join(r.dir, ".git", "efficiency", "jobs")
+    os.makedirs(jobs, exist_ok=True)
+    with open(os.path.join(jobs, "setup.json"), "w") as fh:
+        json.dump({"id": "setup", "label": "worktree setup", "cwd": wt, "status": "failed",
+                   "exit": 1, "started": time.time()}, fh)
     code, out = r.lanes("close", "alpha")
     rec = r.record("alpha")
+    check("close of a lane closes the failed background jobs of its worktree",
+          "lane alpha closed" == json.load(open(os.path.join(jobs, "setup.json"))).get("dismissed"))
     check("close of a merged lane removes the worktree even when rm left it behind (§ 27)",
           code == 0 and not os.path.isdir(wt)
           and r.git("rev-parse", "-q", "--verify", "worktree-alpha").returncode != 0, out)

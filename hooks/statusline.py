@@ -304,7 +304,7 @@ def shipping_line(project, cols, warn, dim, off):
         names = ", ".join(sorted({"%s (%s)" % (r.get("label"), r.get("branch") or "?")
                                   for r in failed}))
         more = " · ⏳ %d running" % len(running) if running else ""
-        return "%s%s%s" % (warn, fit("🔴 failed in background: %s%s" % (names, more), cols), off)
+        return "%s%s%s" % (warn, fit("🔴 failed in background: %s → ask Claude%s" % (names, more), cols), off)
     if running:
         names = ", ".join(r.get("label") or "job" for r in running)
         return "%s%s%s" % (dim, fit("⏳ in background: %s" % names, cols), off)

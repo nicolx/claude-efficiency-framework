@@ -858,6 +858,13 @@ def case_prune_landed_worktrees():
         dirty = r.lane("dirty", {"dirty.txt": "d\n"})
         unmerged = r.lane("unmerged", {"unmerged.txt": "u\n"})
         openlane = r.lane("openlane", {"openlane.txt": "x\n"}, lane_record={})
+        # A setup that failed in two of them: only the one whose worktree goes is closed.
+        jobs = os.path.join(r.dir, ".git", "efficiency", "jobs")
+        os.makedirs(jobs, exist_ok=True)
+        for n, wt in (("landed", landed), ("unmerged", unmerged)):
+            with open(os.path.join(jobs, "setup-%s.json" % n), "w") as fh:
+                json.dump({"id": "setup-" + n, "label": "worktree setup", "cwd": wt,
+                           "status": "failed", "exit": 1, "started": time.time()}, fh)
         sitter = subprocess.Popen(["sleep", "60"], cwd=occupied_wt)
         try:
             for n in ("landed", "occupied"):
@@ -876,6 +883,11 @@ def case_prune_landed_worktrees():
             # removed what it may; `prune` is the same sweep, asked for.
             code, out = r.q("prune")
             check("prune reports and succeeds", code == 0 and out.startswith("pruned"), out)
+            job = lambda n: json.load(open(os.path.join(jobs, "setup-%s.json" % n)))
+            check("removing a landed worktree closes its failed background jobs, saying why",
+                  "landed in main" in str(job("landed").get("dismissed")), job("landed"))
+            check("…while a failure in a worktree that stays is still open",
+                  not job("unmerged").get("dismissed"), job("unmerged"))
             check("a landed worktree nobody is in is removed, with its branch",
                   not os.path.isdir(landed) and not r.git("branch", "--list", "worktree-landed"), out)
             check("a worktree with a process in it is kept", os.path.isdir(occupied_wt)

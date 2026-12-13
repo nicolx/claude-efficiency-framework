@@ -248,6 +248,24 @@ def open_failures(records):
     return out
 
 
+def close_dir(project, cwd, why):
+    """Dismiss the open failures of a directory that is being removed. Returns how many.
+
+    A failure is otherwise closed only by a later success in the same directory,
+    and a removed worktree never has one: its red line would stay on the status
+    line for good. So whoever removes a worktree on evidence that its work is
+    settled — landed, or a lane deliberately closed — calls this, and the record
+    keeps why it was closed. A directory that merely vanished is not closed here:
+    a worktree deleted by hand may still hold the commits its failed push left."""
+    target = os.path.realpath(cwd or "")
+    n = 0
+    for r in open_failures(jobs(project)):
+        if r.get("cwd") and os.path.realpath(r["cwd"]) == target:
+            if update(r["_path"], dismissed=why) is not None:
+                n += 1
+    return n
+
+
 def open_todos(records):
     """`after:` steps handed to the model and not yet done.
 
