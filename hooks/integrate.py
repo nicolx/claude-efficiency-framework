@@ -947,9 +947,17 @@ def cmd_prune(cwd, args):
     if not d:
         return fail("not inside a git repository")
     os.makedirs(d, exist_ok=True)
-    ok, _ = acquire(d, entry="prune")
-    if not ok:
-        return fail("an integration is running; prune after it")
+    # A runner holds the lock a little past the entry `--wait` reports settled (its after:
+    # steps, the next entry's sweep), so a prune asked for right after one is given that
+    # long, bounded, before it says the queue is busy (G-SELFTEST-INTEGRATE-FLAKES).
+    deadline = time.time() + PRUNE_WAIT
+    while True:
+        ok, _ = acquire(d, entry="prune")
+        if ok:
+            break
+        if time.time() >= deadline:
+            return fail("an integration is running; prune after it")
+        time.sleep(0.5)
     try:
         gone = prune(project, d)
     finally:

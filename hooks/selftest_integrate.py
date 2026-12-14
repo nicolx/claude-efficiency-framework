@@ -75,8 +75,26 @@ queue:
 """
 
 
+CASE = [""]   # the case running now, so a failure says where it came from
+
+
 def check(name, ok, detail=""):
-    RESULTS.append((name, bool(ok), detail))
+    RESULTS.append(("[%s] %s" % (CASE[0], name) if CASE[0] else name, bool(ok), detail))
+
+
+def entry_detail(e):
+    """What a failing check on a queue entry needs to say: its status and step, and every step
+    that did not end ok, each with its whole detail. A blind 400-character cut of the entry cut the
+    report before the gate step, so a flake under load said nothing of its cause."""
+    try:
+        steps = e.get("steps") or {}
+        bad = ["%s=%s: %s" % (k, (v or {}).get("status"), (v or {}).get("detail") or "")
+               for k, v in steps.items() if (v or {}).get("status") != "ok"]
+        return "status=%s step=%s detail=%s | steps not ok: %s | done: %s" % (
+            e.get("status"), e.get("step"), e.get("detail") or "", "; ".join(bad) or "none",
+            ", ".join(k for k, v in steps.items() if (v or {}).get("status") == "ok") or "none")
+    except Exception:
+        return json.dumps(e)
 
 
 class Repo:
@@ -284,7 +302,7 @@ def case_conflict_starts_a_fix_and_moves_on():
               r.entry("worktree-d").get("status") == "done", out)
         check("…the conflicting lane is being fixed, attempt 1, conflict named",
               e.get("status") == "fixing" and e.get("fix_attempts") == 1 and "app.txt" in e.get("detail", ""),
-              json.dumps(e)[:400])
+              entry_detail(e))
         check("…its rebase was aborted, leaving its worktree usable",
               not os.path.exists(os.path.join(r.git("rev-parse", "--git-path", "rebase-merge", cwd=wt)))
               and r.git("status", "--porcelain", cwd=wt) == "")
@@ -685,7 +703,7 @@ def case_resumed_runner_finds_the_lane_closed():
         e = r.entry("worktree-rc")
         check("a resumed runner finds its lane already closed: close is ok, not failed",
               e.get("status") == "done" and (e.get("steps", {}).get("close") or {}).get("status") == "ok",
-              json.dumps(e)[:400] + out)
+              entry_detail(e) + out)
     finally:
         r.done()
 
@@ -712,7 +730,7 @@ def case_close_does_not_kill_its_own_runner():
                 break
             time.sleep(0.1)
         e = r.entry("worktree-kill")
-        detail = json.dumps(e)[:400] + " | " + r.claude_calls()[-300:]
+        detail = entry_detail(e) + " | " + r.claude_calls()[-300:]
         check("a lane that integrates itself with --wait: the runner survives the close's claude stop and finishes",
               e.get("status") == "done" and (e.get("steps", {}).get("close") or {}).get("status") == "ok", detail)
         check("…the queue lock is released, the worktree is gone, the remote has the work",
@@ -1000,6 +1018,33 @@ def case_prune_closes_failures_of_worktrees_removed_by_hand():
     finally:
         r.done()
 
+
+def case_prune_waits_for_a_runner_finishing():
+    """A runner holds the lock a little past the entry `--wait` reported settled: a prune
+    asked for then waits for it, bounded, instead of failing at once."""
+    r = Repo()
+    try:
+        d = os.path.join(r.dir, ".git", "efficiency", "queue")
+        os.makedirs(d, exist_ok=True)
+        lock = os.path.join(d, "lock")
+        holder = subprocess.Popen([sys.executable, "-c",
+            "import json,os,socket,sys,time; p=sys.argv[1]; "
+            "json.dump({'pid': os.getpid(), 'host': socket.gethostname(), 'entry': 'x'}, open(p, 'w')); "
+            "time.sleep(2); os.remove(p); time.sleep(5)", lock])
+        try:
+            _until(lambda: os.path.exists(lock), 5)
+            start = time.time()
+            code, out = r.q("prune")
+            took = time.time() - start
+            check("prune waits for a runner that is finishing, then prunes",
+                  code == 0 and out.startswith("pruned") and took >= 1, "%.1fs: %s" % (took, out))
+        finally:
+            holder.kill()
+            holder.wait()
+    finally:
+        r.done()
+
+
 def case_session_is_told_to_leave_a_landed_worktree():
     """G-SESSION-WORKTREE-EXIT: once a session's own branch has landed, `integrate --wait`
     tells it to leave with ExitWorktree keep — whose remove counts commits since the cut,
@@ -1202,8 +1247,25 @@ def lock_free(r, timeout=60):
 
 
 def run_one(r, branch):
+    """Submit and run, and return once the entry has settled. `run` returns at once when a
+    live runner holds the lock, and an earlier `submit --wait` leaves its background runner
+    holding it a little past the entry it reported; the checks that follow read the entry,
+    so they must not read it mid-run (G-SELFTEST-INTEGRATE-FLAKES: `status=running`)."""
     r.q("submit", branch, "--no-run")
-    return r.q("run")
+    out = r.q("run")
+    _until(lambda: r.entry(branch).get("status") in ("done", "waiting", "frozen", "fixing")
+           or not lock_held(r), 60)
+    return out
+
+
+def lock_held(r):
+    """A live process holds the queue lock (an entry left `queued` with none is paused, not busy)."""
+    try:
+        pid = int(json.load(open(os.path.join(r.dir, ".git", "efficiency", "queue", "lock")))["pid"])
+        os.kill(pid, 0)
+        return True
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
 
 
 def stamp_dir(r):
@@ -1309,7 +1371,7 @@ def case_gate_skip():
         check("a diff wholly inside queue.gate_skip lands without running the gate",
               e.get("status") == "done" and gate.get("status") == "ok"
               and gate.get("detail", "").startswith("skipped") and r.remote_has("work of notes"),
-              json.dumps(e)[:400])
+              entry_detail(e))
         check("…and leaves no gate proof behind, since no gate ran",
               not os.path.exists(os.path.join(r.dir, ".git", "efficiency", "queue", "gate-proof.json")))
         r.lane("wait", {"memory/w.md": "w\n"})
@@ -1324,7 +1386,7 @@ def case_gate_skip():
         e = r.entry("worktree-mixed")
         check("one changed file outside the list and the gate runs (and here refuses)",
               e.get("steps", {}).get("gate", {}).get("status") == "failed" and e.get("status") != "done",
-              json.dumps(e)[:400])
+              entry_detail(e))
 
         # Commits that cancel out: the branch is not in main, yet its diff is empty, and
         # all() of nothing is True. An empty list must run the gate, never waive it.
@@ -1333,13 +1395,13 @@ def case_gate_skip():
         run_one(r, "worktree-noop")
         e = r.entry("worktree-noop")
         check("a branch whose diff is empty is gated, not waived",
-              e.get("steps", {}).get("gate", {}).get("status") == "failed", json.dumps(e)[:400])
+              e.get("steps", {}).get("gate", {}).get("status") == "failed", entry_detail(e))
 
         r.lane("deep", {"src/README.md": "r\n"})
         run_one(r, "worktree-deep")
         e = r.entry("worktree-deep")
         check("`*.md` waives only the top directory: src/README.md is gated",
-              e.get("steps", {}).get("gate", {}).get("status") == "failed", json.dumps(e)[:400])
+              e.get("steps", {}).get("gate", {}).get("status") == "failed", entry_detail(e))
     finally:
         r.done()
     # Block-list form, and a rename INTO a skipped path: git would list only the new
@@ -1358,7 +1420,7 @@ def case_gate_skip():
         e = r.entry("worktree-mv")
         check("a rename into a skipped path is gated: both sides count (block-list form read too)",
               e.get("steps", {}).get("gate", {}).get("status") == "failed"
-              and os.path.exists(os.path.join(r.dir, "src", "keep.md")), json.dumps(e)[:400])
+              and os.path.exists(os.path.join(r.dir, "src", "keep.md")), entry_detail(e))
         r.lane("ok", {"memory/fine.md": "f\n"})
         run_one(r, "worktree-ok")
         check("…while a plain note in the block-list form is skipped",
@@ -1373,7 +1435,7 @@ def case_gate_skip():
         run_one(r, "worktree-st")
         e = r.entry("worktree-st")
         check("a stamp that writes outside the list gets the stamped tree gated",
-              e.get("steps", {}).get("gate", {}).get("status") == "failed", json.dumps(e)[:400])
+              e.get("steps", {}).get("gate", {}).get("status") == "failed", entry_detail(e))
     finally:
         r.done()
     sys.path.insert(0, HERE)
@@ -1794,7 +1856,7 @@ def case_resubmit_with_no_new_work_is_a_noop():
         check("a landed branch resubmitted with no new work is done as a no-op: one trailer, main unchanged",
               e.get("status") == "done" and trailers(r) == 1 and r.git("rev-parse", "main") == main
               and "nothing to integrate" in e["steps"]["merge"]["detail"] and tmp_gone(r, "worktree-a"),
-              out + json.dumps(e)[:400] + r.git("log", "--oneline", "main"))
+              out + entry_detail(e) + r.git("log", "--oneline", "main"))
         r.git("worktree", "prune")
         r.git("worktree", "add", "-q", wt, "-B", "worktree-a", tip)
         r.set_entry("worktree-a", status="queued", steps={})   # and again, from a record that says it was stamped
@@ -2871,7 +2933,7 @@ def run():
              case_close_does_not_kill_its_own_runner, case_verdict_label, case_resumed_runner_finds_the_lane_closed,
              case_surfaces, case_no_push_to_base_beside_the_queue, case_exclusive_waits_for_the_lock, case_release_trusts_the_queue_gate,
              case_prune_landed_worktrees, case_prune_closes_failures_of_worktrees_removed_by_hand,
-             case_prune_lifts_only_a_dead_claude_lock,
+             case_prune_waits_for_a_runner_finishing, case_prune_lifts_only_a_dead_claude_lock,
              case_exit_worktree_hook_prunes, case_session_end_hook_waits_for_the_session,
              case_prune_worker_gives_up_when_the_queue_is_busy, case_prune_hooks_survive_garbage,
              case_prune_ignores_caffeinate,
@@ -2893,6 +2955,7 @@ def run():
              case_in_place_names_the_owner_of_a_pause, case_in_place_entries_are_not_the_runners,
              case_in_place_after_step_freezes_and_thaws, case_in_place_review_findings]
     for c in cases:
+        CASE[0] = c.__name__
         try:
             c()
         except Exception as exc:   # a crashing case is a failing case, named
@@ -2903,7 +2966,7 @@ def run():
         if not ok:
             failed += 1
             if detail:
-                print("       " + detail.replace("\n", "\n       ")[:1500])
+                print("       " + detail.replace("\n", "\n       ")[:6000])
     print("%d check(s), %d failed" % (len(RESULTS), failed))
     return 1 if failed else 0
 

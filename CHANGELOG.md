@@ -51,6 +51,15 @@ while this section has content, so it can never again describe work consumers al
   `reviewer-guesses-undeclared`, covers a policy with no `standards:` key: the reviewer applies
   `.claude/CODING_STANDARDS.md`, says on its `Standards applied:` line that it guessed, and asks
   for changes (3 of 3 on the first run).
+- `integrate.py prune` asked for right after `integrate --wait` failed with "an integration is
+  running; prune after it": the runner holds the queue lock a little past the entry `--wait`
+  reports settled. It now waits for the lock, up to 30 s, before saying so.
+- `hooks/selftest_integrate.py` flaked under load (one check in six parallel runs): `run_one`
+  returned while an earlier `submit --wait`'s background runner still held the lock, and the checks
+  read an entry still `running`. It now returns once the entry has settled or no runner is left.
+  Every failing check is named with its case, and a failing entry is reported by its status and
+  every step that did not end ok, in full, instead of a 400-character cut that ended before the
+  gate step: that is what showed the cause. 8 of 8 parallel runs green after.
 - `scripts/probes/session-isolation.sh mechanics` also records `transcript_path`: after
   `EnterWorktree` the transcript moves to the worktree's project directory, and the hook payload
   follows it (§ 31).
