@@ -1903,6 +1903,60 @@ def case_orphan_stamp_checkout_is_swept():
         r.done()
 
 
+def case_stamp_is_redone_across_a_remote_move():
+    """G-STAMP-REMOTE-MOVED: the push after a stamped merge lost to a remote that moved. The
+    stamp commit is not rebased onto the remote: the integration is redone there, stamped
+    afresh and gated, once and counted; or, when it cannot be, the queue stays frozen and
+    the base is left as it was."""
+    r = stamp_repo(stamp="echo x >> STAMPED && wc -l < STAMPED")
+    try:
+        hook = reject_pushes(r)
+        r.lane("s", {"s.txt": "s\n"})
+        r.q("submit", "worktree-s")
+        _until(r.frozen, 30)
+        first = r.entry("worktree-s").get("stamp_commit")
+        check("setup: a stamped merge whose push is rejected freezes at push",
+              r.frozen() and r.freeze_record().get("step") == "push" and bool(first),
+              json.dumps(r.freeze_record())[:300])
+        os.remove(hook)
+        remote_moves_ahead(r, "one", {"theirs.txt": "t\n", "STAMPED": "x\n"})
+        code, out = r.q("thaw", "--retry", "--wait")
+        e = r.entry("worktree-s")
+        check("thaw --retry redoes the stamped integration on the moved remote and lands it",
+              code == 0 and e.get("status") == "done" and r.remote_has("work of s")
+              and r.remote_has("someone else: one"), out + entry_detail(e))
+        check("…with a new stamp commit, not the old one rebased, and exactly one stamp on main",
+              e.get("stamp_commit") and e.get("stamp_commit") != first and trailers(r) == 1
+              and first not in r.git("log", "--format=%H", "main"), r.git("log", "--oneline", "main"))
+        check("…computed from the new base: the stamp saw the remote's file",
+              open(os.path.join(r.dir, "STAMPED")).read().count("x") == 2,
+              open(os.path.join(r.dir, "STAMPED")).read())
+        check("…counted on the entry", e.get("diverge_fixes") == 1, entry_detail(e))
+    finally:
+        r.done()
+    # The lane moved after it was stamped: what it gained was never submitted. Frozen, base kept.
+    r = stamp_repo()
+    try:
+        hook = reject_pushes(r)
+        wt = r.lane("m", {"m.txt": "m\n"})
+        r.q("submit", "worktree-m")
+        _until(r.frozen, 30)
+        os.remove(hook)
+        before = r.git("rev-parse", "main")
+        remote_moves_ahead(r, "two", {"theirs.txt": "t\n"})
+        r.write("later.txt", "later\n", cwd=wt)
+        r.git("add", "-A", cwd=wt)
+        r.git("commit", "-q", "-m", "later work", cwd=wt)
+        code, out = r.q("thaw", "--retry", "--wait")
+        detail = r.freeze_record().get("detail") or ""
+        check("a lane that moved after its stamp is not redone: frozen at fetch, saying why, base kept",
+              code != 0 and r.frozen() and r.freeze_record().get("step") == "fetch"
+              and "never rebased across a remote move" in detail and "has moved since" in detail
+              and r.git("rev-parse", "main") == before, out + detail)
+    finally:
+        r.done()
+
+
 def case_resubmit_with_no_new_work_is_a_noop():
     r = stamp_repo()
     try:
@@ -3024,7 +3078,8 @@ def run():
              case_in_place_names_the_owner_of_a_pause, case_in_place_entries_are_not_the_runners,
              case_in_place_after_step_freezes_and_thaws, case_in_place_review_findings,
              case_unstamped_lane_commit_during_gate_not_merged,
-             case_orphan_stamp_checkout_is_swept]
+             case_orphan_stamp_checkout_is_swept,
+             case_stamp_is_redone_across_a_remote_move]
     for c in cases:
         CASE[0] = c.__name__
         try:

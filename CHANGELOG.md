@@ -74,6 +74,15 @@ while this section has content, so it can never again describe work consumers al
   gone (G-STAMP-ORPHAN-AFTER-DROP). Every run now sweeps, under the lock, the project's stamp
   directory and the stamp worktrees git has registered, and removes each one no entry owns,
   registrations whose directory is already gone included.
+- `hooks/integrate.py`: when the push after a stamped merge lost to a remote that had moved, the
+  recovery rebased the base's unpushed commits onto the remote, the stamp commit included, without
+  stamping again: a version, changelog or section number computed from the old base, possibly
+  clashing with the stamp of whoever pushed first (G-STAMP-REMOTE-MOVED). A stamp commit is now
+  never carried across: `stamp_across_remote_move` puts the base back at the remote and redoes the
+  entry's rebase, stamp, gate and merge there, counted against `fix_retries` with the other
+  recoveries. When it cannot be redone by itself — commits on the base after the stamp, or a lane
+  that moved since it was stamped — the queue stays frozen at fetch, says why, and leaves the base
+  as it was. Latent until a project sets `queue.queue_stamp`.
 - `scripts/probes/session-isolation.sh mechanics` also records `transcript_path`: after
   `EnterWorktree` the transcript moves to the worktree's project directory, and the hook payload
   follows it (§ 31).

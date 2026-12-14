@@ -1010,9 +1010,15 @@ def integrate(project, d, e):
             if code != 0 and "merge" not in done:
                 return freeze(d, e, "fetch", "%s and %s/%s have diverged: %s" % (base, remote, base, out))
             if code != 0:
-                stuck = rebase_onto_remote(project, d, e, remote, base, out)
-                if stuck:
-                    return freeze(d, e, "fetch", stuck)
+                redo = stamp_across_remote_move(project, e, remote, base, branch)
+                if isinstance(redo, str):
+                    return freeze(d, e, "fetch", redo)
+                if redo:
+                    done -= {"rebase", "stamp", "gate", "merge"}
+                else:
+                    stuck = rebase_onto_remote(project, d, e, remote, base, out)
+                    if stuck:
+                        return freeze(d, e, "fetch", stuck)
     mark(e, "fetch", "ok")
 
     stamping = bool(setting(project, "queue_stamp", ""))
@@ -1367,6 +1373,49 @@ def run_gate(d, e, gate, cwd):
         code = -1
         open(log, "a").write(str(exc))
     return code, log
+
+
+def stamp_across_remote_move(project, e, remote, base, branch):
+    """The base holds this entry's stamp commit, the push lost to a remote that moved, and the
+    base must now be rebased onto the remote. A stamp commit is never carried across: its
+    version, changelog and section numbers were computed from the old base, and rebased they
+    would be stale or would clash with the stamp of whoever pushed first (G-STAMP-REMOTE-MOVED).
+
+    None when there is no unpushed stamp of this entry: the ordinary recovery applies. True
+    when the integration is redone instead: the base is put back at the remote, and the
+    entry's rebase, stamp, gate and merge run again on it, so the stamp is computed afresh and
+    gated. Only when nothing else is in the way, and counted against `fix_retries` with the
+    other recoveries (CLAUDE.md rule 3). Otherwise a string: why the queue stays frozen."""
+    sha = e.get("stamp_commit")
+    if not sha or git("merge-base", "--is-ancestor", sha, base, cwd=project)[0] != 0:
+        return None   # not on the base: nothing of this entry's stamp to carry
+    if git("merge-base", "--is-ancestor", sha, "%s/%s" % (remote, base), cwd=project)[0] == 0:
+        return None   # the remote already has it
+    limit = int(setting(project, "fix_retries", "2") or 2)
+    head = git("rev-parse", base, cwd=project)[1]
+    why = ("%s holds the queue's stamp commit %s for %s, which %s/%s does not have, and the remote has "
+           "moved on. A stamp is never rebased across a remote move, because what it wrote was "
+           "computed from the old base. " % (base, sha[:8], branch, remote, base))
+    if e.get("diverge_fixes", 0) >= limit:
+        return why + "Redoing the integration on the remote was tried %d time(s) already." % e.get(
+            "diverge_fixes", 0)
+    if head != sha:
+        return why + ("It cannot be redone by itself: %s has commits after the stamp (%s), "
+                      "which are not the queue's to move." % (base, head[:8]))
+    if git("rev-parse", branch, cwd=project)[1] != e.get("stamp_tip"):
+        return why + ("It cannot be redone by itself: %s has moved since it was stamped, and what "
+                      "it has gained was not part of what was submitted. Submit it again once "
+                      "the base is back at %s/%s." % (branch, remote, base))
+    e["diverge_fixes"] = e.get("diverge_fixes", 0) + 1
+    code, out = git("reset", "--hard", "-q", "%s/%s" % (remote, base), cwd=project)
+    if code != 0:
+        return why + "Putting %s back at %s/%s failed: %s" % (base, remote, base, out)
+    for step in ("rebase", "stamp", "gate", "merge"):
+        e.get("steps", {}).pop(step, None)
+    for key in ("stamp_commit", "stamp_subject", "stamp_tip"):
+        e.pop(key, None)
+    save(e)
+    return True
 
 
 def rebase_onto_remote(project, d, e, remote, base, why):
