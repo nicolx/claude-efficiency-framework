@@ -754,6 +754,21 @@ def case_main_checkout_edits_are_refused():
     check("`git commit` in the worktree is not", deny != "deny")
     deny, _ = pretool(r, "Bash", {"command": "grep -r 'git commit' docs"})
     check("a command that only names `git commit` is not", deny != "deny")
+    deny, _ = pretool(r, "Bash", {"command": "cd %s && git commit -m x" % wt})
+    check("`cd <worktree> && git commit` from the main checkout is judged in the worktree, not refused",
+          deny != "deny")
+    deny, _ = pretool(r, "Bash", {"command": "git -C %s commit -m x" % wt})
+    check("so is `git -C <worktree> commit`", deny != "deny")
+    other = os.path.join(r.root, "other-repo")
+    os.makedirs(other)
+    subprocess.run(["git", "init", "-q", other], capture_output=True)
+    deny, _ = pretool(r, "Bash", {"command": "cd %s && git add -A && git commit -m x" % other})
+    check("a commit in another repository is not this checkout's business", deny != "deny")
+    deny, _ = pretool(r, "Bash", {"command": "git -C %s commit -m x" % r.dir}, cwd=wt)
+    check("`git -C <main checkout> commit` from a worktree is judged in the main checkout, refused",
+          deny == "deny")
+    deny, _ = pretool(r, "Bash", {"command": "cd %s && git commit -m x" % r.dir}, cwd=wt)
+    check("and so is `cd <main checkout> && git commit`", deny == "deny")
     r.done()
 
 

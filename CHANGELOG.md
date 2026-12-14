@@ -41,6 +41,11 @@ while this section has content, so it can never again describe work consumers al
   `sed`, `grep` or `git`; a heredoc fed to `bash` is still read as commands, and so is the quoted
   command `ship.py` and `bash -c` take. Cases in `hooks/selftest_integrate.py`, each red against
   the parser before.
+- `hooks/autopilot-pretool.py` `isolation_refusal` judged a `git commit` by the session's cwd, so
+  `cd <another repository's worktree> && git commit` from a session in the main checkout was
+  refused, and `git -C <main checkout> commit` from a worktree was let through. `commit_dirs` now
+  follows `cd`/`pushd` earlier in the command and git's `-C`, and the refusal applies when a commit
+  runs in this repository's main checkout. A command it cannot parse is judged as before.
 - `scripts/probes/session-isolation.sh mechanics` also records `transcript_path`: after
   `EnterWorktree` the transcript moves to the worktree's project directory, and the hook payload
   follows it (§ 31).

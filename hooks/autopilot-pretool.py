@@ -650,6 +650,49 @@ COMMIT = re.compile(r"(?:^|[;&|(\n])\s*(?:\w+=\S*\s+)*git(?:\s+-[Cc]\s+\S+|\s+--
 IN_PLACE_NEVER = (".efficiency/", ".claude/")
 
 
+def commit_dirs(command, cwd):
+    """The directories the `git commit`s in this command run in: the session's cwd, moved by a
+    `cd` earlier in the command and by git's own `-C`. A session in this checkout that commits in
+    another repository (`cd ../other && git commit`) is not committing here. Anything it cannot
+    parse is judged as before, by the session's cwd."""
+    try:
+        tokens = shell_tokens(command)
+    except ValueError:
+        return [cwd]
+    found, here, head, i = [], cwd, True, 0
+    while i < len(tokens):
+        t = tokens[i]
+        if t and all(ch in SHELL_PUNCT for ch in t):
+            head, i = True, i + 1
+            continue
+        if not head:
+            i += 1
+            continue
+        if "=" in t and not t.startswith("=") and t.split("=", 1)[0].isidentifier():
+            i += 1
+            continue
+        name = os.path.basename(t)
+        if name in PREFIXES:
+            i += 1
+            continue
+        head = False
+        if name in ("cd", "pushd") and i + 1 < len(tokens) and not all(
+                ch in SHELL_PUNCT for ch in tokens[i + 1]):
+            here = os.path.join(here, os.path.expanduser(tokens[i + 1]))
+            i += 2
+            continue
+        if name == "git":
+            at, j = here, i + 1
+            while j < len(tokens) and tokens[j].startswith("-"):
+                if tokens[j] == "-C" and j + 1 < len(tokens):
+                    at = os.path.join(at, os.path.expanduser(tokens[j + 1]))
+                j += 2 if tokens[j] in GIT_OPTS_WITH_VALUE else 1
+            if j < len(tokens) and tokens[j] == "commit":
+                found.append(at)
+        i += 1
+    return found or [cwd]
+
+
 def changed_paths(main):
     """Every path the checkout's uncommitted state touches, both sides of a rename,
     unquoted (`-z`): what a `git commit` there could put into history."""
@@ -747,7 +790,9 @@ def isolation_refusal(payload, project):
     if tool == "Bash":
         if not COMMIT.search((payload.get("tool_input") or {}).get("command") or ""):
             return None
-        if not lanes.in_main_checkout(cwd):
+        # Judged where the commit runs, not where the session is (`cd <elsewhere> && git commit`).
+        if not any(lanes.in_main_checkout(d) and os.path.realpath(lanes.main_checkout(d)) == main
+                   for d in commit_dirs((payload.get("tool_input") or {}).get("command") or "", cwd)):
             return None
         # Every changed file, not only the staged ones: `git add x && git commit`
         # is one command, and the hook sees it before the add has run.
