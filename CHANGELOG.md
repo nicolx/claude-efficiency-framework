@@ -15,6 +15,9 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+- Re-measured the sections due on Claude Code 2.1.347 (`remeasure.py`): all held. `skill-auto-invoke.sh`'s
+  `expect` now tolerates the English autopilot row never firing, as §14 already documented.
+
 ## [0.48.0] — 2026-12-14
 
 ### Added — in-place work: a session in the main checkout delivers its own files, nothing else
