@@ -806,7 +806,7 @@ def case_no_push_to_base_beside_the_queue():
                   "cat > notes.md <<'EOF'\nrun git push origin main by hand\nEOF\ngit push origin main",
                   "cat <<-EOF > x\n\tgit push origin main\n\tEOF\ngit push",
                   "bash <<'EOF'\ngit push origin main\nEOF",
-                  # Heads the parser must see past, and pushes hidden in what runs (review of 0.47.2).
+                  # Heads the parser must see past, and pushes hidden in what runs (review of 0.48.1).
                   "timeout 60 git push origin main", "if true; then git push origin main; fi",
                   "while true; do git push origin main; break; done", "{ git push origin main; }",
                   "! git push origin main", "cat <<'EOF' | bash\ngit push origin main\nEOF",
