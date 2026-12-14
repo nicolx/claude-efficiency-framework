@@ -997,10 +997,13 @@ def case_auto_isolation_lets_a_lone_session_stay():
     check("auto, alone in the checkout: an edit stays there", deny != "deny", out)
     open(app, "w").write("x = 2\n")
     deny, out = pretool(r, "Bash", {"command": "git add app.py && git commit -m x"})
-    check("auto, alone: committing there is not refused", deny != "deny", out)
+    # In place, the session commits with `lanes.py integrate --wait`, which takes only its own
+    # registered files (integrate.deliver_in_place); a bare `git commit` could take anyone's.
+    check("auto, alone: a bare commit there is refused, pointing at the in-place delivery",
+          deny == "deny" and "lanes.py integrate --wait" in out, out)
     deny, out = pretool(r, "Write", {"file_path": os.path.join(r.dir, "core", "k.py")})
-    check("auto, alone, but a critical file: refused towards a worktree",
-          deny == "deny" and "EnterWorktree" in out, out)
+    check("auto, alone, but a critical file: refused towards a worktree, after delivering what is in place",
+          deny == "deny" and "EnterWorktree" in out and "integrate --wait" in out, out)
     deny, out = pretool(r, "Write", {"file_path": os.path.join(r.dir, "ui", "theme.css")})
     check("auto, alone, but a sensitive file: refused", deny == "deny", out)
     for f in (".efficiency/policy.md", ".claude/settings.json"):
@@ -1022,7 +1025,7 @@ def case_auto_isolation_lets_a_lone_session_stay():
     os.makedirs(q, exist_ok=True)
     json.dump({"branch": "x", "status": "queued", "submitted": 1},
               open(os.path.join(q, "entry-x.json"), "w"))
-    deny, out = pretool(r, "Edit", {"file_path": app})
+    deny, out = pretool(r, "Write", {"file_path": os.path.join(r.dir, "queued.py")})
     check("auto, alone, but an entry is queued (the queue merges here): refused", deny == "deny", out)
     os.remove(os.path.join(q, "entry-x.json"))
     env = dict(r.env, EFFICIENCY_SHIP_DIR=os.path.join(r.root, "j"))
@@ -1037,16 +1040,16 @@ def case_auto_isolation_lets_a_lone_session_stay():
     wt = os.path.join(r.dir, ".claude", "worktrees", "feat")
     r.git("worktree", "add", "-q", wt, "-b", "worktree-feat")
     other(wt, os.getppid())
-    deny, out = pretool(r, "Edit", {"file_path": app})
+    deny, out = pretool(r, "Write", {"file_path": os.path.join(r.dir, "wt.py")})
     check("another session in a worktree under the checkout does not count", deny != "deny", out)
     os.makedirs(os.path.join(r.dir, "sub"), exist_ok=True)
     other(os.path.join(r.dir, "sub"), os.getppid())
-    deny, out = pretool(r, "Edit", {"file_path": app})
+    deny, out = pretool(r, "Write", {"file_path": os.path.join(r.dir, "sub.py")})
     check("another live session opened in a subdirectory of the checkout: refused (§ 48)",
           deny == "deny" and "EnterWorktree" in out, out)
     os.remove(os.path.join(sessions, "o.json"))
     r.open_lane("delta")
-    deny, out = pretool(r, "Edit", {"file_path": app})
+    deny, out = pretool(r, "Write", {"file_path": os.path.join(r.dir, "lane.py")})
     check("auto, alone, but a lane is open (the queue merges here): refused", deny == "deny", out)
     r.done()
 

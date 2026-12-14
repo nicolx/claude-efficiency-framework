@@ -41,6 +41,10 @@ while this section has content, so it can never again describe work consumers al
   has no registry. It does nothing while a run is active with open tasks, after
   `queue.fix_retries + 1` attempts, or on exactly the content that failed last time. Measured with
   `scripts/probes/inplace-stop.sh` (§ 49 of `docs/verified-platform-behaviour.md`).
+- With `isolate_sessions: auto` (0.47.0) the PreToolUse decision now calls `in_place_allowed`, so a
+  bare `git commit` in the main checkout is refused with the command that delivers only the session's
+  own files. A session already holding files in place is never told only to use a worktree, which
+  would be cut without them: its refusal says to deliver them first, then move.
 - `lanes.py integrate --wait` in the main checkout delivers the session's in-place work (`-m` names
   the commit) instead of refusing. A queue paused on a dirty checkout names the session whose
   in-place work the dirt is, and the queue runner never takes an in-place entry as a branch.

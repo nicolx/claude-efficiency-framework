@@ -1496,7 +1496,9 @@ def _in_place_verdict(main, session, files, action, registries, dirty):
     for f in files:
         tier = path_tier(main, f)
         if tier:
-            return False, "%s is %s-tier work, which is reviewed on a branch" % (f, tier), ""
+            return False, ("%s is %s-tier work, which is reviewed on a branch: deliver what you have "
+                           "in place first (`python3 .efficiency/lanes.py integrate --wait`), then move "
+                           "into a worktree (EnterWorktree)" % (f, tier)), ""
     if policy_value(main, "queue_stamp"):
         return False, "the queue stamps what lands (queue.queue_stamp), and in-place delivery does not", ""
     holder = queue_lock_holder(main)
@@ -1520,14 +1522,18 @@ def _in_place_verdict(main, session, files, action, registries, dirty):
         branches = [e for e in running + queued if e.get("kind") != "inplace"]
         if not lanes_open and not branches:
             return True, "alone in this checkout", "alone"
+    # A session already holding files here is never told only "use a worktree": one cut now
+    # would not have them. It delivers them first.
+    then = ("; deliver what you have in place first (`python3 .efficiency/lanes.py integrate --wait`), "
+            "then move into a worktree (EnterWorktree) for this" if mine else "")
     if dirty is None:
-        return False, "cannot read this checkout's status", ""
+        return False, "cannot read this checkout's status" + then, ""
     others = [p for p in dirty if p not in mine and p not in files]
     if others:
-        return False, "other changes are in this checkout (%s)" % ", ".join(others[:3]), ""
+        return False, "other changes are in this checkout (%s)%s" % (", ".join(others[:3]), then), ""
     if files and integrate.waived_files(main, files):
         return True, "every file is one the gate does not read (queue.gate_skip)", "gate_skip"
-    return False, "not alone in this checkout, and not every file is in queue.gate_skip", ""
+    return False, "not alone in this checkout, and not every file is in queue.gate_skip" + then, ""
 
 
 def in_place_allowed(main, session, files, action="edit"):
