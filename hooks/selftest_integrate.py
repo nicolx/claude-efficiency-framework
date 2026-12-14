@@ -784,8 +784,20 @@ def case_no_push_to_base_beside_the_queue():
                   "git push --force-with-lease origin +main", "make && git push origin main",
                   "python3 .efficiency/ship.py --label push -- 'git push origin main'"):
             check("while the queue holds its lock, `%s` is denied" % c, denied(c))
-        for c in ("git push origin worktree-a", "git push -u origin feat/x", "git status"):
-            check("while the queue holds its lock, `%s` is not" % c, not denied(c))
+        for c in ("bash -c 'git push origin main'",
+                  "cat > notes.md <<'EOF'\nrun git push origin main by hand\nEOF\ngit push origin main",
+                  "cat <<-EOF > x\n\tgit push origin main\n\tEOF\ngit push",
+                  "bash <<'EOF'\ngit push origin main\nEOF"):
+            check("while the queue holds its lock, `%s` is denied" % c.replace("\n", "⏎"), denied(c))
+        # Words are not a push (backlog: the refusal fired on a CHANGELOG heredoc and a sed bump).
+        for c in ("git push origin worktree-a", "git push -u origin feat/x", "git status",
+                  "cat >> CHANGELOG.md <<'EOF'\n- a session ran git push origin main beside the queue\nEOF",
+                  "sed -i '' 's/0.46.0/0.46.1/' VERSION && cat >> backlog.md <<'EOF'\n- refused: git push origin main\nEOF",
+                  "tee -a notes.md <<EOF\ngit push origin main\nEOF",
+                  "sed -i '' 's/git push origin main/ship.py/' CHANGELOG.md",
+                  "echo 'git push origin main' && git status",
+                  "git tag -a v9 -m 'never git push origin main beside the queue'"):
+            check("while the queue holds its lock, `%s` is not" % c.replace("\n", "⏎"), not denied(c))
         holder.kill()
         holder.wait()
         check("with the lock free, a push to the base is not refused by the queue",

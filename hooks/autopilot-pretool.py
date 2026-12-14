@@ -338,38 +338,94 @@ def auto_allow_reason(payload, project):
 
 
 SEPARATORS = {"&&", "||", ";", "|", "&", "(", ")", "\n"}
+# Commands whose arguments are text, never a command to run: a sed expression, an echo, a
+# commit message that names `git push` does not push (and git's own arguments never hold a
+# nested shell command). Every other command's quoted argument is looked into, since ship.py
+# and integrate.py take theirs as one argument.
+TEXT_COMMANDS = {"echo", "printf", "sed", "grep", "egrep", "fgrep", "rg", "awk", "cat", "tee", "git"}
+HEREDOC = re.compile(r"(?<!<)<<(-?)[ \t]*(['\"]?)([A-Za-z_][\w.-]*)\2")
+
+
+def strip_heredocs(command):
+    """The command with the body of every heredoc fed to a text command removed: what `cat <<EOF`
+    writes is data, so a CHANGELOG entry that names a push is no push.
+    A body whose delimiter never comes runs to the end, as the shell reads it."""
+    out, pending = [], []
+    for line in command.split("\n"):
+        if pending:
+            strip_tabs, delim = pending[0]
+            if (line.lstrip("\t") if strip_tabs else line) == delim:
+                pending.pop(0)
+            continue
+        out.append(line)
+        # Only a body fed to a text command is data. `bash <<EOF` runs its body, so that body
+        # stays and is read as commands.
+        pending = [(m.group(1) == "-", m.group(3)) for m in HEREDOC.finditer(line)
+                   if heredoc_reader(line[:m.start()]) in TEXT_COMMANDS]
+    return "\n".join(out)
+
+
+def heredoc_reader(before):
+    """The command a heredoc on this line is fed to: the first word of the last command before
+    the `<<`, past any VAR=value and prefix such as `env`."""
+    segment = re.split(r"&&|\|\||[;&|()]", before)[-1].split()
+    for word in segment:
+        if "=" in word and word.split("=", 1)[0].isidentifier():
+            continue
+        if os.path.basename(word) in PREFIXES:
+            continue
+        return os.path.basename(word)
+    return ""
 
 
 def pushes_to(command, cwd, base, depth=0):
-    """Does this shell command push to the branch `base`? Looks inside a
-    quoted command too, since ship.py and integrate.py take theirs as one
-    argument. Conservative: when it cannot tell, it says yes."""
+    """Does this shell command push to the branch `base`? Only a `git push` the shell would run
+    counts: at the head of a command, outside a heredoc body. Looks inside a quoted argument too,
+    since ship.py and integrate.py take theirs as one, except an argument of a text command
+    (TEXT_COMMANDS). Conservative: when it cannot tell, it says yes."""
     import shlex
+    command = strip_heredocs(command)
     try:
-        lex = shlex.shlex(command, posix=True, punctuation_chars=";&|()")
+        lex = shlex.shlex(command, posix=True, punctuation_chars=";&|()\n")
+        lex.whitespace = " \t\r"
         lex.whitespace_split = True
         tokens = list(lex)
     except ValueError:
         return "git" in command and "push" in command
+    head, name = True, None
     i = 0
     while i < len(tokens):
         t = tokens[i]
-        if depth < 2 and " " in t and "push" in t and pushes_to(t, cwd, base, depth + 1):
-            return True
-        if os.path.basename(t) == "git":
-            j = i + 1
-            while j < len(tokens) and tokens[j].startswith("-"):
-                j += 2 if tokens[j] in ("-C", "-c") else 1
-            if j < len(tokens) and tokens[j] == "push":
-                args = []
-                k = j + 1
-                while k < len(tokens) and tokens[k] not in SEPARATORS:
-                    args.append(tokens[k])
-                    k += 1
-                if push_targets_base(args, cwd, base):
-                    return True
-                i = k
+        if t and all(ch in ";&|()\n" for ch in t):
+            head, name, i = True, None, i + 1
+            continue
+        if head:
+            if "=" in t and not t.startswith("=") and t.split("=", 1)[0].isidentifier():
+                i += 1   # VAR=value before the command
                 continue
+            if os.path.basename(t) in PREFIXES:
+                i += 1
+                continue
+            head, name = False, os.path.basename(t)
+            if name == "git":
+                j = i + 1
+                while j < len(tokens) and tokens[j].startswith("-"):
+                    j += 2 if tokens[j] in ("-C", "-c") else 1
+                if j < len(tokens) and tokens[j] == "push":
+                    args = []
+                    k = j + 1
+                    while k < len(tokens) and not all(ch in ";&|()\n" for ch in tokens[k]):
+                        args.append(tokens[k])
+                        k += 1
+                    if push_targets_base(args, cwd, base):
+                        return True
+                    i = k
+                    continue
+            i += 1
+            continue
+        if depth < 2 and name not in TEXT_COMMANDS and " " in t and "push" in t \
+                and pushes_to(t, cwd, base, depth + 1):
+            return True
         i += 1
     return False
 

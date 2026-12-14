@@ -33,6 +33,14 @@ while this section has content, so it can never again describe work consumers al
   first gate. The smoke check now runs the hook in an empty throwaway project, which asks the same
   question (does it stand aside with no run in flight) without touching a live one. Proved red
   against a copy of a live run before the fix, green after.
+- `hooks/autopilot-pretool.py` `queue_refusal` (no push to the base beside a running integration)
+  refused commands that push nothing: a `cat <<EOF` writing a changelog or backlog line that names
+  `git push origin main`, a version bump by `sed` chained to one, an `echo` of the words.
+  `pushes_to` now counts only a `git push` at the head of a command the shell runs: the body of a
+  heredoc fed to a text command (`cat`, `tee`, …) is data, and so is the argument of `echo`,
+  `sed`, `grep` or `git`; a heredoc fed to `bash` is still read as commands, and so is the quoted
+  command `ship.py` and `bash -c` take. Cases in `hooks/selftest_integrate.py`, each red against
+  the parser before.
 - `scripts/probes/session-isolation.sh mechanics` also records `transcript_path`: after
   `EnterWorktree` the transcript moves to the worktree's project directory, and the hook payload
   follows it (§ 31).
