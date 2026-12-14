@@ -1007,7 +1007,7 @@ def integrate(project, d, e):
                 e["stamp_commit"] = sha
                 save(e)   # before the merge: a runner that dies after it can then tell it happened
                 mark(e, "stamp", "ok", e.get("stamp_subject") or "")
-                waived = gate_waived(project, base, sha)   # the stamp's own files included
+                waived = gate and gate_waived(project, base, sha)   # the stamp's own files included
                 if waived:
                     gate = ""
                 if gate:
@@ -1057,7 +1057,7 @@ def integrate(project, d, e):
                     drop_stamp_checkout(project, tmp)
         else:
             mark(e, "stamp", "ok", "")
-            waived = gate_waived(project, base, branch)
+            waived = gate and gate_waived(project, base, branch)
             if waived:
                 gate = ""
             if gate:

@@ -1236,6 +1236,15 @@ def case_gate_skip():
               e.get("steps", {}).get("gate", {}).get("status") == "failed" and e.get("status") != "done",
               json.dumps(e)[:400])
 
+        # Commits that cancel out: the branch is not in main, yet its diff is empty, and
+        # all() of nothing is True. An empty list must run the gate, never waive it.
+        wt = r.lane("noop", {"app.txt": "changed\n"})
+        r.git("revert", "--no-edit", "HEAD", cwd=wt)
+        run_one(r, "worktree-noop")
+        e = r.entry("worktree-noop")
+        check("a branch whose diff is empty is gated, not waived",
+              e.get("steps", {}).get("gate", {}).get("status") == "failed", json.dumps(e)[:400])
+
         r.lane("deep", {"src/README.md": "r\n"})
         run_one(r, "worktree-deep")
         e = r.entry("worktree-deep")
