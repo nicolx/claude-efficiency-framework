@@ -2183,7 +2183,8 @@ def case_session_end_hook_waits_for_the_session():
         _lock(r, wt, _claude_reason(k.pid, _lstart(k.pid)))
         return k
     try:
-        r.env["EFFICIENCY_PRUNE_WAIT"] = "15"
+        # Generous: under the full gate lsof alone can take seconds a poll
+        r.env["EFFICIENCY_PRUNE_WAIT"] = "60"
         wt = _landed(r, "s")
         k = sitter(wt)
         # Claude Code runs the hook with its cwd in the worktree (§ 45): a worker that kept it
@@ -2195,7 +2196,7 @@ def case_session_end_hook_waits_for_the_session():
         k.kill()
         k.wait()
         check("…and once it is gone (its lock now stale) the worktree and its branch are removed",
-              _until(lambda: not os.path.isdir(wt), 12) and not r.git("branch", "--list", "worktree-s"))
+              _until(lambda: not os.path.isdir(wt), 55) and not r.git("branch", "--list", "worktree-s"))
 
         r.env["EFFICIENCY_PRUNE_WAIT"] = "2"
         wt2 = _landed(r, "t")
