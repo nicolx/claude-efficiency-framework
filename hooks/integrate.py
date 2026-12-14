@@ -267,7 +267,7 @@ def cmd_submit(cwd, args):
                         "new review; a clean rebase keeps it); on PASS submit again. Nobody else needs to approve it.%s"
                         % (branch, tip[:8], " (--reviewed does not stand in for it)"
                            if "--reviewed" in args else "", e["base"], branch,
-                           review_diagnosis(d, branch, tip)))
+                           review_diagnosis(d, branch, tip, e["base"])))
     e["status"] = "queued"
     e["reviewed"] = proof or False
     ship.write(path, e)
@@ -330,7 +330,7 @@ OLD_HOOK = (" If the reviewer did answer PASS and nothing was recorded, this ses
             "fixes it, and nobody has to write the proof by hand.")
 
 
-def review_diagnosis(d, branch, tip):
+def review_diagnosis(d, branch, tip, base):
     """The last sentence of a missing-review refusal: which cause the hook's own log
     points to. Wording only — it never makes or reads a proof, so a model writing to
     hook.log can change what a refusal says, never whether there is one. Lines from a
@@ -362,14 +362,19 @@ def review_diagnosis(d, branch, tip):
                     "nothing was recorded: run it again and have it end with `Verdict: PASS` alone "
                     "on the last line." % when)
         sha = last.get("sha") or ""
-        said = (ship.read(os.path.join(reviews_dir(d), sha + ".json")) or {}).get("verdict") if sha else None
-        said = said or last["verdict"]
+        rec = (ship.read(os.path.join(reviews_dir(d), sha + ".json")) or {}) if sha else {}
+        said = rec.get("verdict") or last["verdict"]
         if sha != tip:
-            return (" The reviewer's latest verdict (%s, at %s) was given on %s; the tip is now %s "
-                    "and its change differs, so it needs a new review." % (said, when, sha[:8], tip[:8]))
-        if said == "PASS":   # a PASS the proof did not take: it was given against another base
-            return (" The reviewer's PASS on this tip (at %s) was given against another base than "
-                    "the one this branch now integrates onto, so it needs a new review." % when)
+            # Not "the change differs": a later verdict on the same change also withdraws a PASS.
+            return (" The reviewer's latest verdict from this branch (%s, at %s) was given on %s, "
+                    "not on the tip %s, and no PASS covers the tip's change, so it needs a new "
+                    "review." % (said, when, sha[:8], tip[:8]))
+        if said == "PASS" and rec.get("base") and base and rec["base"] != base:
+            return (" The reviewer's PASS on this tip (at %s) was given against %s, and this branch "
+                    "now integrates onto %s, so it needs a new review." % (when, rec["base"], base))
+        if said == "PASS":   # review_proof's other refusal: newest_verdict found a later non-PASS
+            return (" The reviewer's PASS on this tip (at %s) was withdrawn by a later verdict on the "
+                    "same change, given on another commit or branch, so it needs a new review." % when)
         return " The reviewer's latest verdict on this tip (at %s) was %s, which is not a PASS." % (when, said)
     except Exception:
         return OLD_HOOK

@@ -28,7 +28,8 @@ while this section has content, so it can never again describe work consumers al
 - The refusal of a critical branch with no recorded PASS always blamed "a session older than the
   plugin". Every `hook.log` line now records the branch and commit it reviewed, and the refusal
   reads them: the reviewer ran without a readable verdict, it ran on an older tip, it ran from
-  another branch, or (only when no current-format line exists) the session's hook is old. This
+  another branch, its PASS was given against another base or withdrawn by a later verdict on the
+  same change, or (only when no current-format line exists) the session's hook is old. This
   changes the wording only; the proof is still read from the record the hook writes.
 - `agents/reviewer.md`: the last line of the report is the verdict alone, and the agent is told
   that a verdict written anywhere else may not be recorded.

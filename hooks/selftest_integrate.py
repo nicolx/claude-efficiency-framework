@@ -1747,6 +1747,10 @@ def case_review_refusal_says_why():
         code, out = submit_critical(r)
         check("a review run from another branch: the refusal says where to run it",
               code != 0 and "run it from this branch's worktree" in out and "old hook" not in out, out)
+        r.git("checkout", "-q", "--detach", cwd=r.dir)
+        r.review(r.dir)
+        code, out = submit_critical(r)
+        check("…and a review run on a detached HEAD is called that", "recorded on a detached HEAD" in out, out)
     finally:
         r.done()
 
@@ -1825,6 +1829,8 @@ def case_review_refused_when_the_patch_changed():
         code, out = submit_critical(r)
         check("a PASS on its own tip is withdrawn by a later CHANGES REQUESTED on the same patch",
               code != 0 and not r.entry(br), out)
+        check("…and the refusal does not claim the change differs, only that no PASS covers it",
+              "no PASS covers the tip's change" in out and "differs" not in out, out)
     finally:
         r.done()
     # the exact tip's PASS, recorded for another base
@@ -1839,6 +1845,25 @@ def case_review_refused_when_the_patch_changed():
         json.dump(rec, open(path, "w"))
         code, out = submit_critical(r)
         check("a PASS on the exact tip, recorded for another base, does not count", code != 0 and not r.entry(br), out)
+        check("…and the refusal names both bases", "given against main" in out and "onto develop" in out, out)
+    finally:
+        r.done()
+    # the exact tip's PASS, withdrawn by a later verdict on the same patch from another branch
+    r = Repo()
+    try:
+        wt, br = review_lane(r)
+        r.review(wt)
+        t = r.git("rev-parse", br)
+        set_at(r, t, 1000)
+        wt2 = os.path.join(r.root, "wt2")
+        r.git("worktree", "add", "-q", "-b", "copy", wt2, t)
+        r.git("commit", "-q", "--amend", "-m", "same patch, other message", cwd=wt2)
+        r.review(wt2, text="A finding.\n\n**CHANGES REQUESTED**")
+        set_at(r, r.git("rev-parse", "copy"), 2000)
+        code, out = submit_critical(r)
+        check("a PASS on the exact tip withdrawn from another branch: the refusal says withdrawn, not another base",
+              code != 0 and not r.entry(br) and "withdrawn by a later verdict" in out
+              and "given against" not in out, out)
     finally:
         r.done()
     # a record made for another base
