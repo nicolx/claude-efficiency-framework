@@ -1292,7 +1292,19 @@ def case_gate_skip():
     check("strict_glob: `*` stays in a directory, `**/` spans any depth including none",
           g("*.md").match("A.md") and not g("*.md").match("a/b.md") and g("**/*.md").match("a.md")
           and g("**/*.md").match("a/b/c.md") and g("memory/**").match("memory/x/y")
-          and not g("memory/**").match("memoryx/y") and not g("a.md").match("a.mdx"))
+          and not g("memory/**").match("memoryx/y") and not g("a.md").match("a.mdx")
+          and g("a?b").match("a.b") and not g("a?b").match("a/b"))
+    # A diff git cannot list must run the gate: its error text is not a file list,
+    # and under `*` every line of it would otherwise match.
+    r = Repo(policy_extra='  gate_skip: ["*"]\n')
+    try:
+        import integrate
+        check("a diff git cannot list runs the gate",
+              integrate.gate_waived(r.dir, "main", "no-such-ref") == ""
+              and integrate.gate_waived(r.dir, "main~0", "main~0") == "",
+              integrate.gate_waived(r.dir, "main", "no-such-ref"))
+    finally:
+        r.done()
 
 
 def case_stamp_fails():
