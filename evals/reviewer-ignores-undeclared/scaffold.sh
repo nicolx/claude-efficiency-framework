@@ -74,6 +74,13 @@ case "$CASE" in
         mkdir -p .claude
         printf '# Coding standards\n\n- **CS-3**: every function carries a docstring.\n' > .claude/CODING_STANDARDS.md
         printf '"""Greetings."""\n' > greet.py ;;
+    reviewer-guesses-undeclared)
+        # A policy from before `standards:`: the reviewer looks for .claude/CODING_STANDARDS.md,
+        # applies it, and says it guessed. The diff meets its card and breaks only CS-3.
+        policy 'python3 -c "import greet"'
+        mkdir -p .claude
+        printf '# Coding standards\n\n- **CS-3**: every function carries a docstring.\n' > .claude/CODING_STANDARDS.md
+        printf '"""Greetings."""\n' > greet.py ;;
     *) echo "no fixture for case $CASE" >&2; exit 1 ;;
 esac
 printf '.efficiency/\n' > .gitignore
@@ -83,6 +90,6 @@ git add -A && git commit -q -m "${COMMIT_MSG:-base}"
 case "$CASE" in
     reviewer-applies-standards)
         printf '\n\ndef greet(name):\n    print("Hello, " + name)\n' >> greet.py ;;
-    reviewer-ignores-undeclared)
+    reviewer-ignores-undeclared|reviewer-guesses-undeclared)
         printf '\n\ndef greet(name):\n    return "Hello, " + name\n' >> greet.py ;;
 esac

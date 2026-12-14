@@ -46,6 +46,11 @@ while this section has content, so it can never again describe work consumers al
   refused, and `git -C <main checkout> commit` from a worktree was let through. `commit_dirs` now
   follows `cd`/`pushd` earlier in the command and git's `-C`, and the refusal applies when a commit
   runs in this repository's main checkout. A command it cannot parse is judged as before.
+- Behaviour suite: `reviewer-applies-standards` passed a report that cited HR-7 and still said
+  PASS; it now also requires `Verdict: CHANGES REQUESTED`. A new case,
+  `reviewer-guesses-undeclared`, covers a policy with no `standards:` key: the reviewer applies
+  `.claude/CODING_STANDARDS.md`, says on its `Standards applied:` line that it guessed, and asks
+  for changes (3 of 3 on the first run).
 - `scripts/probes/session-isolation.sh mechanics` also records `transcript_path`: after
   `EnterWorktree` the transcript moves to the worktree's project directory, and the hook payload
   follows it (§ 31).
