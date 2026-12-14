@@ -45,6 +45,7 @@ reply).
 | `critical_tier_gate` in `stop_for` | 0.34.0 | keep the line; note in the diff that it now means *a critical task whose review still blocks after one fix*, no longer *a critical task reaching its gate* | Same word, narrower stop: a developer who relied on the old meaning should know it moved |
 | no `after:` step that delivers (`after: []`, or the key absent) and section 1 found how work reaches the place it is used | 0.35.0 | the `after: when: integrate` steps section 1 proposes | Done means landed (charter); a project adopted earlier has no steps, so every integration ends one command short |
 | `signals: off` absent and no `outputStyle` set | after 0.35.0 | section 3 sets the Signals style | Readable at first glance |
+| no `standards:` key | 0.46.0 | the `standards:` section 1 proposes, or `standards: none` | The reviewer applies only the standards the policy names; without the key it guesses a file name and says so in every report |
 
 Detect from the file itself, not from a version number: a policy carries none, and a project may have
 edited the value on purpose. A value that differs from both the old and the new shipped one is the
@@ -88,6 +89,14 @@ yourself:
     part is the risk
   - **no process found, no step proposed.** A project with no deploy or release has nothing to
     deliver beyond the merge; do not invent one
+- **Where this project writes down what good code is.** A `CODING_STANDARDS.md`, the code-style part
+  of `CONTRIBUTING.md`, a style or architecture guide under `docs/`, the conventions section of
+  `CLAUDE.md`, ADRs a change is expected to respect. These become `standards:`, the documents the
+  `efficiency:reviewer` agent applies on top of the task's contract — **the framework ships no
+  standard of its own**, so a rule this project wrote down and the key does not name is a rule no
+  review checks. Name a section (`path#heading`) when the rest of the file is not about code. What a
+  linter or formatter enforces is the gate's, not a standard. Nothing written down: propose
+  `standards: none`, and say that the review will check the contract only.
 - **The irreversible levers.** Deploy and rollback scripts, anything that writes
   to production, destructive data commands. These are **not** `deny` candidates
   by default — see *What a deny is for* below. Note which of them a project
@@ -208,6 +217,7 @@ Show the developer, compactly:
 
 - the gate command you propose, and why that one
 - the `critical` and `sensitive` patterns, each with the reason it qualifies
+- the `standards:` the review will apply, each with where you found it, or `none`
 - five to ten **declared defaults**, each actionable without context. These are
   the single biggest lever in the whole framework — most questions a developer
   gets asked are not decisions, they are defaults nobody wrote down — and they
@@ -255,6 +265,7 @@ adopter who tried.
 ````markdown
 ---
 gate: "<the command a developer runs before committing>"
+standards: [<path or path#section>, ...]   # or: none — what the reviewer applies beyond the contract
 
 budget:
   continuations: 40          # automatic restarts for the whole run

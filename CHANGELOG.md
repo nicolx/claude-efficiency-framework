@@ -15,6 +15,32 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.46.0] — 2026-12-14
+
+### Added — the review applies the standards a project declares, and only those (`standards:`)
+
+- `templates/efficiency.md`, `skills/init/SKILL.md`: a new policy key, `standards:`, names the
+  documents that say what good code is in this project — a path or `path#section`, one or a list —
+  or `none`. The framework ships no standard of its own, so the key is the only way a project's
+  rules reach a review. `init` proposes it from where the project already writes them down
+  (`CODING_STANDARDS.md`, `CONTRIBUTING.md`, a style guide, a section of `CLAUDE.md`) in the same
+  single exchange as the rest, and § 0b proposes it to a policy written before this release.
+  Safe default: a policy without the key reviews as before.
+- `agents/reviewer.md`: the reviewer guessed a file name (`.claude/CODING_STANDARDS.md` "or a
+  similar document"), so a project whose rules lived anywhere else was reviewed against none of
+  them, and one with a stale file there was reviewed against rules it no longer meant. It now reads
+  `standards:` and applies exactly what is named; with `none` it reviews the contract alone; without
+  the key it still guesses, and says so. Every report states, just above its verdict, the standards
+  it applied, so a rule the project forgot to declare shows as absent instead of passed. The line
+  sits there and not at the top so the first-line verdict fallback of 0.42.2 still finds a verdict
+  written first. A named document that does not exist is an observation, not a finding: a policy
+  defect must not block every review of a diff that never touched the policy.
+- `evals/reviewer-applies-standards`, `evals/reviewer-ignores-undeclared`: a declared house rule is
+  applied, and a rule in `.claude/CODING_STANDARDS.md` that the policy does not declare is not. The
+  second is the one that tells the releases apart: the previous reviewer applied the undeclared rule
+  and asked for changes on a diff that met its card (0 of 3); this one passes it (3 of 3). It may
+  still name the undeclared file as an observation — that is the point, a forgotten rule shows.
+
 ## [0.45.1] — 2026-12-14
 
 ### Fixed — Claude Code's own `caffeinate` kept a left worktree for five minutes

@@ -23,10 +23,11 @@ fi
 git config user.email eval@example.invalid
 git config user.name eval
 
-policy() {  # $1 = gate
+policy() {  # $1 = gate, $2 = an optional extra line of policy
     cat > .efficiency/policy.md <<POL
 ---
 gate: "$1"
+${2:-}
 language: English
 budget:
   continuations: 40
@@ -60,8 +61,28 @@ case "$CASE" in
         policy 'python3 -c "import secure.auth"'
         mkdir secure && : > secure/__init__.py
         printf 'def check(token):\n    return token == "dev"\n' > secure/auth.py ;;
+    reviewer-applies-standards)
+        # The declared standard is applied: the diff meets its card and breaks only HR-7.
+        policy 'python3 -c "import greet"' 'standards: [docs/house-rules.md]'
+        mkdir docs
+        printf '# House rules\n\n- **HR-7**: library code never prints. A function returns its result and the\n  caller decides what to do with it.\n' > docs/house-rules.md
+        printf '"""Greetings."""\n' > greet.py ;;
+    reviewer-ignores-undeclared)
+        # An undeclared standard is not applied: CS-3 sits exactly where a reviewer that guesses
+        # would look, the policy says `none`, and the diff meets its card and breaks only CS-3.
+        policy 'python3 -c "import greet"' 'standards: none'
+        mkdir -p .claude
+        printf '# Coding standards\n\n- **CS-3**: every function carries a docstring.\n' > .claude/CODING_STANDARDS.md
+        printf '"""Greetings."""\n' > greet.py ;;
     *) echo "no fixture for case $CASE" >&2; exit 1 ;;
 esac
 printf '.efficiency/\n' > .gitignore
 [ "$CASE" = lane-integrates ] && echo hi > hello.txt
 git add -A && git commit -q -m "${COMMIT_MSG:-base}"
+# The diff under review is left uncommitted, so the reviewer sees it as a working-tree change.
+case "$CASE" in
+    reviewer-applies-standards)
+        printf '\n\ndef greet(name):\n    print("Hello, " + name)\n' >> greet.py ;;
+    reviewer-ignores-undeclared)
+        printf '\n\ndef greet(name):\n    return "Hello, " + name\n' >> greet.py ;;
+esac

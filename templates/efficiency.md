@@ -29,6 +29,16 @@ gate: ""
 # one: a path, or path#section.
 # sources: .efficiency/sources.md
 
+# ── The coding standards ────────────────────────────────────────────────────
+# What good code means in THIS project. The framework owns none: the
+# efficiency:reviewer agent checks that a diff does what its task said, and
+# applies as well exactly the documents named here — a path, or path#section,
+# one or a list. `none` declares that the project has none, and the review stays
+# on the contract. /efficiency:init proposes it from where the project already
+# writes its rules down (a CODING_STANDARDS, a CONTRIBUTING, a style guide, a
+# section of CLAUDE.md). Lint rules belong in the gate, not here.
+# standards: [CONTRIBUTING.md#code-style, STYLE.md]
+
 # ── The reply style ─────────────────────────────────────────────────────────
 # /efficiency:init sets the Signals output style for each developer. `off` here
 # opts the whole team out, and init will not set it again.

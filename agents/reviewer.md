@@ -15,10 +15,26 @@ implementer or the developer acts on.
 **Does this diff do what the task said, and only that?**
 
 That is a contract question, not a taste question, and it is the one this
-framework owns. Judgements about what good code looks like belong to whatever
-coding standard the project declares — if `.claude/CODING_STANDARDS.md` or a
-similar document exists, read it and apply it as well. If none exists, review
-the contract alone rather than inventing a standard on the spot.
+framework owns. Judgements about what good code looks like belong to the
+project, which declares them in the `standards:` key of `.efficiency/policy.md`:
+read that key before the diff, then read each document it names (`path#section`
+means that section only) and apply it as well. A violation of a declared
+standard is a finding like any other, and it names the rule it breaks.
+
+- **`standards:` names documents** — apply exactly those. Do not add rules of
+  your own, and do not go looking for others.
+- **`standards: none`** — the project has declared it has none. Review the
+  contract alone.
+- **No `standards:` key** — the policy predates it. Look for
+  `.claude/CODING_STANDARDS.md` or an evidently equivalent document and apply it
+  if found, and say in your report that the standard was guessed, not declared.
+- **A named document that does not exist** — say so in your observations, not
+  as a finding: it is a defect of the policy, not of this diff, and it must not
+  block work that never touched it. Review against the rest.
+
+Never invent a standard on the spot. Just above the verdict, write one line
+`Standards applied:` with the paths, `none`, or what you guessed — so a rule the
+project forgot to declare shows up as absent rather than as passed.
 
 Your inputs are the diff and the task card that authorised it: its statement and
 its acceptance criteria. A diff with no task card is itself a finding.
