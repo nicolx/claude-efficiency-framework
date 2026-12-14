@@ -709,8 +709,8 @@ STOP = os.path.join(HERE, "autopilot-stop.py")
 INTEGRATE = os.path.join(HERE, "integrate.py")
 
 
-def pretool(r, tool, tool_input, cwd=None, env=None):
-    payload = {"hook_event_name": "PreToolUse", "session_id": "S", "tool_name": tool,
+def pretool(r, tool, tool_input, cwd=None, env=None, session="S"):
+    payload = {"hook_event_name": "PreToolUse", "session_id": session, "tool_name": tool,
                "tool_input": tool_input, "cwd": cwd or r.dir,
                "transcript_path": os.path.join(r.root, "t.jsonl"), "permission_mode": "default"}
     p = subprocess.run([sys.executable, PRETOOL], input=json.dumps(payload), capture_output=True,
@@ -1047,6 +1047,9 @@ def case_auto_isolation_lets_a_lone_session_stay():
     deny, out = pretool(r, "Write", {"file_path": os.path.join(r.dir, "sub.py")})
     check("another live session opened in a subdirectory of the checkout: refused (§ 48)",
           deny == "deny" and "EnterWorktree" in out, out)
+    deny, out = pretool(r, "Write", {"file_path": os.path.join(r.dir, "fresh.py")}, session="FRESH")
+    check("…and a session holding nothing in place gets the plain worktree steps, not 'deliver first'",
+          deny == "deny" and "EnterWorktree" in out and "deliver what you have" not in out, out)
     os.remove(os.path.join(sessions, "o.json"))
     r.open_lane("delta")
     deny, out = pretool(r, "Write", {"file_path": os.path.join(r.dir, "lane.py")})
