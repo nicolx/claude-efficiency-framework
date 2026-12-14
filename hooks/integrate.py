@@ -686,17 +686,27 @@ def cmd_run(cwd, args):
 def occupied(wt):
     """True when a process has its working directory inside `wt` — a session still
     working there (measured, § 35). Unknown (no lsof) counts as occupied: a
-    worktree is only ever removed on evidence that nobody is in it."""
+    worktree is only ever removed on evidence that nobody is in it.
+
+    `caffeinate` does not count: Claude Code starts its own (`caffeinate -i -t 300`)
+    in the session's cwd and leaves it there for five minutes after the session has
+    moved out (observed, § 45). It holds a power assertion and touches no file, so
+    it would keep a worktree nobody works in for the length of its timer."""
     try:
-        p = subprocess.run(["lsof", "-a", "-d", "cwd", "-Fn"], capture_output=True, text=True, timeout=60)
+        p = subprocess.run(["lsof", "-a", "-d", "cwd", "-Fcn"], capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.SubprocessError):
         return True
     lines = [ln for ln in p.stdout.splitlines() if ln.startswith("n")]
     if p.returncode != 0 or not lines:
         return True   # lsof always sees its own cwd: nothing listed means it could not look
     root = os.path.realpath(wt)
-    for line in lines:
-        if line.startswith("n"):
+    command = ""
+    for line in p.stdout.splitlines():
+        if line.startswith("p"):
+            command = ""
+        elif line.startswith("c"):
+            command = line[1:]
+        elif line.startswith("n") and command != "caffeinate":
             path = line[1:]
             if path == root or path.startswith(root + os.sep):
                 return True

@@ -15,6 +15,16 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.45.1] — 2026-12-14
+
+### Fixed — Claude Code's own `caffeinate` kept a left worktree for five minutes
+
+In an interactive session the worktree just left with `ExitWorktree keep` still held Claude Code's
+`caffeinate -i -t 300`, started in the session's cwd, so the prune the hook started found it
+occupied and kept it (observed on the session that delivered 0.44.0, § 45; headless runs start
+none). `occupied` no longer counts a `caffeinate`: it holds a power assertion and no work. Any other
+process inside still keeps the worktree.
+
 ## [0.45.0] — 2026-12-14
 
 ### Added — `queue.gate_skip`: a branch the gate cannot read lands without it

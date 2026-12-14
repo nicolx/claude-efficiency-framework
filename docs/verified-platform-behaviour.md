@@ -2170,6 +2170,13 @@ read as above: the pid was reused) is stale evidence, not a decision of anyone's
 on `ExitWorktree` `keep` and from `SessionEnd`, whose waiter moves its cwd to `/` and waits for
 the session to leave (`prune_after_session` in `hooks/integrate.py`).
 
+Observed the same day on the interactive session that delivered 0.44.0, with `lsof -a -d cwd` and
+`ps`: right after `ExitWorktree keep` the worktree was still occupied, by **Claude Code's own
+`caffeinate -i -t 300`**, a child of the claude process started in the session's cwd of the moment.
+It stays there until its five minutes run out; the next one starts in the new cwd. A headless run
+(`-p`, the probes above) starts none, which is why the `exit` probe saw nobody. It holds a power
+assertion and touches no file, so `occupied` in `hooks/integrate.py` does not count a `caffeinate`.
+
 Verified: 2026-12-14 · Claude Code 2.1.346 · `scripts/probes/session-isolation.sh`
 
 ## 46. What a `PostToolUse` hook on `Bash` receives

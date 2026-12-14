@@ -2238,6 +2238,32 @@ def case_prune_worker_gives_up_when_the_queue_is_busy():
         r.done()
 
 
+def case_prune_ignores_caffeinate():
+    """Claude Code leaves its own `caffeinate -i -t 300` in the worktree a session has just left
+    (§ 45): it holds no work, so it does not keep the worktree. Any other process still does."""
+    real = shutil.which("caffeinate")
+    if not real:   # macOS only, as Claude Code's own; lsof names the real binary, so no stand-in will do
+        return
+    r = Repo()
+    kids = []
+    try:
+        wt = _landed(r, "awake")
+        kids.append(subprocess.Popen([real, "-i", "-t", "60"], cwd=wt))
+        other = _landed(r, "working")
+        kids.append(subprocess.Popen(["sleep", "60"], cwd=other))
+        time.sleep(0.5)
+        check("(control) caffeinate is running, inside the worktree", kids[0].poll() is None)
+        code, out = r.q("prune")
+        check("a worktree whose only occupant is caffeinate is removed, with its branch",
+              not os.path.isdir(wt) and not r.git("branch", "--list", "worktree-awake"), out)
+        check("…while one with any other process inside is kept", os.path.isdir(other), out)
+    finally:
+        for k in kids:
+            k.kill()
+            k.wait()
+        r.done()
+
+
 def case_prune_hooks_survive_garbage():
     r = Repo()
     try:
@@ -2259,6 +2285,7 @@ def run():
              case_prune_landed_worktrees, case_prune_lifts_only_a_dead_claude_lock,
              case_exit_worktree_hook_prunes, case_session_end_hook_waits_for_the_session,
              case_prune_worker_gives_up_when_the_queue_is_busy, case_prune_hooks_survive_garbage,
+             case_prune_ignores_caffeinate,
              case_session_is_told_to_leave_a_landed_worktree, case_diverged_base_recovers,
              case_local_commits_are_not_the_queues_to_rebase,
              case_no_stamp_declared, case_stamp_commits_once, case_gate_skip, case_stamp_fails, case_gate_red_after_stamp,
