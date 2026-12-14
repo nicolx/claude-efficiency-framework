@@ -893,6 +893,55 @@ def prune_after_session(project, wt):
     except ValueError:
         wait = PRUNE_WAIT
     deadline = time.time() + wait
+    # One waiter per worktree. SessionEnd fires again and again for one live session (seen in
+    # prune.log: a `kept: timeout` every few seconds for one target), and each fire detached
+    # another waiter polling lsof for the whole deadline (G-PRUNE-WAITER-STORM). A waiter already
+    # on this target will do what this one would; this one leaves no line, which is the storm.
+    claim = waiter_claim(d, wt) if wt else None
+    if wt and not claim:
+        return
+    try:
+        prune_waited(project, d, wt, deadline)
+    finally:
+        if claim:
+            try:
+                os.remove(claim)
+            except OSError:
+                pass
+
+
+def waiter_claim(d, wt):
+    """Take the one-waiter claim on `wt`: the claim file's path, or None when a live waiter
+    holds it. A claim whose process is gone is taken over."""
+    path = os.path.join(d, "prune-wait-%s.json" % hashlib.sha256(
+        os.path.realpath(wt).encode()).hexdigest()[:12])
+    me = {"pid": os.getpid(), "host": socket.gethostname(), "target": os.path.realpath(wt)}
+    for _ in range(2):
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+        except FileExistsError:
+            holder = ship.read(path) or {}
+            if holder and ship.alive(holder):
+                return None
+            if not holder:   # just created, not yet written: a live waiter, unless it is old
+                try:
+                    if time.time() - os.path.getmtime(path) < 10:
+                        return None
+                except OSError:
+                    continue
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+            continue
+        with os.fdopen(fd, "w") as fh:
+            json.dump(me, fh)
+        return path
+    return None
+
+
+def prune_waited(project, d, wt, deadline):
+    """Wait for `wt` to be left, then prune under the queue lock; prune.log says what came of it."""
     gone, why = [], ""
     ready = wait_unoccupied(project, wt, deadline) if wt else True
     if not ready:

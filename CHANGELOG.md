@@ -83,6 +83,12 @@ while this section has content, so it can never again describe work consumers al
   recoveries. When it cannot be redone by itself — commits on the base after the stamp, or a lane
   that moved since it was stamped — the queue stays frozen at fetch, says why, and leaves the base
   as it was. Latent until a project sets `queue.queue_stamp`.
+- `hooks/integrate.py`: `SessionEnd` fires again and again for one live session (prune.log showed a
+  `kept: timeout` every few seconds for one worktree), and each fire detached another waiter that
+  polled `lsof` for the whole deadline (G-PRUNE-WAITER-STORM). A waiter now takes a claim on its
+  target first (`prune-wait-<hash>.json` in the queue directory, taken over when its process is
+  gone), and a second one for the same worktree exits at once. Which events fire `SessionEnd` that
+  often is still unmeasured.
 - `scripts/probes/session-isolation.sh mechanics` also records `transcript_path`: after
   `EnterWorktree` the transcript moves to the worktree's project directory, and the hook payload
   follows it (§ 31).

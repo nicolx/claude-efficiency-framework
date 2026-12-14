@@ -2482,6 +2482,21 @@ def case_session_end_hook_waits_for_the_session():
               and os.path.isdir(wt2) and _locked(r, wt2)
               and [e for e in _prune_log(r) if e["target"] == os.path.realpath(wt2)][-1]["kept"] == "timeout",
               _prune_log(r))
+
+        # SessionEnd fired three times for one live session: one waiter, one line, not three.
+        r.env["EFFICIENCY_PRUNE_WAIT"] = "3"
+        wt3 = _landed(r, "u")
+        sitter(wt3)
+        for _ in range(3):
+            _hook(r, "session-end", {"cwd": wt3})
+        mine = lambda: [e for e in _prune_log(r) if e.get("target") == os.path.realpath(wt3)]
+        _until(mine, 15)
+        time.sleep(4)   # long enough for a second waiter, had one started, to time out too
+        check("repeated SessionEnd for one worktree runs one waiter, not one per fire",
+              len(mine()) == 1 and mine()[0]["kept"] == "timeout", mine())
+        qd = os.path.join(r.dir, ".git", "efficiency", "queue")
+        check("…and its claim is gone once it is done",
+              not [n for n in os.listdir(qd) if n.startswith("prune-wait-")], os.listdir(qd))
     finally:
         for k in kids:
             k.kill()
