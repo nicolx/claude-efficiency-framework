@@ -1177,6 +1177,18 @@ def trailers(r, ref="main"):
     return r.git("log", "--format=%B", ref).count("Efficiency-Stamp:")
 
 
+def lock_free(r, timeout=60):
+    """Wait for the runner a `submit --wait` started to let go of the lock.
+
+    After landing, that runner goes round once more and sweeps (prune, which runs
+    `lsof` and is slow under load) with the lock held. A `run` or `prune` started
+    meanwhile returns at once, and the check after it reads a queue nobody moved."""
+    lock = os.path.join(r.dir, ".git", "efficiency", "queue", "lock")
+    end = time.time() + timeout
+    while os.path.exists(lock) and time.time() < end:
+        time.sleep(0.05)
+
+
 def run_one(r, branch):
     r.q("submit", branch, "--no-run")
     return r.q("run")
@@ -1292,14 +1304,8 @@ def case_gate_skip():
         r.q("submit", "worktree-wait", "--no-run")
         code, out = r.q("submit", "worktree-wait", "--wait", cwd=os.path.join(r.dir, ".claude", "worktrees", "wait"))
         check("…and the waiting session is told the gate was skipped", "gate: skipped" in out, out)
-        # `submit --wait` started a runner of its own. Until it lets go of the lock, the
-        # next `run` returns at once ("a live runner is draining") and the next check
-        # reads an entry nobody has gated yet (G-GATE-SKIP-FLAKE).
-        lock = os.path.join(r.dir, ".git", "efficiency", "queue", "lock")
-        for _ in range(200):
-            if not os.path.exists(lock):
-                break
-            time.sleep(0.05)
+        # (G-GATE-SKIP-FLAKE) the next `run` must not find the waiter's runner still in.
+        lock_free(r)
 
         r.lane("mixed", {"memory/m.md": "m\n", "app.txt": "changed\n"})
         run_one(r, "worktree-mixed")

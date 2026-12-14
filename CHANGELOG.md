@@ -46,7 +46,10 @@ while this section has content, so it can never again describe work consumers al
   own files. A session already holding files in place is never told only to use a worktree, which
   would be cut without them: its refusal says to deliver them first, then move.
 - `lanes.py integrate --wait` in the main checkout delivers the session's in-place work (`-m` names
-  the commit) instead of refusing. A queue paused on a dirty checkout names the session whose
+  the commit) instead of refusing.
+- `hooks/selftest_integrate.py`: `case_gate_skip` read the queue while the runner a `submit --wait`
+  had started was still sweeping with the lock held, so under load it read a queue nobody had moved
+  (G-GATE-SKIP-FLAKE). Reproduced with an `lsof` slowed by 3 s; it now waits for the lock first. A queue paused on a dirty checkout names the session whose
   in-place work the dirt is, and the queue runner never takes an in-place entry as a branch.
 
 ## [0.47.1] — 2026-12-14
