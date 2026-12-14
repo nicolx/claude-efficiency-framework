@@ -6,7 +6,7 @@
 #   1. the `session_id` a Stop hook receives is the session's own id, the one its
 #      registry is filed under (here fixed in advance with --session-id);
 #   2. a process the Stop hook detaches (ship.detach) outlives the session's exit:
-#      `claude -p` returns, and the delivery it started still commits and pushes.
+#      the headless session returns, and the delivery it started still commits and pushes.
 # § 45 measured detaching from PostToolUse and SessionEnd only; this is the Stop case.
 #
 #   bash scripts/probes/inplace-stop.sh
@@ -56,7 +56,7 @@ PY
 OUT=$(claude -p "Reply with the single word: ok" --setting-sources project,local --model haiku \
         --session-id "$SID" --max-turns 2 --max-budget-usd 0.20 \
         --permission-mode dontAsk --settings "$DIR/settings.json" </dev/null 2>&1)
-echo "claude -p exited: $(printf '%s' "$OUT" | tail -1)"
+echo "the session exited: $(printf '%s' "$OUT" | tail -1)"
 
 for _ in $(seq 1 60); do
     git --git-dir "$DIR/remote.git" ls-tree -r --name-only main | grep -qx notes/probe.md && break
