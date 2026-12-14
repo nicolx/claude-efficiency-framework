@@ -696,9 +696,9 @@ def leave_hint(cwd):
     Left there, the session ends on Claude Code's keep-or-remove dialog, which
     counts the commits since the worktree was cut, not those missing from the
     base, so landed work reads as work about to be lost. `ExitWorktree remove`
-    refuses on the same count; `keep` leaves nobody inside, and the queue's
-    prune, which removes only on evidence, then takes worktree and branch
-    (measured, § 45). Said only when this worktree is one prune may take: under
+    refuses on the same count; `keep` leaves nobody inside, and the hook on
+    that call starts a prune, which removes only on evidence, and takes
+    worktree and branch (measured, § 45). Said only when this worktree is one prune may take: under
     .claude/worktrees/, not an open lane's, nothing uncommitted, its branch an
     ancestor of the base, and no run with work left in it. Otherwise it says
     which of those kept it, so a worktree left behind is never a silent miss;
@@ -723,9 +723,8 @@ def leave_hint(cwd):
     if git("merge-base", "--is-ancestor", "HEAD", base, cwd=top)[0] != 0:
         return stays % ("its branch is not wholly in `%s`" % base)
     return ("[efficiency] This worktree has wholly landed in `%s` and holds nothing uncommitted. Leave it "
-            "now, without asking: call the ExitWorktree tool with action \"keep\", then run "
-            "`python3 .efficiency/integrate.py prune` — it removes the worktree and its branch once no "
-            "session is inside. Never action \"remove\": it counts commits since the worktree was cut, "
+            "now, without asking: call the ExitWorktree tool with action \"keep\". The worktree and "
+            "its branch are then removed automatically once nobody is inside. Never action \"remove\": it counts commits since the worktree was cut, "
             "not commits missing from `%s`, and asks to discard work that has landed. Anything you are "
             "asked to change next goes in a new worktree." % (base, base))
 

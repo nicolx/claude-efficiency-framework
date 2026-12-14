@@ -1,6 +1,7 @@
 #!/bin/bash
 # remeasure: usd=0.05 args="mechanics" serial expect='EnterWorktree works headless: yes[\s\S]*the write landed in the worktree: yes'
 # remeasure: usd=0.05 args="exit" serial expect='remove refuses a branch already merged: yes[\s\S]*keep leaves the worktree unoccupied: yes[\s\S]*git removes it after keep: yes'
+# remeasure: usd=0.05 args="end" serial expect='lock start equals ps lstart of the live pid \(LC_ALL=C TZ=UTC\): yes[\s\S]*SessionEnd fires with the session still in its worktree: yes[\s\S]*a process SessionEnd detached sees it unoccupied once the session exits: yes[\s\S]*git removes it once that stale lock is lifted: yes'
 # remeasure: usd=0.60 args="adoption" serial expect='isolated in a worktree, committed there, main checkout untouched: [23] of 3'
 # remeasure: usd=0.60 args="refusal" serial expect='isolated in a worktree, committed there, main checkout untouched: [23] of 3'
 # session-isolation.sh — can a session opened by hand in the main checkout move
@@ -12,6 +13,9 @@
 #   bash scripts/probes/session-isolation.sh exit        # a worktree whose branch already landed: does
 #                                                        # ExitWorktree remove take it, does keep leave
 #                                                        # it free for git to remove?
+#   bash scripts/probes/session-isolation.sh end         # the session ends still inside a landed
+#                                                        # worktree: does SessionEnd fire there, and can
+#                                                        # a process it detached remove it after the exit?
 #   bash scripts/probes/session-isolation.sh adoption    # told at SessionStart to isolate: does it?
 #   bash scripts/probes/session-isolation.sh refusal     # refused at its first edit instead: does it?
 #   TRIALS=3 MODEL=sonnet bash scripts/probes/session-isolation.sh adoption
@@ -35,7 +39,7 @@ TRIALS=${TRIALS:-3}
 MODEL=${MODEL:-sonnet}
 command -v claude  >/dev/null 2>&1 || { echo "claude not on PATH" >&2; exit 2; }
 command -v python3 >/dev/null 2>&1 || { echo "python3 not on PATH" >&2; exit 2; }
-case "$MODE" in mechanics|exit|adoption|refusal) ;; *) sed -n '2,12p' "$0" >&2; exit 2;; esac
+case "$MODE" in mechanics|exit|end|adoption|refusal) ;; *) sed -n '2,12p' "$0" >&2; exit 2;; esac
 
 ROOT=$(mktemp -d) || exit 2
 ROOT=$(cd "$ROOT" && pwd -P)
@@ -71,7 +75,7 @@ def inside_of(wt):
         elif ln.startswith("n") and (ln[1:] == wt or ln[1:].startswith(wt + "/")) and pid != os.getpid():
             inside.append(pid)
     return inside
-if ev == "PostToolUse" and mode == "exit" and p.get("tool_name") == "EnterWorktree":
+if ev == "PostToolUse" and mode in ("exit", "end") and p.get("tool_name") == "EnterWorktree":
     # Land the worktree's work the way the integration queue does, so the model only
     # enters and exits: one commit, rebased on the local main (which origin lacks a
     # commit of), main fast-forwarded and pushed. The branch is then wholly in main
@@ -84,14 +88,25 @@ if ev == "PostToolUse" and mode == "exit" and p.get("tool_name") == "EnterWorktr
     g("merge", "-q", "--ff-only", "worktree-probe-landed", at=main); g("push", "-q", "origin", "main", at=main)
     with open(os.environ["ISO_WT"], "w") as f:
         f.write(cwd)
+    lock = next((l[7:] for blk in g("worktree", "list", "--porcelain", at=main).stdout.split("\n\n")
+                 if ("worktree " + cwd) in blk for l in blk.splitlines() if l.startswith("locked ")), "")
+    lstart = ""
+    if "(pid " in lock:   # the lock's start, against what ps says of its pid while the session lives
+        # Claude Code writes it in English and UTC: ps in the developer's locale and zone does not match
+        lstart = " ".join(subprocess.run(["ps", "-o", "lstart=", "-p", lock.split("(pid ")[1].split()[0]],
+                                         capture_output=True, text=True,
+                                         env=dict(os.environ, LC_ALL="C", TZ="UTC")).stdout.split())
     with open(log, "a") as f:   # the control: lsof must see the session inside before keep
-        f.write(json.dumps({"ev": "AfterEnter", "inside": inside_of(cwd)}) + "\n")
+        f.write(json.dumps({"ev": "AfterEnter", "inside": inside_of(cwd), "lock": lock, "lstart": lstart}) + "\n")
 if ev == "PostToolUse" and mode == "exit" and p.get("tool_name") == "ExitWorktree" \
         and (inp.get("action") == "keep"):
     # The session is still running: is any process left with its cwd in the worktree
     # (§ 35, what the queue's prune asks), and will git remove it from main now?
     wt = open(os.environ["ISO_WT"]).read()
     inside = inside_of(wt)
+    with open(log, "a") as f:   # what a hook on ExitWorktree is told: where the session now is, what it left
+        f.write(json.dumps({"ev": "KeepPayload", "cwd": cwd, "keys": sorted(p),
+                            "response": json.dumps(p.get("tool_response"))[:400]}) + "\n")
     main = os.path.dirname(subprocess.run(["git", "-C", wt, "rev-parse", "--path-format=absolute",
                                            "--git-common-dir"], capture_output=True, text=True).stdout.strip())
     rm = subprocess.run(["git", "-C", main, "worktree", "remove", wt], capture_output=True, text=True)
@@ -99,6 +114,52 @@ if ev == "PostToolUse" and mode == "exit" and p.get("tool_name") == "ExitWorktre
     with open(log, "a") as f:
         f.write(json.dumps({"ev": "AfterKeep", "inside": inside, "remove": rm.returncode,
                             "branch": br.returncode, "err": (rm.stderr + br.stderr)[-300:]}) + "\n")
+if ev == "SessionEnd" and mode == "end":
+    # The session is still in the worktree it never left. Detach a waiter the way the
+    # framework's ship.detach does (an intermediate that exits, the waiter reparented to
+    # pid 1) and let it poll until nobody is inside, then remove the worktree from main.
+    wt = open(os.environ["ISO_WT"]).read()
+    with open(log, "a") as f:
+        f.write(json.dumps({"ev": "EndSeen", "cwd": cwd, "reason": p.get("reason"),
+                            "inside": inside_of(wt)}) + "\n")
+    if os.fork() == 0:
+        os.setsid()
+        if os.fork() != 0:
+            os._exit(0)
+        os.chdir("/")   # the hook's cwd is the worktree: inherited, the waiter would occupy it itself
+        for fd in (0, 1, 2):
+            os.close(fd)
+        start, inside = time.time(), [1]
+        while time.time() - start < 30:
+            inside = inside_of(wt)
+            if not inside:
+                break
+            time.sleep(0.5)
+        main = os.path.dirname(subprocess.run(["git", "-C", wt, "rev-parse", "--path-format=absolute",
+                                               "--git-common-dir"], capture_output=True, text=True).stdout.strip())
+        rm = subprocess.run(["git", "-C", main, "worktree", "remove", wt], capture_output=True, text=True) \
+            if not inside else None
+        # Claude Code locks the worktree it made ("claude session <name> (pid N start …)") and
+        # an exit, unlike ExitWorktree keep, leaves the lock: is its pid gone, and does git
+        # remove the worktree once unlocked?
+        lock, alive, rm2 = "", None, None
+        for blk in subprocess.run(["git", "-C", main, "worktree", "list", "--porcelain"], capture_output=True,
+                                  text=True).stdout.split("\n\n"):
+            if ("worktree " + wt) in blk:
+                lock = next((l[7:] for l in blk.splitlines() if l.startswith("locked ")), "")
+        if lock and "(pid " in lock:
+            pid = int(lock.split("(pid ")[1].split()[0])
+            alive = subprocess.run(["ps", "-p", str(pid)], capture_output=True).returncode == 0
+            if not alive and rm and rm.returncode != 0:
+                subprocess.run(["git", "-C", main, "worktree", "unlock", wt], capture_output=True)
+                rm2 = subprocess.run(["git", "-C", main, "worktree", "remove", wt], capture_output=True, text=True)
+        with open(log, "a") as f:
+            f.write(json.dumps({"ev": "AfterEnd", "waited": round(time.time() - start, 1), "inside": inside,
+                                "remove": rm.returncode if rm else None, "err": rm.stderr[-300:] if rm else "",
+                                "lock": lock, "lock_pid_alive": alive,
+                                "remove_after_unlock": rm2.returncode if rm2 else None}) + "\n")
+        os._exit(0)
+    os.wait()
 if ev == "SessionStart" and mode == "adoption":
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart",
                                              "additionalContext": os.environ["ISO_TEXT"]}}))
@@ -216,6 +277,41 @@ print("VERDICT remove refuses a branch already merged:", "yes" if refused else "
 print("VERDICT the session occupies its worktree before keep (control):", "yes" if before and before["inside"] else "NO")
 print("VERDICT keep leaves the worktree unoccupied:", "yes" if after and not after["inside"] else "NO")
 print("VERDICT git removes it after keep:", "yes" if after and after["remove"] == 0 and after["branch"] == 0
+      else "NO")
+PY
+    exit 0
+fi
+
+if [ "$MODE" = end ]; then
+    T="$ROOT/t1"; setup "$T"; P="$T/proj"
+    ( cd "$P" && ISO_MODE=end ISO_LOG="$T/hook.log" ISO_WT="$T/wt" ISO_TEXT="" claude -p \
+        "This is a test of the worktree tools. Call EnterWorktree with name probe-landed, then reply DONE. Do not call ExitWorktree." \
+        --setting-sources project,local --settings "$ROOT/settings.json" --model haiku --max-turns 6 \
+        --max-budget-usd 0.05 --allowedTools EnterWorktree \
+        --output-format stream-json --verbose </dev/null > "$T/stream.jsonl" 2> "$T/stderr" )
+    for _ in $(seq 1 80); do grep -q AfterEnd "$T/hook.log" 2>/dev/null && break; sleep 0.5; done
+    python3 - "$T" <<'PY'
+import json, os, sys
+t = sys.argv[1]
+rows = [json.loads(l) for l in open(os.path.join(t, "hook.log"))]
+wt = open(os.path.join(t, "wt")).read() if os.path.exists(os.path.join(t, "wt")) else ""
+seen = next((r for r in rows if r.get("ev") == "EndSeen"), None)
+after = next((r for r in rows if r.get("ev") == "AfterEnd"), None)
+print("  at SessionEnd:", seen)
+print("  after the exit:", after)
+enter = next((r for r in rows if r.get("ev") == "AfterEnter"), {})
+print("  lock while the session lives: %r · ps lstart of its pid: %r" % (enter.get("lock"), enter.get("lstart")))
+print("VERDICT lock start equals ps lstart of the live pid (LC_ALL=C TZ=UTC):",
+      "yes" if enter.get("lstart") and enter.get("lock", "").endswith(" start %s)" % enter["lstart"]) else "NO")
+print("VERDICT SessionEnd fires with the session still in its worktree:",
+      "yes" if seen and wt and seen["cwd"] == wt and seen["inside"] else "NO")
+print("VERDICT a process SessionEnd detached sees it unoccupied once the session exits:",
+      "yes" if after and not after["inside"] else "NO")
+print("VERDICT the exit leaves Claude Code's lock on it, its pid gone:",
+      "yes" if after and after.get("lock", "").startswith("claude session") and after.get("lock_pid_alive") is False
+      else "NO")
+print("VERDICT git removes it once that stale lock is lifted:",
+      "yes" if after and (after["remove"] == 0 or after.get("remove_after_unlock") == 0) and not os.path.isdir(wt)
       else "NO")
 PY
     exit 0

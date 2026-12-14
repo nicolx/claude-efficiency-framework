@@ -1,5 +1,5 @@
 {
-  "description": "efficiency \u2014 refuse to end a turn while an approved run has work left (in the session that armed it), hold the spend ceiling inside the turn as well as at its end, let non-destructive Bash run without a permission prompt, carry the autonomy charter into projects that adopted the framework, mark a background lane that is waiting for you, and keep a Mac awake while Claude is working",
+  "description": "efficiency \u2014 refuse to end a turn while an approved run has work left (in the session that armed it), hold the spend ceiling inside the turn as well as at its end, let non-destructive Bash run without a permission prompt, carry the autonomy charter into projects that adopted the framework, mark a background lane that is waiting for you, remove a worktree a session entered once its work has landed and nobody is inside, and keep a Mac awake while Claude is working",
   "hooks": {
     "PreToolUse": [
       {
@@ -86,6 +86,16 @@
         ]
       },
       {
+        "matcher": "ExitWorktree",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/integrate.py\" --hook exit-worktree",
+            "timeout": 10
+          }
+        ]
+      },
+      {
         "hooks": [
           {
             "type": "command",
@@ -124,6 +134,15 @@
           {
             "type": "command",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/keep-awake.py\" end",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/integrate.py\" --hook session-end",
             "timeout": 10
           }
         ]

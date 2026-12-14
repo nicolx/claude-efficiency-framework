@@ -15,6 +15,28 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.44.0] — 2026-12-14
+
+### Added — a landed worktree is removed with no step from anyone (G-WORKTREE-AUTO-PRUNE)
+
+A session's own worktree whose branch had landed stayed on disk until someone ran
+`integrate.py prune` or the next integration swept it: `integrate --wait` asked the model for two
+steps, and a session that skipped them left the developer to ask for the cleanup. Measured (§ 45):
+Claude Code locks the worktrees it makes (`claude session <name> (pid N start …)`, the start in
+English and UTC) and an exit leaves that lock behind with its pid gone, so `git worktree remove`
+refused even once nobody was inside.
+
+- `prune` lifts a Claude Code lock whose pid no longer runs, or runs with another start time, and
+  only after every other piece of evidence has passed (merged, clean, nobody inside, not a lane's).
+  Any other lock, or a live one, keeps the worktree and its lock.
+- A `PostToolUse` hook on `ExitWorktree` (`keep`) and a `SessionEnd` hook start `prune` detached,
+  in adopted projects only. The `SessionEnd` waiter moves its cwd to `/`, waits up to 30 s for the
+  session to leave, takes the queue lock and writes what it removed or why it kept the target to
+  `prune.log` in the queue directory.
+- `integrate --wait` still tells a landed session to leave with `ExitWorktree keep`, so the exit
+  dialog has nothing to ask, but no longer gives it a command to run.
+- `scripts/probes/session-isolation.sh end` measures the `SessionEnd` path and the lock.
+
 ## [0.43.0] — 2026-12-14
 
 ### Added — the session says when it is spent (SESSION COMPLETE)

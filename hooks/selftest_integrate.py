@@ -939,8 +939,11 @@ def case_session_is_told_to_leave_a_landed_worktree():
     try:
         landed = r.lane("landed", {"landed.txt": "l\n"})
         code, out = integrate(landed)
-        check("a session whose branch landed is told to leave its worktree with keep",
-              code == 0 and told(out) and 'action "keep"' in out and "integrate.py prune" in out, out)
+        check("a session whose branch landed is told to leave its worktree with keep, and that the "
+              "removal follows by itself", code == 0 and told(out) and 'action "keep"' in out
+              and "integrate.py prune" not in out and "automatically" in out, out)
+        # The runner that landed it may still hold the queue for a moment after `--wait` returns.
+        _until(lambda: r.q("prune")[1].startswith("pruned"), 30)
         code, out = r.q("prune")
         check("…and once it has, prune removes the worktree and its branch",
               not os.path.isdir(landed) and not r.git("branch", "--list", "worktree-landed"), out)
@@ -1905,6 +1908,246 @@ def case_review_refused_when_the_patch_changed():
 
 
 
+def _landed(r, name, files=None):
+    """A session's branch that has landed in the base, which has since moved on."""
+    wt = r.lane(name, files or {name + ".txt": name + "\n"})
+    r.git("merge", "-q", "--ff-only", "worktree-" + name)
+    r.write("after-" + name + ".txt", "n\n")
+    r.git("add", "-A")
+    r.git("commit", "-q", "-m", "base moves on after " + name)
+    return wt
+
+
+def _lock(r, wt, reason=None):
+    r.git("worktree", "lock", *(["--reason", reason] if reason is not None else []), wt)
+
+
+def _locked(r, wt):
+    out, path = r.git("worktree", "list", "--porcelain"), None
+    for line in out.splitlines():
+        if line.startswith("worktree "):
+            path = os.path.realpath(line[9:])
+        elif line.startswith("locked") and path == os.path.realpath(wt):
+            return True
+    return False
+
+
+def _lstart(pid):
+    p = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True,
+                       env=dict(os.environ, LC_ALL="C", TZ="UTC"))
+    return " ".join(p.stdout.split())
+
+
+def _claude_reason(pid, start):
+    return "claude session x (pid %d start %s)" % (pid, start)
+
+
+def _dead_pid():
+    p = subprocess.Popen(["true"])
+    p.wait()
+    return p.pid
+
+
+def _until(fn, secs):
+    end = time.time() + secs
+    while time.time() < end:
+        if fn():
+            return True
+        time.sleep(0.2)
+    return bool(fn())
+
+
+def _hook(r, event, payload, env=None, raw=None, cwd=None):
+    p = subprocess.run([sys.executable, INTEGRATE, "--hook", event], cwd=cwd or r.dir, env=env or r.env,
+                       input=raw if raw is not None else json.dumps(payload), capture_output=True,
+                       text=True, timeout=60)
+    return p.returncode, p.stdout + p.stderr
+
+
+def _prune_log(r):
+    try:
+        with open(os.path.join(r.dir, ".git", "efficiency", "queue", "prune.log")) as fh:
+            return [json.loads(ln) for ln in fh if ln.strip()]
+    except (OSError, ValueError):
+        return []
+
+
+def case_prune_lifts_only_a_dead_claude_lock():
+    """A worktree Claude Code locked is removed only when its lock is a dead session's and every
+    other piece of evidence has already passed; any other lock, or a live session's, keeps it."""
+    r = Repo()
+    live = subprocess.Popen(["sleep", "60"], cwd="/")
+    sitter = None
+    try:
+        a = _landed(r, "a")
+        _lock(r, a, _claude_reason(_dead_pid(), "Mon Dec 14 16:10:56 2026"))
+        code, out = r.q("prune")
+        check("a landed worktree whose Claude lock names a dead pid is unlocked and removed, with its branch",
+              not os.path.isdir(a) and not r.git("branch", "--list", "worktree-a"), out)
+
+        b = _landed(r, "b")
+        _lock(r, b, _claude_reason(live.pid, _lstart(live.pid)))
+        code, out = r.q("prune")
+        check("a Claude lock whose pid runs, started when the lock says, is kept and stays locked",
+              os.path.isdir(b) and _locked(r, b), out)
+
+        c = _landed(r, "c")
+        _lock(r, c, _claude_reason(live.pid, "Mon Jan  1 00:00:00 2001"))
+        r.git("worktree", "unlock", b)
+        code, out = r.q("prune")
+        check("a pid that runs but started at another time (reused) is a stale lock: removed",
+              not os.path.isdir(c) and not r.git("branch", "--list", "worktree-c"), out)
+        check("…the one before it, now unlocked, goes too", not os.path.isdir(b), out)
+
+        d1, d2 = _landed(r, "foreign"), _landed(r, "bare")
+        _lock(r, d1, "mine")
+        _lock(r, d2)
+        code, out = r.q("prune")
+        check("a lock that is not Claude Code's, with a reason or bare, is never lifted",
+              os.path.isdir(d1) and os.path.isdir(d2) and _locked(r, d1) and _locked(r, d2), out)
+
+        # `ps` unreadable (not on PATH): a live pid whose start cannot be checked keeps its lock,
+        # even with a start that would read as reused.
+        e = _landed(r, "unread")
+        _lock(r, e, _claude_reason(live.pid, "Mon Jan  1 00:00:00 2001"))
+        nops = os.path.join(r.dir, ".git", "nops-bin")
+        os.makedirs(nops, exist_ok=True)
+        for tool in ("git", "lsof"):
+            found = shutil.which(tool)
+            if found and not os.path.exists(os.path.join(nops, tool)):
+                os.symlink(found, os.path.join(nops, tool))
+        saved = r.env.get("PATH", "")
+        r.env["PATH"] = nops
+        try:
+            code, out = r.q("prune")
+        finally:
+            r.env["PATH"] = saved
+        check("a live pid whose start ps cannot read is never taken for stale: kept and still locked",
+              os.path.isdir(e) and _locked(r, e), out)
+        r.git("worktree", "unlock", e)
+
+        stale = _claude_reason(_dead_pid(), "x")
+        dirty = _landed(r, "dirty")
+        r.write("scratch.txt", "not committed\n", cwd=dirty)
+        unmerged = r.lane("unmerged", {"unmerged.txt": "u\n"})
+        busy = _landed(r, "busy")
+        sitter = subprocess.Popen(["sleep", "60"], cwd=busy)
+        for wt in (dirty, unmerged, busy):
+            _lock(r, wt, stale)
+        code, out = r.q("prune")
+        check("a stale Claude lock does not release a dirty, unmerged or occupied worktree: kept and still locked",
+              all(os.path.isdir(w) and _locked(r, w) for w in (dirty, unmerged, busy)), out)
+    finally:
+        live.kill()
+        live.wait()
+        if sitter:
+            sitter.kill()
+            sitter.wait()
+        r.done()
+
+
+def case_exit_worktree_hook_prunes():
+    """PostToolUse ExitWorktree with action keep starts a detached prune; nothing else does."""
+    r = Repo()
+    try:
+        wt = _landed(r, "x")
+        _lock(r, wt, _claude_reason(_dead_pid(), "x"))
+        code, out = _hook(r, "exit-worktree", {"tool_input": {"action": "remove"}, "cwd": r.dir})
+        time.sleep(2)
+        check("action remove does nothing", code == 0 and out == "" and os.path.isdir(wt), out)
+        code, out = _hook(r, "exit-worktree", {"tool_input": {"action": "keep"}, "cwd": r.dir})
+        check("action keep exits 0 and prints nothing", code == 0 and out == "", out)
+        check("…and the landed worktree is removed by itself",
+              _until(lambda: not os.path.isdir(wt), 20) and not r.git("branch", "--list", "worktree-x"))
+        check("…and one line in prune.log says so",
+              any("worktree-x" in e.get("removed", []) for e in _prune_log(r)), _prune_log(r))
+
+        other = _landed(r, "y")
+        os.remove(os.path.join(r.dir, ".efficiency", "policy.md"))
+        code, out = _hook(r, "exit-worktree", {"tool_input": {"action": "keep"}, "cwd": r.dir})
+        time.sleep(3)
+        check("a project that has not adopted the framework is never swept",
+              code == 0 and out == "" and os.path.isdir(other), out)
+    finally:
+        r.done()
+
+
+def case_session_end_hook_waits_for_the_session():
+    """At SessionEnd claude is still inside: the worker waits until nobody is, up to a deadline."""
+    r = Repo()
+    kids = []
+    def sitter(wt):
+        k = subprocess.Popen(["sleep", "60"], cwd=wt)
+        kids.append(k)
+        _lock(r, wt, _claude_reason(k.pid, _lstart(k.pid)))
+        return k
+    try:
+        r.env["EFFICIENCY_PRUNE_WAIT"] = "15"
+        wt = _landed(r, "s")
+        k = sitter(wt)
+        # Claude Code runs the hook with its cwd in the worktree (§ 45): a worker that kept it
+        # would occupy its own target and wait out the deadline.
+        code, out = _hook(r, "session-end", {"cwd": wt}, cwd=wt)
+        time.sleep(3)
+        check("session-end exits 0, prints nothing, and the worktree stays while the session lives",
+              code == 0 and out == "" and os.path.isdir(wt) and _locked(r, wt), out)
+        k.kill()
+        k.wait()
+        check("…and once it is gone (its lock now stale) the worktree and its branch are removed",
+              _until(lambda: not os.path.isdir(wt), 12) and not r.git("branch", "--list", "worktree-s"))
+
+        r.env["EFFICIENCY_PRUNE_WAIT"] = "2"
+        wt2 = _landed(r, "t")
+        k = sitter(wt2)
+        code, out = _hook(r, "session-end", {"cwd": wt2})
+        check("a session that outlives the deadline leaves its worktree, and prune.log says why",
+              _until(lambda: any(e.get("target") == os.path.realpath(wt2) for e in _prune_log(r)), 12)
+              and os.path.isdir(wt2) and _locked(r, wt2)
+              and [e for e in _prune_log(r) if e["target"] == os.path.realpath(wt2)][-1]["kept"] == "timeout",
+              _prune_log(r))
+    finally:
+        for k in kids:
+            k.kill()
+            k.wait()
+        r.done()
+
+
+def case_prune_worker_gives_up_when_the_queue_is_busy():
+    """The worker takes the queue lock like any runner; a live holder for the whole deadline
+    means it removes nothing and leaves."""
+    r = Repo()
+    holder = subprocess.Popen(["sleep", "60"], cwd="/")
+    try:
+        wt = _landed(r, "q")
+        d = os.path.join(r.dir, ".git", "efficiency", "queue")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "lock"), "w") as fh:
+            json.dump({"pid": holder.pid, "host": socket.gethostname(), "since": time.time(),
+                       "entry": "x"}, fh)
+        r.env["EFFICIENCY_PRUNE_WAIT"] = "2"
+        t0 = time.time()
+        code, out = r.q("prune", "--after-session", "")
+        check("a queue held for the whole deadline: nothing removed, the worker exits 0 and logs it",
+              code == 0 and os.path.isdir(wt) and time.time() - t0 < 30
+              and _prune_log(r) and _prune_log(r)[-1]["kept"] == "queue busy"
+              and os.path.exists(os.path.join(d, "lock")), out)
+    finally:
+        holder.kill()
+        holder.wait()
+        r.done()
+
+
+def case_prune_hooks_survive_garbage():
+    r = Repo()
+    try:
+        for ev in ("exit-worktree", "session-end"):
+            for raw in ("{not json", "", "[]", '{"cwd": 5, "tool_input": 3}'):
+                code, out = _hook(r, ev, None, raw=raw)
+                check("%s: input %r is ignored without a word" % (ev, raw), code == 0 and out == "", out)
+    finally:
+        r.done()
+
+
 def run():
     cases = [case_two_lanes_integrate_in_order, case_lock, case_conflict_starts_a_fix_and_moves_on,
              case_red_gate, case_freeze_and_thaw, case_after_step_failure_freezes, case_notifications_on_landing_and_on_freeze, case_wait_reports_a_stop,
@@ -1912,7 +2155,10 @@ def run():
              case_resume_after_merge, case_uncommitted_lane_is_refused, case_lane_integrates_itself,
              case_close_does_not_kill_its_own_runner, case_verdict_label, case_resumed_runner_finds_the_lane_closed,
              case_surfaces, case_no_push_to_base_beside_the_queue, case_exclusive_waits_for_the_lock, case_release_trusts_the_queue_gate,
-             case_prune_landed_worktrees, case_session_is_told_to_leave_a_landed_worktree, case_diverged_base_recovers,
+             case_prune_landed_worktrees, case_prune_lifts_only_a_dead_claude_lock,
+             case_exit_worktree_hook_prunes, case_session_end_hook_waits_for_the_session,
+             case_prune_worker_gives_up_when_the_queue_is_busy, case_prune_hooks_survive_garbage,
+             case_session_is_told_to_leave_a_landed_worktree, case_diverged_base_recovers,
              case_local_commits_are_not_the_queues_to_rebase,
              case_no_stamp_declared, case_stamp_commits_once, case_stamp_fails, case_gate_red_after_stamp,
              case_stamp_without_changes, case_resubmit_with_no_new_work_is_a_noop, case_stamp_base_moved_during_resume,

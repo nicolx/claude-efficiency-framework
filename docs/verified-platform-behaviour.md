@@ -2152,7 +2152,25 @@ session whose worktree prune may take (`leave_hint` in `hooks/lanes.py`); a sess
 is not in the worktree when it ends, so the dialog has nothing to ask. The dialog itself was not
 measured: it appears only in an interactive session.
 
-Verified: 2026-12-12 · Claude Code 2.1.346 · `scripts/probes/session-isolation.sh`
+A session that never leaves is the other half, measured **2026-12-14** on **2.1.346** with
+`scripts/probes/session-isolation.sh end` (Haiku, about a cent): the session enters a worktree whose
+branch the probe lands, replies, and exits without `ExitWorktree`.
+
+| Question | Result |
+|---|---|
+| `SessionEnd` fires while the session is still in its worktree | **yes**: payload `cwd` is the worktree, `reason` `other` (headless); two claude processes are still inside at that moment |
+| A process detached from that hook sees the worktree unoccupied once the session exits | **yes**, about 1.3 s later — **only with its cwd moved out** (`/`): with the hook's cwd inherited, the waiter itself occupies the worktree and waits forever |
+| `git worktree remove` then | **refused**: Claude Code locks a worktree it made, reason `claude session <name> (pid N start <ps lstart>)`, and an exit leaves the lock with pid N gone. `ExitWorktree keep` lifts it (above), an exit does not |
+| `git worktree remove` after `git worktree unlock` | **succeeds** |
+| The lock's `start`, while the session lives | `ps -o lstart=` of pid N **only under `LC_ALL=C TZ=UTC`**: Claude Code writes it in English and UTC, so `ps` in the developer's locale (`lun 14 dic 17:10:56 2026` for `Mon Dec 14 16:10:56 2026`) never matches |
+
+So a lock in Claude Code's own wording whose pid no longer runs (or runs with another start time,
+read as above: the pid was reused) is stale evidence, not a decision of anyone's, and the queue's
+`prune` lifts it; any other lock is never touched. `prune` runs detached from a `PostToolUse` hook
+on `ExitWorktree` `keep` and from `SessionEnd`, whose waiter moves its cwd to `/` and waits for
+the session to leave (`prune_after_session` in `hooks/integrate.py`).
+
+Verified: 2026-12-14 · Claude Code 2.1.346 · `scripts/probes/session-isolation.sh`
 
 ## 46. What a `PostToolUse` hook on `Bash` receives
 
@@ -2275,6 +2293,7 @@ bash scripts/probes/session-isolation.sh mechanics  # EnterWorktree mid-session:
 bash scripts/probes/session-isolation.sh adoption   # told at SessionStart to move into a worktree: does it?
 bash scripts/probes/session-isolation.sh refusal    # refused at its first edit in the main checkout: does it?
 bash scripts/probes/session-isolation.sh exit       # leave a landed worktree: ExitWorktree remove refuses, keep frees it
+bash scripts/probes/session-isolation.sh end        # exit still inside: SessionEnd fires there, Claude Code's lock outlives it
 bash scripts/probes/critical-design.sh              # a critical edit refused until the architect designs it: does the session?
 bash scripts/probes/distribution.sh             # a tag on a distribution commit installs and runs, holding only that
 bash scripts/probes/ship-adoption.sh            # a fresh session's push goes through ship.py and fires its after-step

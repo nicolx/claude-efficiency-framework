@@ -8,7 +8,8 @@
     python3 .efficiency/integrate.py approve <branch>   # put an entry that stopped back in the queue
     python3 .efficiency/integrate.py thaw [--retry]     # a post-merge failure is dealt with; --retry pushes again
     python3 .efficiency/integrate.py drop <branch>      # take an entry out
-    python3 .efficiency/integrate.py prune              # remove landed worktrees nobody is in (the runner does it too)
+    python3 .efficiency/integrate.py prune              # remove landed worktrees nobody is in (the runner does it too;
+                                                        # so do the ExitWorktree and SessionEnd hooks, once the session is out)
 
 Lanes (hooks/lanes.py) work in parallel; integrating them must not. This is a
 queue with one runner at a time, holding a lock in the repository's common git
@@ -73,6 +74,7 @@ added commit or a whitespace-only edit is another patch and has no proof.
 import hashlib
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -698,6 +700,55 @@ def occupied(wt):
     return False
 
 
+CLAUDE_LOCK = re.compile(r"^claude session (.+) \(pid (\d+) start (.+)\)$")
+
+
+def process_start(pid):
+    """`ps`'s start time of `pid` as Claude Code writes it into its lock (whitespace
+    collapsed, C locale, UTC: measured, § 45), "" when it cannot be read."""
+    try:
+        p = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True,
+                           timeout=10, env=dict(os.environ, LC_ALL="C", TZ="UTC"))
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return " ".join(p.stdout.split()) if p.returncode == 0 else ""
+
+
+def claude_lock_stale(reason):
+    """Whether the lock Claude Code put on a worktree it created is a dead session's.
+
+    True: the pid is not running, or it is running and started at another time
+    than the lock says (the pid was reused). False: that process is alive, or is
+    running and its start cannot be read — the lock stays. None: not Claude Code's
+    lock (a bare one, someone else's reason): it is never ours to lift."""
+    m = CLAUDE_LOCK.match((reason or "").strip())
+    if not m:
+        return None
+    pid, start = int(m.group(2)), " ".join(m.group(3).split())
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except OverflowError:
+        return None   # no pid Claude Code could have written: not its lock
+    except OSError:
+        pass   # EPERM: it exists, owned by someone else
+    seen = process_start(pid)
+    return bool(seen) and seen != start
+
+
+def worktree_locks(project):
+    """{realpath of worktree: lock reason} for every locked worktree ("" for a bare lock)."""
+    _, out = git("worktree", "list", "--porcelain", cwd=project)
+    locks, path = {}, None
+    for line in out.splitlines():
+        if line.startswith("worktree "):
+            path = os.path.realpath(line[9:])
+        elif line == "locked" or line.startswith("locked "):
+            locks[path] = line[7:]
+    return locks
+
+
 def prune(project, d):
     """Remove the worktree and branch of work that has landed and whose session has gone.
 
@@ -707,7 +758,10 @@ def prune(project, d):
     .claude/worktrees/, it is not an open lane's, its branch is merged into the
     base (and was integrated, or has moved past it: a branch still AT the base is
     a worktree just made), nothing uncommitted, nothing queued for it, and no
-    process has its working directory inside. Returns the branches removed."""
+    process has its working directory inside. A worktree Claude Code locked is
+    unlocked, and only then removed, once all of that holds and the lock is a
+    dead session's (claude_lock_stale); any other lock keeps it. Returns the
+    branches removed."""
     base = setting(project, "queue_base", None) or git("rev-parse", "--abbrev-ref", "HEAD", cwd=project)[1]
     root = os.path.join(os.path.realpath(project), lanes.WORKTREES) + os.sep
     open_lanes = {os.path.realpath(r.get("worktree") or "") for r in lanes.records(project)
@@ -715,10 +769,12 @@ def prune(project, d):
     queued = {e["branch"] for e in entries(d) if e.get("status") != "done"}
     done = {e["branch"] for e in entries(d) if e.get("status") == "done"}
     _, out = git("worktree", "list", "--porcelain", cwd=project)
-    removed, path, branch = [], None, None
+    removed, path, branch, lock = [], None, None, None
     for line in out.splitlines() + [""]:
         if line.startswith("worktree "):
-            path, branch = line[9:], None
+            path, branch, lock = line[9:], None, None
+        elif line == "locked" or line.startswith("locked "):
+            lock = line[7:]
         elif line.startswith("branch refs/heads/"):
             branch = line[18:]
         elif line == "" and path:
@@ -731,6 +787,9 @@ def prune(project, d):
                 continue
             if lanes.uncommitted(wt) or occupied(wt):
                 continue
+            if lock is not None:
+                if not claude_lock_stale(lock) or git("worktree", "unlock", wt, cwd=project)[0] != 0:
+                    continue
             if git("worktree", "remove", wt, cwd=project)[0] == 0:
                 git("branch", "-d", br, cwd=project)
                 ship.close_dir(project, wt, "worktree removed: %s landed in %s" % (br, base))
@@ -738,7 +797,94 @@ def prune(project, d):
     return removed
 
 
+PRUNE_WAIT = 30   # seconds a session's own worktree is given to be left, once it has said it is done
+
+
+def wait_unoccupied(project, wt, deadline):
+    """Poll until `wt` is gone, or nobody is inside and its Claude lock is absent or stale.
+    True when so, False at the deadline."""
+    while True:
+        if not os.path.exists(wt):
+            return True
+        lock = worktree_locks(project).get(os.path.realpath(wt))
+        if not occupied(wt) and (lock is None or claude_lock_stale(lock)):
+            return True
+        if time.time() >= deadline:
+            return False
+        time.sleep(0.5)
+
+
+def prune_after_session(project, wt):
+    """The worker behind the ExitWorktree and SessionEnd hooks: wait for the session to
+    be out of `wt`, take the queue lock, prune, and write down what it did (prune.log).
+    Never fatal (CLAUDE.md rule 2)."""
+    d = qdir(project)
+    if not d:
+        return
+    os.makedirs(d, exist_ok=True)
+    try:
+        wait = float(os.environ.get("EFFICIENCY_PRUNE_WAIT") or PRUNE_WAIT)
+    except ValueError:
+        wait = PRUNE_WAIT
+    deadline = time.time() + wait
+    gone, why = [], ""
+    ready = wait_unoccupied(project, wt, deadline) if wt else True
+    if not ready:
+        why = "timeout"
+    else:
+        while True:
+            ok, _ = acquire(d, entry="prune")
+            if ok:
+                try:
+                    gone = prune(project, d)
+                finally:
+                    release(d)
+                break
+            if time.time() >= deadline:
+                why = "queue busy"
+                break
+            time.sleep(1)
+    if wt and os.path.exists(wt) and not why:
+        why = "occupied" if occupied(wt) else "kept"
+    log_prune(d, wt, gone, why)
+
+
+def log_prune(d, wt, gone, why):
+    with open(os.path.join(d, "prune.log"), "a") as fh:
+        fh.write(json.dumps({"at": time.time(), "target": wt or "", "removed": gone, "kept": why}) + "\n")
+
+
+def hook_prune(payload, event):
+    """`PostToolUse` ExitWorktree and `SessionEnd`: start a detached prune for the worktree
+    the session is leaving (§ 45). Parses, gates and spawns, nothing else: at SessionEnd
+    claude is still inside, so the worker polls until it is not. Only an adopted project
+    is swept — one with .efficiency/policy.md — and the worker runs from "/", for a
+    process started inside the worktree would be what occupies it."""
+    cwd = payload.get("cwd") or ""
+    if not cwd or not os.path.isdir(cwd):
+        return
+    if event == "exit-worktree" and (payload.get("tool_input") or {}).get("action") != "keep":
+        return
+    project = lanes.main_checkout(cwd)
+    if not project or not os.path.isfile(os.path.join(project, ".efficiency", "policy.md")):
+        return
+    wt = lanes.session_worktree(cwd, project) if event == "session-end" else None
+    ship.detach([sys.executable, os.path.abspath(__file__), "prune", "--after-session", wt or "",
+                 "--project", project], cwd="/", timeout=5)
+
+
 def cmd_prune(cwd, args):
+    if "--after-session" in args:
+        try:
+            wt = args[args.index("--after-session") + 1]
+            project = args[args.index("--project") + 1] if "--project" in args else lanes.main_checkout(cwd)
+            prune_after_session(project, wt)
+        except Exception as exc:   # never fatal for its own defects (CLAUDE.md rule 2), never silent
+            try:
+                log_prune(qdir(project), wt, [], "error: %s" % exc)
+            except Exception:
+                pass
+        return 0
     project = lanes.main_checkout(cwd)
     d = qdir(project)
     if not d:
@@ -1428,6 +1574,12 @@ def main(argv):
     if argv[1:3] == ["--hook", "subagent-stop"]:
         try:
             hook_subagent_stop(json.load(sys.stdin))
+        except Exception:   # never fatal for its own defects (CLAUDE.md rule 2)
+            pass
+        return 0
+    if argv[1:3] in (["--hook", "exit-worktree"], ["--hook", "session-end"]):
+        try:
+            hook_prune(json.load(sys.stdin), argv[2])
         except Exception:   # never fatal for its own defects (CLAUDE.md rule 2)
             pass
         return 0
