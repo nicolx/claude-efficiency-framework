@@ -60,6 +60,12 @@ what you **broke**, is handled now. **Anything else you noticed** goes to the ba
 (`/efficiency:backlog`) `- [ ] 2026-10-10 · <what> · found while: <what you were doing>`, say in one
 line that you filed it, and carry on.
 
+**When the session is spent, say so.** If the report is **DONE**, the task this session opened with
+is delivered, and nothing waits on this conversation (no open question, no lane or background job,
+no active run), its last line is **SESSION COMPLETE**, in the dialogue language: no next step here,
+and other work is better started in a fresh session. If this session filed anything to the backlog,
+name each item after it, so it is not forgotten.
+
 ## The record
 
 Every decision taken without asking goes in the run log in `.efficiency/run.md`, one line: what and

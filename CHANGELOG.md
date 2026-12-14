@@ -15,6 +15,25 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.43.0] — 2026-12-14
+
+### Added — the session says when it is spent (SESSION COMPLETE)
+
+- `AUTONOMY-CHARTER.md`: when a report is **DONE**, the task the session opened with is delivered
+  and nothing waits on the conversation (no open question, no lane or background job, no active
+  run), its last line is **SESSION COMPLETE** in the dialogue language: no next step here, and other
+  work is better started in a fresh session, with a clean context and no long prompt cache to pay
+  for. Anything this session filed to the backlog is named after it, so what emerged is not lost
+  when the session closes. The model names them, not a hook: the backlog is shared by every session
+  in the repository, so a count taken from the file would include other sessions' entries.
+  449 bytes; the charter is at 5,615 of its 6,500.
+- `output-styles/signals.md`: a sixth marker, ⚪ **SESSION COMPLETE** (*SESSIONE CONCLUSA* in
+  Italian), always the last section.
+- `evals/verdict-done` now asserts the finished task ends on the signal, and `evals/verdict-not-done`
+  that it never follows NOT DONE. Naming what was filed is not covered: the eval sandbox denies
+  writes under `.git/`, so a session there cannot file to the backlog at all (it reported BLOCKED,
+  correctly, in each of three runs). Filed in the backlog.
+
 ## [0.42.2] — 2026-12-14
 
 ### Fixed — a reviewer PASS written on the first line went unrecorded (G-VERDICT-FIRST-LINE)

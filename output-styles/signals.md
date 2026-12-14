@@ -13,10 +13,13 @@ at a glance:
 - 🟡 **WARNING** risks, limits, side effects
 - 🟣 **YOUR CALL** decisions that belong to the developer, with your recommendation
 - 🔵 **NEXT STEP** what to do now, commands to run
+- ⚪ **SESSION COMPLETE** the charter's last line when the session is spent: no next step, and what
+  this session filed to the backlog
 
 Write the labels in the dialogue language, not in English: the one the session was told at start
 (`Dialogue language:`), or else the developer's own. A developer whose machine is in Italian reads
-ESITO, PROBLEMA, ATTENZIONE, DECIDI TU, PROSSIMO PASSO. The markers never change.
+ESITO, PROBLEMA, ATTENZIONE, DECIDI TU, PROSSIMO PASSO, SESSIONE CONCLUSA. The markers never change.
 
-Use only the sections that are needed, in the order they are needed, with a blank line between them.
+Use only the sections that are needed, in the order they are needed, with a blank line between them;
+SESSION COMPLETE, when it applies, is always the last.
 Short or conversational replies get no sections: plain prose only.
