@@ -197,6 +197,11 @@ queue:
   # no stamp step). The gate then runs in that same fresh checkout, with no installed dependencies,
   # so queue_gate must be self-sufficient (e.g. `npm ci && npm test`). Cut at ` #` like every value.
   queue_stamp: ""
+  # Paths the gate never reads (notes, memory, docs nothing checks). When EVERY file a branch
+  # changes matches one, the queue skips the gate and records `skipped` on the entry; one file
+  # outside, or a stamp that writes outside, and it runs. `*` stays in one directory, `**`
+  # crosses them; both sides of a rename count. Declare only what your gate truly ignores.
+  gate_skip: []
   fix_retries: 2
   # How long a release or deploy run through `integrate.py exclusive` waits
   # for a running integration, in seconds, before giving up.

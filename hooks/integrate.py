@@ -604,6 +604,9 @@ def wait_for(project, d, branch):
         after = [r for r in ship.jobs(project) if job and r.get("after") == job]
         head = git("rev-parse", "--short", e.get("base") or "HEAD", cwd=project)[1]
         print("%s is integrated into %s at %s, and pushed." % (branch, e.get("base"), head))
+        gate = (e.get("steps", {}).get("gate") or {}).get("detail", "")
+        if gate.startswith("skipped"):
+            print("  gate: " + gate)
         for r in after:
             print("  after: %s — %s%s" % (r.get("label"), r.get("status"),
                                          " (a task step: yours to do now)" if r.get("status") == "todo"
@@ -1004,6 +1007,9 @@ def integrate(project, d, e):
                 e["stamp_commit"] = sha
                 save(e)   # before the merge: a runner that dies after it can then tell it happened
                 mark(e, "stamp", "ok", e.get("stamp_subject") or "")
+                waived = gate_waived(project, base, sha)   # the stamp's own files included
+                if waived:
+                    gate = ""
                 if gate:
                     code, log = run_gate(d, e, gate, tmp)
                     if code != 0:
@@ -1029,7 +1035,7 @@ def integrate(project, d, e):
                                         "That is a defect of the gate or its script, not of the branch: do "
                                         "not change the branch, report it in your handback, and do not "
                                         "resubmit.", again=False)
-                mark(e, "gate", "ok")
+                mark(e, "gate", "ok", waived)
                 if gate:
                     record_gate_proof(d, e, tmp, gate, tree=git("rev-parse", sha + "^{tree}", cwd=project)[1])
                 code, out = git("merge", "--ff-only", "-q", sha, cwd=project)
@@ -1051,13 +1057,16 @@ def integrate(project, d, e):
                     drop_stamp_checkout(project, tmp)
         else:
             mark(e, "stamp", "ok", "")
+            waived = gate_waived(project, base, branch)
+            if waived:
+                gate = ""
             if gate:
                 code, log = run_gate(d, e, gate, wt)
                 # The autopilot's rule, one rule in one place: green is exit 0.
                 if code != 0:
                     return premerge(d, e, "gate", "the gate `%s` exited %s on the rebased %s. Log: %s\n%s"
                                     % (gate, code, branch, log, ship.log_tail({"log": log}, 25)))
-            mark(e, "gate", "ok")
+            mark(e, "gate", "ok", waived)
             record_gate_proof(d, e, wt, gate)
 
             code, out = git("merge", "--ff-only", "-q", branch, cwd=project)
@@ -1205,6 +1214,26 @@ def settle(tmp, failure, sha):
 def queue_gate(project):
     """queue_gate, when set, is what integration requires; else the gate."""
     return setting(project, "queue_gate", "") or setting(project, "gate", "")
+
+
+def gate_waived(project, base, ref):
+    """Why the queue's gate is not run on `ref`, or "" when it must be.
+
+    A two-line note under `.claude/memory/` cost 265 s of test suite and coverage
+    to land, for a diff the gate never reads. The project, which alone knows what
+    its gate reads, declares those paths in `queue: gate_skip:`; when every file
+    the integration changes matches one, the gate is skipped and the entry says
+    so. One file outside the list, or a diff git cannot list, and the gate runs.
+    Both sides of a rename are counted, so moving a file out of a skipped path
+    is gated. The `after:` steps are not affected: they keep their own conditions."""
+    patterns = [lanes.strict_glob(p) for p in lanes.policy_list(project, "queue", "gate_skip")]
+    if not patterns:
+        return ""
+    code, out = git("diff", "--name-only", "--no-renames", base, ref, cwd=project)
+    files = out.splitlines() if code == 0 else []
+    if not files or not all(any(p.match(f) for p in patterns) for f in files):
+        return ""
+    return "skipped: all %d changed file(s) match queue.gate_skip" % len(files)
 
 
 def run_gate(d, e, gate, cwd):

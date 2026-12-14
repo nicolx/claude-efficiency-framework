@@ -124,6 +124,7 @@ class Repo:
 
     def write(self, rel, text, cwd=None):
         path = os.path.join(cwd or self.dir, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w") as fh:
             fh.write(text)
 
@@ -1206,6 +1207,85 @@ def case_stamp_commits_once():
         r.done()
 
 
+def case_gate_skip():
+    """`queue: gate_skip:` waives the gate only when every changed file matches it.
+    The gate here is `false`: any case that runs it is refused, so a landing proves
+    the gate was skipped and a refusal proves it ran."""
+    skip = '  gate_skip: ["*.md", "memory/**"]\n'
+    r = Repo(policy_extra=skip, gate="false")
+    try:
+        r.lane("notes", {"memory/deep/why.md": "x\n", "NOTES.md": "y\n"})
+        code, out = run_one(r, "worktree-notes")
+        e = r.entry("worktree-notes")
+        gate = e.get("steps", {}).get("gate", {})
+        check("a diff wholly inside queue.gate_skip lands without running the gate",
+              e.get("status") == "done" and gate.get("status") == "ok"
+              and gate.get("detail", "").startswith("skipped") and r.remote_has("work of notes"),
+              json.dumps(e)[:400])
+        check("…and leaves no gate proof behind, since no gate ran",
+              not os.path.exists(os.path.join(r.dir, ".git", "efficiency", "queue", "gate-proof.json")))
+        r.lane("wait", {"memory/w.md": "w\n"})
+        r.q("submit", "worktree-wait", "--no-run")
+        code, out = r.q("submit", "worktree-wait", "--wait", cwd=os.path.join(r.dir, ".claude", "worktrees", "wait"))
+        check("…and the waiting session is told the gate was skipped", "gate: skipped" in out, out)
+
+        r.lane("mixed", {"memory/m.md": "m\n", "app.txt": "changed\n"})
+        run_one(r, "worktree-mixed")
+        e = r.entry("worktree-mixed")
+        check("one changed file outside the list and the gate runs (and here refuses)",
+              e.get("steps", {}).get("gate", {}).get("status") == "failed" and e.get("status") != "done",
+              json.dumps(e)[:400])
+
+        r.lane("deep", {"src/README.md": "r\n"})
+        run_one(r, "worktree-deep")
+        e = r.entry("worktree-deep")
+        check("`*.md` waives only the top directory: src/README.md is gated",
+              e.get("steps", {}).get("gate", {}).get("status") == "failed", json.dumps(e)[:400])
+    finally:
+        r.done()
+    # Block-list form, and a rename INTO a skipped path: git would list only the new
+    # side, inside the list, and the file the gate needs would vanish ungated.
+    r = Repo(policy_extra="  gate_skip:\n    - \"memory/**\"\n", gate="test -f src/keep.md")
+    try:
+        r.write("src/keep.md", "k\n")
+        r.git("add", "-A")
+        r.git("commit", "-q", "-m", "a file the gate needs")
+        r.git("push", "-q", "origin", "main")
+        wt = r.lane("mv", {"memory/n.md": "n\n"})
+        os.makedirs(os.path.join(wt, "memory"), exist_ok=True)
+        r.git("mv", "src/keep.md", "memory/keep.md", cwd=wt)
+        r.git("commit", "-q", "-m", "move it", cwd=wt)
+        run_one(r, "worktree-mv")
+        e = r.entry("worktree-mv")
+        check("a rename into a skipped path is gated: both sides count (block-list form read too)",
+              e.get("steps", {}).get("gate", {}).get("status") == "failed"
+              and os.path.exists(os.path.join(r.dir, "src", "keep.md")), json.dumps(e)[:400])
+        r.lane("ok", {"memory/fine.md": "f\n"})
+        run_one(r, "worktree-ok")
+        check("…while a plain note in the block-list form is skipped",
+              r.entry("worktree-ok").get("steps", {}).get("gate", {}).get("detail", "").startswith("skipped"),
+              json.dumps(r.entry("worktree-ok"))[:400])
+    finally:
+        r.done()
+    # Stamped: the stamp's own files are part of what lands, and they are not in the list.
+    r = Repo(policy_extra='  queue_stamp: "%s"\n  gate_skip: ["memory/**"]\n' % TOY_STAMP, gate="false")
+    try:
+        r.lane("st", {"memory/s.md": "s\n"})
+        run_one(r, "worktree-st")
+        e = r.entry("worktree-st")
+        check("a stamp that writes outside the list gets the stamped tree gated",
+              e.get("steps", {}).get("gate", {}).get("status") == "failed", json.dumps(e)[:400])
+    finally:
+        r.done()
+    sys.path.insert(0, HERE)
+    import lanes
+    g = lanes.strict_glob
+    check("strict_glob: `*` stays in a directory, `**/` spans any depth including none",
+          g("*.md").match("A.md") and not g("*.md").match("a/b.md") and g("**/*.md").match("a.md")
+          and g("**/*.md").match("a/b/c.md") and g("memory/**").match("memory/x/y")
+          and not g("memory/**").match("memoryx/y") and not g("a.md").match("a.mdx"))
+
+
 def case_stamp_fails():
     r = stamp_repo(stamp="echo x >> STAMPED; echo y >> app.txt; echo boom >&2; exit 1")
     try:
@@ -2160,7 +2240,7 @@ def run():
              case_prune_worker_gives_up_when_the_queue_is_busy, case_prune_hooks_survive_garbage,
              case_session_is_told_to_leave_a_landed_worktree, case_diverged_base_recovers,
              case_local_commits_are_not_the_queues_to_rebase,
-             case_no_stamp_declared, case_stamp_commits_once, case_stamp_fails, case_gate_red_after_stamp,
+             case_no_stamp_declared, case_stamp_commits_once, case_gate_skip, case_stamp_fails, case_gate_red_after_stamp,
              case_stamp_without_changes, case_resubmit_with_no_new_work_is_a_noop, case_stamp_base_moved_during_resume,
              case_two_stamped_lanes_either_order, case_review_survives_a_clean_rebase,
              case_review_refused_when_the_patch_changed,

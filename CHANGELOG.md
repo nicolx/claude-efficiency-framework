@@ -15,6 +15,25 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.45.0] — 2026-12-14
+
+### Added — `queue.gate_skip`: a branch the gate cannot read lands without it
+
+- `hooks/integrate.py`: a consuming project integrated a two-line note under `.claude/memory/` and
+  waited 4′31″, 265 s of it the queue gate (a 3306-test suite and a coverage check) on a diff that
+  gate never reads; worktree, rebase, merge and push took 5 s. A policy may now declare
+  `queue: gate_skip:` path patterns. When every file the integration changes matches one, the
+  gate is skipped, the entry's gate step records `skipped: …`, no gate proof is written (so a
+  release that follows gates itself), and `--wait` prints `gate: skipped`. One file outside the
+  list and the gate runs. Both sides of a rename count, so moving a file the gate needs into a
+  skipped path is gated; with a `queue_stamp`, the stamp's own files count too. The `after:` steps
+  are unchanged.
+- `hooks/lanes.py`: the patterns use a strict glob, where `*` stays in one directory and only `**`
+  crosses `/`, because matching too much is the failure of a list that waives a check: `*.md` must
+  not waive `src/README.md`. The policy's list reader is now shared by `tiers` and `gate_skip`.
+- Default `[]`: nothing changes until a project declares it. Documented in
+  `templates/efficiency.md` and the lanes skill.
+
 ## [0.44.0] — 2026-12-14
 
 ### Added — a landed worktree is removed with no step from anyone (G-WORKTREE-AUTO-PRUNE)

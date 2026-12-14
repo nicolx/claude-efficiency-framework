@@ -111,6 +111,8 @@ python3 .efficiency/integrate.py status
   The lane's branch and worktree are never touched by it. When set, the gate also runs in that fresh
   checkout with no installed dependencies, so `queue_gate` must be self-sufficient (e.g.
   `npm ci && npm test`).
+- A policy may declare `queue.gate_skip`, path patterns its gate never reads: a branch whose every
+  changed file matches one lands without the gate, and `--wait` says `gate: skipped`.
 - **A conflict or a red gate** concerns only that lane. The queue moves on, and a forked resume of
   the lane's own session is started to fix it (§ 28) and to integrate again. The attempts are
   counted by the queue, not by the lane. Past `queue.fix_retries`, the entry stops and says why:

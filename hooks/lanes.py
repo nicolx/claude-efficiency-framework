@@ -244,6 +244,11 @@ def isolation_text(project):
 
 def tier_patterns(project, tier):
     """The path patterns the policy declares under `tiers: <tier>:`."""
+    return policy_list(project, "tiers", tier)
+
+
+def policy_list(project, parent, name):
+    """The list the policy declares under `<parent>: <name>:`, inline or as `- item` lines."""
     found, section, inside = [], None, False
     try:
         with open(os.path.join(project, POLICY), errors="replace") as fh:
@@ -258,18 +263,42 @@ def tier_patterns(project, tier):
                 indent = len(body) - len(body.lstrip())
                 if indent == 0:
                     section, inside = body.split(":", 1)[0].strip(), False
-                elif section == "tiers" and not body.lstrip().startswith("-"):
+                elif section == parent and not body.lstrip().startswith("-"):
                     key, _, rest = body.strip().partition(":")
-                    inside = key.strip() == tier
+                    inside = key.strip() == name
                     rest = rest.strip()
                     if inside and rest.startswith("["):   # critical: ["a/**", "b"]
                         found += [x.strip().strip("\"'") for x in rest.strip("[]").split(",")]
                         inside = False
-                elif section == "tiers" and inside:
+                elif section == parent and inside:
                     found.append(body.lstrip()[1:].strip().strip("\"'"))
     except OSError:
         pass
     return [p for p in found if p]
+
+
+def strict_glob(pattern):
+    """A path pattern as a regex where `*` and `?` stay inside one directory and only
+    `**` crosses `/`. For a list that waives a check, where matching too much is the
+    failure: fnmatch's `*` would let `*.md` waive `src/x/README.md` too."""
+    out, i = [], 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out.append("(?:.*/)?")
+            i += 3
+        elif pattern.startswith("**", i):
+            out.append(".*")
+            i += 2
+        elif pattern[i] == "*":
+            out.append("[^/]*")
+            i += 1
+        elif pattern[i] == "?":
+            out.append("[^/]")
+            i += 1
+        else:
+            out.append(re.escape(pattern[i]))
+            i += 1
+    return re.compile("".join(out) + r"\Z")
 
 
 def design_model(project, tier):
