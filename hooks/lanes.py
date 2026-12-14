@@ -1517,7 +1517,8 @@ def _in_place_verdict(main, session, files, action, registries, dirty):
     if alone and alone(main, session):
         lanes_open = [r for r in records(main) if r.get("status") == "open"]
         _, running, queued, _ = integrate.summary(main)
-        if not lanes_open and not running and not queued:
+        branches = [e for e in running + queued if e.get("kind") != "inplace"]
+        if not lanes_open and not branches:
             return True, "alone in this checkout", "alone"
     if dirty is None:
         return False, "cannot read this checkout's status", ""

@@ -2757,6 +2757,84 @@ def case_in_place_after_step_freezes_and_thaws():
         t.done()
 
 
+
+def case_in_place_review_findings():
+    # A registered name is a file name, never a pattern: `src/[1].txt` must not take `src/1.txt`.
+    t = InPlace(gate="true")
+    try:
+        r = t.r
+        t.session("s1")
+        t.alone(True)
+        check("setup: a bracketed name is granted", t.allow("s1", ["src/[1].txt"])[0])
+        t.edit("src/[1].txt", "mine\n")
+        t.edit("src/1.txt", "someone else's\n")
+        r.git("add", "src/1.txt")   # staged by its owner: a glob reset would unstage it
+        code, out = t.deliver("s1")
+        committed = r.git("show", "--name-only", "--format=", "main").split()
+        check("a registered name with glob characters commits only that file, not what it would match",
+              code == 0 and committed == ["src/[1].txt"]
+              and "A  src/1.txt" in r.git("status", "--porcelain", "-uall"), out + " ".join(committed))
+        r.git("rm", "-q", "--cached", "src/1.txt")
+        os.remove(os.path.join(r.dir, "src/1.txt"))
+
+        # An in-place entry left `running` by a killed delivery is not a branch being integrated.
+        d = os.path.join(r.dir, ".git", "efficiency", "queue")
+        with open(os.path.join(d, "entry-inplace-zz.json"), "w") as fh:
+            json.dump({"branch": "inplace-zz", "kind": "inplace", "session": "zz", "status": "running",
+                       "submitted": time.time(), "steps": {}}, fh)
+        ok, why = t.allow("s1", ["src/new.txt"])
+        check("a stale in-place entry does not cost every session the `alone` grant", ok, why)
+        os.remove(os.path.join(d, "entry-inplace-zz.json"))
+    finally:
+        t.done()
+
+    # The base moves while the in-place commit is being gated: it is never overwritten.
+    t = InPlace(gate="")
+    try:
+        r = t.r
+        t.session("s1")
+        t.alone(True)
+        script = os.path.join(r.root, "move-base.sh")
+        with open(script, "w") as fh:
+            fh.write('cd "%s" && git update-ref refs/heads/main '
+                     '"$(git commit-tree "HEAD^{tree}" -p HEAD -m moved-meanwhile)"\n' % r.dir)
+        with open(os.path.join(r.dir, ".efficiency", "policy.md")) as fh:
+            text = fh.read()
+        with open(os.path.join(r.dir, ".efficiency", "policy.md"), "w") as fh:
+            fh.write(text.replace('queue_gate: ""', 'queue_gate: "sh %s"' % script, 1))
+        r.git("commit", "-qam", "a gate that moves the base")
+        r.git("push", "-q", "origin", "main")
+        t.allow("s1", ["src/c.txt"])
+        t.edit("src/c.txt", "c\n")
+        code, out = t.deliver("s1")
+        check("the base moved during the gate: the delivery stops and overwrites nothing",
+              code == 1 and r.git("log", "-1", "--format=%s", "main") == "moved-meanwhile"
+              and "?? src/c.txt" in r.git("status", "--porcelain", "-uall")
+              and t.registry("s1").get("attempts") == 1, out + r.git("log", "--oneline", "-3", "main"))
+    finally:
+        t.done()
+
+    # thaw --retry of an in-place entry takes the integration lock like any push.
+    t = InPlace(extra='  exclusive_wait: 1\nafter:\n  - when: integrate\n    run: "test -f ../ok.flag"\n', gate="true")
+    try:
+        r = t.r
+        t.session("s1")
+        t.alone(False)
+        t.allow("s1", ["notes/f.md"])
+        t.edit("notes/f.md", "f\n")
+        t.deliver("s1")
+        open(os.path.join(r.root, "ok.flag"), "w").close()
+        lock = os.path.join(r.dir, ".git", "efficiency", "queue", "lock")
+        with open(lock, "w") as fh:
+            json.dump({"pid": os.getpid(), "host": socket.gethostname(), "entry": "worktree-x"}, fh)
+        code, out = r.q("thaw", "--retry")
+        check("thaw --retry of an in-place entry waits for the lock, and stays frozen while it is held",
+              code != 0 and r.frozen() and r.entry("inplace-s1").get("status") == "frozen", out)
+        os.remove(lock)
+    finally:
+        t.done()
+
+
 def run():
     cases = [case_two_lanes_integrate_in_order, case_lock, case_conflict_starts_a_fix_and_moves_on,
              case_red_gate, case_freeze_and_thaw, case_after_step_failure_freezes, case_notifications_on_landing_and_on_freeze, case_wait_reports_a_stop,
@@ -2785,7 +2863,7 @@ def run():
              case_in_place_decision, case_in_place_delivery, case_in_place_gate_skip_and_remote,
              case_in_place_push_refused_and_resume, case_in_place_stop_hook_and_integrate,
              case_in_place_names_the_owner_of_a_pause, case_in_place_entries_are_not_the_runners,
-             case_in_place_after_step_freezes_and_thaws]
+             case_in_place_after_step_freezes_and_thaws, case_in_place_review_findings]
     for c in cases:
         try:
             c()

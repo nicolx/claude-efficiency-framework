@@ -1588,7 +1588,8 @@ def inplace_snapshot(project, files):
     index = os.path.join(d, "inplace-index-%d" % os.getpid())
     env = dict(os.environ, GIT_INDEX_FILE=index)
     try:
-        for args in (["read-tree", "HEAD"], ["add", "-A", "--"] + files, ["write-tree"]):
+        for args in (["read-tree", "HEAD"], ["--literal-pathspecs", "add", "-A", "--"] + files,
+                     ["write-tree"]):
             p = subprocess.run(["git"] + args, cwd=project, env=env, capture_output=True, text=True,
                                timeout=120)
             if p.returncode != 0:
@@ -1648,7 +1649,7 @@ def _deliver_in_place(project, d, session, reg_path, auto, message):
 
     # A delivery killed between moving the base and levelling the index: finish it.
     if e.get("step") == "advancing" and e.get("c") and git("rev-parse", base, cwd=project)[1] == e["c"]:
-        git("reset", "-q", "--", *e.get("files", []), cwd=project)
+        git("--literal-pathspecs", "reset", "-q", "--", *e.get("files", []), cwd=project)
         return _push_in_place(project, d, e, reg_path, remote, base, has_remote)
 
     code, head = git("rev-parse", "--abbrev-ref", "HEAD", cwd=project)
@@ -1735,7 +1736,8 @@ def _deliver_in_place(project, d, session, reg_path, auto, message):
     if code != 0:
         return inplace_fail(project, reg_path, e, "%s moved while this was being gated: %s" % (base, out),
                             True, tree)
-    git("reset", "-q", "--", *files, cwd=project)   # the index level with C, for these files only
+    # The index level with C, for these files only; a name is a name, never a glob pattern.
+    git("--literal-pathspecs", "reset", "-q", "--", *files, cwd=project)
     mark(e, "merge", "ok")
     return _push_in_place(project, d, e, reg_path, remote, base, has_remote)
 
@@ -1746,7 +1748,7 @@ def _push_in_place(project, d, e, reg_path, remote, base, has_remote):
         # Put the base back, only if it is still ours: the files are dirty again, nothing lost.
         if git("rev-parse", base, cwd=project)[1] == e.get("c") and e.get("old"):
             git("update-ref", "refs/heads/" + base, e["old"], e["c"], cwd=project)
-            git("reset", "-q", "--", *e.get("files", []), cwd=project)
+            git("--literal-pathspecs", "reset", "-q", "--", *e.get("files", []), cwd=project)
         e.update(step="push")
         return inplace_fail(project, reg_path, e, "the push of %s was refused: %s" % (base, failure), True)
     inplace_prune(project, reg_path)
@@ -1787,7 +1789,8 @@ def hook_stop(payload):
 
     Never a decision, never the gate in the hook: a turn end costs one stat when the
     session has no registry. Skipped while a run is active with tasks open, because
-    the autopilot is continuing the turn and the next real turn end delivers."""
+    the autopilot is continuing the turn and the next real turn end delivers. The cap
+    on attempts is the delivery's (`--auto`), checked there and only there."""
     sid = payload.get("session_id") or ""
     cwd = payload.get("cwd") or os.getcwd()
     reg_path = lanes.inplace_registry(cwd, sid)
@@ -1796,9 +1799,6 @@ def hook_stop(payload):
     main = lanes.main_checkout(cwd)
     run = lanes.run_summary(main)
     if run and run.get("status") == "ACTIVE" and any(not t.get("done") for t in run.get("tasks", [])):
-        return
-    reg = lanes.read(reg_path) or {}
-    if reg.get("attempts", 0) >= int(setting(main, "fix_retries", "2") or 2) + 1:
         return
     ship.detach([sys.executable, os.path.join(HERE, "integrate.py"), "deliver-inplace", "--session", sid,
                  "--auto"], cwd=main, env=dict(os.environ, CLAUDE_CODE_SESSION_ID=sid))
@@ -1852,19 +1852,32 @@ def cmd_thaw(cwd, args):
                         "the failure, then run `integrate.py thaw` without --retry"
                         % (f["branch"], e.get("thaw_retries", 0)))
     if e and e.get("status") == "frozen" and e.get("kind") == "inplace" and retry:
-        # No runner resumes an in-place entry: the retry of its push happens here.
-        e["_path"] = path
-        e["thaw_retries"] = e.get("thaw_retries", 0) + 1
-        os.remove(os.path.join(d, "frozen.json"))
-        remote = setting(project, "queue_remote", "origin")
-        has_remote = git("remote", "get-url", remote, cwd=project)[0] == 0
-        _, failure = push_step(project, e, remote, e.get("base") or "main", has_remote)
-        if failure:
-            freeze(d, e, "push", failure)
-            print("still failing: " + failure)
-            return 1
-        e.update(status="done", detail="", done=time.time())
-        save(e)
+        # No runner resumes an in-place entry: the retry of its push happens here, under
+        # the lock, so no runner and no release can run beside it.
+        end = time.time() + int(setting(project, "exclusive_wait", "1800") or 1800)
+        while True:
+            ok, holder = acquire(d, entry=f["branch"], inplace=True)
+            if ok:
+                break
+            if time.time() > end:
+                return fail("the integration lock stayed busy (pid %s); still frozen" % holder.get("pid"))
+            time.sleep(2)
+        os.environ["EFFICIENCY_QUEUE_HOLDER"] = str(os.getpid())
+        try:
+            e["_path"] = path
+            e["thaw_retries"] = e.get("thaw_retries", 0) + 1
+            remote = setting(project, "queue_remote", "origin")
+            has_remote = git("remote", "get-url", remote, cwd=project)[0] == 0
+            _, failure = push_step(project, e, remote, e.get("base") or "main", has_remote)
+            if failure:
+                freeze(d, e, "push", failure)
+                print("still failing: " + failure)
+                return 1
+            os.remove(os.path.join(d, "frozen.json"))
+            e.update(status="done", detail="", done=time.time())
+            save(e)
+        finally:
+            release(d)
         print("thawed; the push and its steps ran again and succeeded")
         start_runner(project)
         return 0
