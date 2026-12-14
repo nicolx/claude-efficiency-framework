@@ -1735,6 +1735,7 @@ session, never by a person, so nothing kept those sessions apart.
 | Hook payload `cwd` | the worktree, from the very `PostToolUse` of `EnterWorktree` |
 | `CLAUDE_PROJECT_DIR` in hooks | **still the main checkout**, unlike a `--worktree` lane, where it is the worktree (§ 26) |
 | `SessionStart` | does not fire again, so nothing gitignored is deployed into the worktree |
+| Hook payload `transcript_path` | **moves too**: the transcript file is moved under the worktree's project directory (`~/.claude/projects/<worktree path>/`), the old path is gone, and every hook from `PostToolUse` of `EnterWorktree` on is given the new path, which exists (re-measured 2026-12-14 on 2.1.347, `mechanics`) |
 | A relative `Write` | lands in the worktree |
 | The branch's base | **`origin/main`**, not the local `main`: a commit the developer has not pushed is missing (the `worktree.baseRef` default, `fresh`) |
 
