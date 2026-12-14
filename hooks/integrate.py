@@ -674,6 +674,10 @@ def cmd_run(cwd, args):
                 prune(project, d)
             except Exception:   # a sweep must never stop an integration
                 pass
+            try:
+                sweep_orphan_stamp_checkouts(project, d)
+            except Exception:
+                pass
             branches = [e for e in entries(d) if e.get("kind") != "inplace"]   # delivered by their own
             todo = [e for e in branches if e.get("status") == "running"] or \
                    [e for e in branches if e.get("status") == "queued"]
@@ -1215,6 +1219,36 @@ def stamp_checkout_path(project, branch):
     key = hashlib.sha256(os.path.realpath(project).encode()).hexdigest()[:12]
     name = "%s-%s" % (branch.replace("/", "__"), hashlib.sha256(branch.encode()).hexdigest()[:8])
     return os.path.join(tempfile.gettempdir(), "efficiency-stamp", key, name)   # injective: a/b != a__b
+
+
+def sweep_orphan_stamp_checkouts(project, d):
+    """Remove the stamp checkouts no queue entry owns. Called with the lock held, so no live
+    runner is using one. `drop` keeps the checkout of an entry a live runner holds, and removing
+    the entry then left nothing that remembered the path (G-STAMP-ORPHAN-AFTER-DROP): a leftover
+    under the system temp directory, and a stale `git worktree` registration. Returns how many."""
+    root = os.path.dirname(stamp_checkout_path(project, "x"))
+    owned = set()
+    for e in entries(d):
+        for path in (e.get("stamp_checkout"), stamp_checkout_path(project, e.get("branch") or "")):
+            if path:
+                owned.add(os.path.realpath(path))
+    found = {}   # by real path: the temp dir is reached through a symlink on macOS
+    try:
+        for n in os.listdir(root):
+            found.setdefault(os.path.realpath(os.path.join(root, n)), os.path.join(root, n))
+    except OSError:
+        pass
+    _, out = git("worktree", "list", "--porcelain", cwd=project)
+    real_root = os.path.realpath(root)
+    for line in out.splitlines():
+        if line.startswith("worktree ") and os.path.realpath(line[9:]).startswith(real_root + os.sep):
+            found.setdefault(os.path.realpath(line[9:]), line[9:])   # registered, its directory or not
+    n = 0
+    for real, path in sorted(found.items()):
+        if real not in owned:
+            drop_stamp_checkout(project, path)
+            n += 1
+    return n
 
 
 def drop_stamp_checkout(project, tmp):

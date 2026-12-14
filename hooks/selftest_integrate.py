@@ -1868,6 +1868,41 @@ def case_unstamped_lane_commit_during_gate_not_merged():
         r.done()
 
 
+def case_orphan_stamp_checkout_is_swept():
+    """G-STAMP-ORPHAN-AFTER-DROP: a stamp checkout no entry owns (its entry dropped while a
+    live runner held the lock) is removed at the next run, registration included; one an
+    entry owns is kept."""
+    r = Repo(policy_extra='  queue_stamp: "%s"\n' % TOY_STAMP)
+    try:
+        orphan = stamp_path(r, "worktree-gone")
+        os.makedirs(os.path.dirname(orphan), exist_ok=True)
+        r.git("worktree", "add", "-q", "--detach", orphan, "main")
+        r.lane("kept", {"k.txt": "k\n"})
+        r.q("submit", "worktree-kept", "--no-run")
+        owned = stamp_path(r, "worktree-kept")
+        r.git("worktree", "add", "-q", "--detach", owned, "main")
+        sys.path.insert(0, HERE)
+        import integrate
+        d = os.path.join(r.dir, ".git", "efficiency", "queue")
+        n = integrate.sweep_orphan_stamp_checkouts(r.dir, d)
+        listed = r.git("worktree", "list")
+        check("an orphan stamp checkout is removed, with its registration",
+              n == 1 and not os.path.exists(orphan) and orphan not in listed
+              and os.path.realpath(orphan) not in listed, "n=%s %s" % (n, listed))
+        check("…while one a queue entry owns is kept", os.path.isdir(owned), listed)
+        # A registration whose directory is already gone is cleared too.
+        r.git("worktree", "add", "-q", "--detach", orphan, "main")
+        shutil.rmtree(orphan)
+        integrate.sweep_orphan_stamp_checkouts(r.dir, d)
+        listed = r.git("worktree", "list")
+        check("…and so is a registration whose directory is already gone",
+              "worktree-gone" not in listed, listed)
+        drop = integrate.drop_stamp_checkout
+        drop(r.dir, owned)
+    finally:
+        r.done()
+
+
 def case_resubmit_with_no_new_work_is_a_noop():
     r = stamp_repo()
     try:
@@ -2988,7 +3023,8 @@ def run():
              case_in_place_push_refused_and_resume, case_in_place_stop_hook_and_integrate,
              case_in_place_names_the_owner_of_a_pause, case_in_place_entries_are_not_the_runners,
              case_in_place_after_step_freezes_and_thaws, case_in_place_review_findings,
-             case_unstamped_lane_commit_during_gate_not_merged]
+             case_unstamped_lane_commit_during_gate_not_merged,
+             case_orphan_stamp_checkout_is_swept]
     for c in cases:
         CASE[0] = c.__name__
         try:

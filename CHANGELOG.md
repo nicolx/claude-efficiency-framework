@@ -69,6 +69,11 @@ while this section has content, so it can never again describe work consumers al
   gated (G-UNSTAMPED-LATE-COMMIT). The sha is now fixed before the gate and that sha is what is
   merged, and what the gate proof names; a later commit stays on the lane, and the merge step says
   to submit again to land it. The stamped path already did this.
+- `hooks/integrate.py`: a stamp checkout whose entry was dropped while a live runner held the lock
+  was kept, correctly, and then nothing removed it, because the entry that recorded its path was
+  gone (G-STAMP-ORPHAN-AFTER-DROP). Every run now sweeps, under the lock, the project's stamp
+  directory and the stamp worktrees git has registered, and removes each one no entry owns,
+  registrations whose directory is already gone included.
 - `scripts/probes/session-isolation.sh mechanics` also records `transcript_path`: after
   `EnterWorktree` the transcript moves to the worktree's project directory, and the hook payload
   follows it (§ 31).
