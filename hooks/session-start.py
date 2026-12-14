@@ -282,6 +282,10 @@ def isolation_line(project, plugin_root):
         import lanes
         if not lanes.in_main_checkout(project) or not lanes.isolation_in_force(project):
             return ""
+        if lanes.isolation_mode(project) == "auto":
+            # Nothing to tell before the work is known: the first change decides
+            # (PreToolUse), and a refusal carries the same steps as below.
+            return ""
         return "# Work in a worktree of your own\n\n%s\n\n---\n\n" % lanes.isolation_text(project)
     except Exception:
         return ""

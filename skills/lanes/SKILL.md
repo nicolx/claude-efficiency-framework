@@ -61,7 +61,9 @@ with `lanes.isolate_sessions` on (the default), each session moves into its own 
 --wait`, which submits its current branch and returns once it has landed. Those sessions are not
 lanes — nothing opened them, nothing closes them, and a failed integration goes back to them
 instead of forking a fix. The hooks say all of
-this to the session at the moment it matters; nothing here needs doing for them.
+this to the session at the moment it matters; nothing here needs doing for them. Under
+`isolate_sessions: auto` the first change decides instead: a session alone in its checkout (a clone
+of its own) works there, and only one that would share it is moved.
 
 ## Watching, resuming
 

@@ -2252,6 +2252,34 @@ before reporting.
 
 Verified: 2026-12-12 · Claude Code 2.1.346 · `scripts/probes/critical-design.sh`
 
+## 48. What a hook can tell of the sessions in a checkout, when each terminal has its own clone
+
+Measured **2026-12-14** on **2.1.346** with `scripts/probes/clone-sessions.sh record`: a bare
+remote, two clones of it, and one headless Haiku turn opened in a subdirectory of the first, its
+`PreToolUse` hook reading `~/.claude/sessions/` for the record whose `sessionId` is its own.
+
+| Question | Answer |
+|---|---|
+| Does a headless `claude -p` session have a sessions file? | **yes** |
+| With which `kind`? | **`interactive`**, the same as a terminal's |
+| A session opened in `<clone>/src`: its recorded `cwd` | **`<clone>/src`**, not the checkout's root |
+
+A developer who gives each terminal its own clone has a main checkout in every one of them, so
+"in the main checkout" no longer means "sharing it". What differs is who else is inside. So
+`lanes.alone_in_checkout` counts the live sessions whose `cwd` is the checkout **or under it**,
+leaving out its `.claude/worktrees/`: matched on the root alone, as `live_sessions` was until now,
+a second terminal opened in a subdirectory was invisible, to it and to the status line's red
+shared-checkout warning. A headless session counts too. That errs towards a worktree, which is
+the safe side: a probe or a headless reviewer opened in the checkout makes a lone session look
+accompanied, never the reverse.
+
+Under `lanes.isolate_sessions: auto`, `isolation_refusal` (`hooks/autopilot-pretool.py`) lets a
+change stay in the checkout when nobody else needs it, and § 31's measurement is why nothing is
+said at `SessionStart` in that mode: the refusal at the first change moved 3 of 3 sessions by
+itself.
+
+Verified: 2026-12-14 · Claude Code 2.1.346 · `scripts/probes/clone-sessions.sh`
+
 ## Re-running these measurements
 
 Every numbered section ends with a `Verified:` line — date, Claude Code version, and the probe that
@@ -2297,6 +2325,7 @@ bash scripts/probes/parallel-lanes.sh after      # a hook's step on a background
 bash scripts/probes/parallel-lanes.sh identity   # CLAUDE_CODE_SESSION_ID in Bash: session, subagent (parent's), lane
 bash scripts/probes/parallel-lanes.sh waiting    # a lane on a permission: agents --json says so, Notification fires
 bash scripts/probes/session-isolation.sh mechanics  # EnterWorktree mid-session: hooks' cwd and project dir, base ref
+bash scripts/probes/clone-sessions.sh record     # a headless session's sessions file: kind, and cwd from a subdirectory
 bash scripts/probes/session-isolation.sh adoption   # told at SessionStart to move into a worktree: does it?
 bash scripts/probes/session-isolation.sh refusal    # refused at its first edit in the main checkout: does it?
 bash scripts/probes/session-isolation.sh exit       # leave a landed worktree: ExitWorktree remove refuses, keep frees it

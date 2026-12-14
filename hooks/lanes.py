@@ -172,9 +172,21 @@ def moved_session_worktree(payload, project):
     return wt
 
 
+def isolation_mode(project):
+    """`lanes.isolate_sessions` in the policy: `on` (the default), `off` or `auto`.
+
+    `on` sends every session in the main checkout to a worktree. `auto` lets the
+    first change decide (`in_place_allowed`): a session alone in its checkout, as
+    in a clone of its own, works there. Anything unreadable is `on`."""
+    v = (policy_value(project, "isolate_sessions") or "on").lower()
+    if v in ("off", "false", "no"):
+        return "off"
+    return "auto" if v == "auto" else "on"
+
+
 def isolation_on(project):
     """`lanes.isolate_sessions` in the policy: on unless it says off."""
-    return (policy_value(project, "isolate_sessions") or "on").lower() not in ("off", "false", "no")
+    return isolation_mode(project) != "off"
 
 
 def isolation_in_force(main):
@@ -201,7 +213,10 @@ def live_sessions(main, exclude=""):
 
     Claude Code keeps one `~/.claude/sessions/<pid>.json` per running session,
     with its current `cwd` — which follows EnterWorktree — and its kind (§ 31).
-    A file whose pid is gone is a crashed session, not a live one."""
+    A file whose pid is gone is a crashed session, not a live one. A session
+    opened in a subdirectory records the subdirectory (§ 48), so it counts; one
+    in a worktree under `.claude/worktrees/` does not. A headless `claude -p`
+    session is recorded as `interactive` too (§ 48), and counts."""
     d = os.environ.get("EFFICIENCY_SESSIONS_DIR") or os.path.expanduser("~/.claude/sessions")
     main = os.path.realpath(main)
     found = []
@@ -215,7 +230,10 @@ def live_sessions(main, exclude=""):
         s = read(os.path.join(d, n))
         if not s or s.get("kind") != "interactive" or s.get("sessionId") == exclude:
             continue
-        if os.path.realpath(s.get("cwd") or "") != main:
+        cwd = os.path.realpath(s.get("cwd") or "")
+        if cwd != main and not cwd.startswith(main + os.sep):
+            continue
+        if cwd.startswith(os.path.join(main, ".claude", "worktrees") + os.sep):
             continue
         try:
             os.kill(int(s.get("pid")), 0)
@@ -223,6 +241,17 @@ def live_sessions(main, exclude=""):
             continue
         found.append(s)
     return found
+
+
+def alone_in_checkout(main, session):
+    """True when no other live session works in the checkout `main`.
+
+    What tells a clone of the developer's own (one terminal, one directory) from
+    the shared checkout several terminals are opened in: both are a main
+    checkout to git, and only the sessions inside them differ. Sessions in its
+    worktrees do not count; whether lanes or the queue still need the checkout
+    clean is `in_place_allowed`'s question, not this one's."""
+    return bool(session) and not live_sessions(main, exclude=session)
 
 
 def isolation_text(project):

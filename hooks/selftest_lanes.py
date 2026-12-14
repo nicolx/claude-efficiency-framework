@@ -983,6 +983,119 @@ def case_isolation_waits_for_a_committed_policy():
     r.done()
 
 
+def case_auto_isolation_lets_a_lone_session_stay():
+    """isolate_sessions: auto — a session alone in its checkout (a clone of its own) works
+    there; another session in it, a critical file, or an open lane sends it to a worktree."""
+    r = Repo(policy_extra="  isolate_sessions: auto\ntiers:\n  critical: [\"core/**\"]\n  sensitive: [\"ui/**\"]\n")
+    open(os.path.join(r.dir, "app.py"), "w").write("x = 1\n")
+    commit_all(r, "adopt")
+    sessions = os.path.join(r.root, "sessions")
+    os.makedirs(sessions)
+    r.env["EFFICIENCY_SESSIONS_DIR"] = sessions
+    app = os.path.join(r.dir, "app.py")
+    deny, out = pretool(r, "Edit", {"file_path": app})
+    check("auto, alone in the checkout: an edit stays there", deny != "deny", out)
+    open(app, "w").write("x = 2\n")
+    deny, out = pretool(r, "Bash", {"command": "git add app.py && git commit -m x"})
+    check("auto, alone: committing there is not refused", deny != "deny", out)
+    deny, out = pretool(r, "Write", {"file_path": os.path.join(r.dir, "core", "k.py")})
+    check("auto, alone, but a critical file: refused towards a worktree",
+          deny == "deny" and "EnterWorktree" in out, out)
+    deny, out = pretool(r, "Write", {"file_path": os.path.join(r.dir, "ui", "theme.css")})
+    check("auto, alone, but a sensitive file: refused", deny == "deny", out)
+    for f in (".efficiency/policy.md", ".claude/settings.json"):
+        deny, out = pretool(r, "Edit", {"file_path": os.path.join(r.dir, f)})
+        check("auto, alone, untiered: %s is never granted in place (rule 3)" % f, deny == "deny", out)
+    commit_all(r, "app")
+    os.makedirs(os.path.join(r.dir, "core"), exist_ok=True)
+    r.git("mv", "app.py", "core/moved.py")
+    deny, out = pretool(r, "Bash", {"command": "git commit -m x"})
+    check("auto, alone: a commit renaming a file into the critical tier is refused", deny == "deny", out)
+    r.git("reset", "-q", "--hard")
+    os.makedirs(os.path.join(r.dir, "core"), exist_ok=True)
+    open(os.path.join(r.dir, "core", "my file.py"), "w").write("x\n")
+    deny, out = pretool(r, "Bash", {"command": "git add -A && git commit -m x"})
+    check("auto, alone: a quoted critical path in the commit is still refused", deny == "deny", out)
+    os.remove(os.path.join(r.dir, "core", "my file.py"))
+    common = r.git("rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
+    q = os.path.join(common, "efficiency", "queue")
+    os.makedirs(q, exist_ok=True)
+    json.dump({"branch": "x", "status": "queued", "submitted": 1},
+              open(os.path.join(q, "entry-x.json"), "w"))
+    deny, out = pretool(r, "Edit", {"file_path": app})
+    check("auto, alone, but an entry is queued (the queue merges here): refused", deny == "deny", out)
+    os.remove(os.path.join(q, "entry-x.json"))
+    env = dict(r.env, EFFICIENCY_SHIP_DIR=os.path.join(r.root, "j"))
+    p = subprocess.run([sys.executable, SESSION_START], input=json.dumps({"cwd": r.dir}),
+                       capture_output=True, text=True, env=env, timeout=60)
+    check("auto: the session is not told to move before its first change",
+          "Work in a worktree of your own" not in p.stdout)
+
+    def other(cwd, pid):
+        json.dump({"pid": pid, "sessionId": "OTHER", "cwd": cwd, "kind": "interactive"},
+                  open(os.path.join(sessions, "o.json"), "w"))
+    wt = os.path.join(r.dir, ".claude", "worktrees", "feat")
+    r.git("worktree", "add", "-q", wt, "-b", "worktree-feat")
+    other(wt, os.getppid())
+    deny, out = pretool(r, "Edit", {"file_path": app})
+    check("another session in a worktree under the checkout does not count", deny != "deny", out)
+    os.makedirs(os.path.join(r.dir, "sub"), exist_ok=True)
+    other(os.path.join(r.dir, "sub"), os.getppid())
+    deny, out = pretool(r, "Edit", {"file_path": app})
+    check("another live session opened in a subdirectory of the checkout: refused (§ 48)",
+          deny == "deny" and "EnterWorktree" in out, out)
+    os.remove(os.path.join(sessions, "o.json"))
+    r.open_lane("delta")
+    deny, out = pretool(r, "Edit", {"file_path": app})
+    check("auto, alone, but a lane is open (the queue merges here): refused", deny == "deny", out)
+    r.done()
+
+    r = Repo()
+    commit_all(r, "adopt")
+    sessions = os.path.join(r.root, "sessions")
+    os.makedirs(sessions)
+    r.env["EFFICIENCY_SESSIONS_DIR"] = sessions
+    deny, _ = pretool(r, "Write", {"file_path": os.path.join(r.dir, "new.py")})
+    check("on (the default), even alone: refused, as before", deny == "deny")
+    r.done()
+
+
+def case_in_place_reason_replaces_the_worktree_steps():
+    """A session already working in place, refused by lanes.in_place_allowed with a reason, is
+    told that reason and not sent to a worktree, which would be cut without its files."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("pretool_mod", PRETOOL)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+
+    class Stub:
+        calls = []
+
+        @staticmethod
+        def isolation_mode(main):
+            return "auto"
+
+        @staticmethod
+        def in_place_allowed(main, session, files, action="edit"):
+            Stub.calls.append(action)
+            return False, "another session holds core.py"
+
+        @staticmethod
+        def inplace_files(main, session):
+            return ["a.py"] if session == "HAS" else []
+    got = m.in_place_granted(Stub, "/m", "HAS", ["b.py"], action="commit")
+    check("in_place_allowed decides when it exists, told the action", got == (False, "another session holds core.py")
+          and Stub.calls == ["commit"], (got, Stub.calls))
+    msg = m.in_place_refusal(Stub, "/m", "HAS", "Not written", got)
+    check("a session with a registry is told the reason, no worktree steps",
+          msg == "Not written: another session holds core.py", msg)
+    check("a session with no registry gets the worktree steps instead",
+          m.in_place_refusal(Stub, "/m", "NONE", "Not written", got) is None)
+    check("a policy path is refused before in_place_allowed is asked",
+          m.in_place_granted(Stub, "/m", "HAS", [".efficiency/policy.md"])[0] is False
+          and Stub.calls == ["commit"], Stub.calls)
+
+
 def case_catch_up_leaves_a_dirty_tree_alone():
     r = Repo()
     open(os.path.join(r.dir, "a.txt"), "w").write("a\n")
@@ -1076,7 +1189,7 @@ CASES = [case_open, case_waiting_and_status_line, case_close, case_close_after_t
          case_moved_session_is_equipped_and_caught_up, case_moved_session_runs_its_own_gate,
          case_moved_session_integrates_its_branch, case_queue_hands_a_session_branch_back,
          case_status_line_marks_a_shared_dirty_checkout, case_review_findings_stay_fixed,
-         case_isolation_waits_for_a_committed_policy, case_catch_up_leaves_a_dirty_tree_alone,
+         case_isolation_waits_for_a_committed_policy, case_auto_isolation_lets_a_lone_session_stay, case_in_place_reason_replaces_the_worktree_steps, case_catch_up_leaves_a_dirty_tree_alone,
          case_status_line_red_only_when_it_should, case_critical_edit_waits_for_the_architect]
 
 

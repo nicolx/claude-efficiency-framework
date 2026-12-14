@@ -138,7 +138,9 @@ Look at:
   (`lanes.isolate_sessions: on`) refuses file edits and `git commit` in the main checkout and moves
   the session into a worktree. Name the scripts, commands or CI jobs that would be refused. Where
   the project works that way by design, the fit is `isolate_sessions: off`, or a narrower flow; say
-  so and let the developer choose.
+  so and let the developer choose. A developer who gives each terminal its own clone rather than
+  several terminals one folder fits `isolate_sessions: auto`: a session alone in its checkout works
+  there, and anything that would share one is still moved into a worktree.
 - **How the project pushes.** Does it push through a script, a `make` target, a hook, a signed
   push, a branch-naming rule, or a protected branch? With `ship.background: on`, a raw
   `git push` from a session is refused towards `ship.py`; the queue pushes the base itself. Where a

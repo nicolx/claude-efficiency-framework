@@ -173,6 +173,11 @@ lanes:
   # Nothing is refused until this file is committed. Only you can turn it off:
   # this file is in the main checkout, which a session may not edit.
   # off: every session works in the main checkout, as before.
+  # auto: the first change decides. A session alone in its checkout — a clone
+  # of its own, one terminal per directory, as separate developers work — stays
+  # there for any change outside the critical and sensitive tiers, as long as
+  # no lane is open and the queue is idle. This file and .claude/ are never
+  # edited in place. Anything else is refused towards a worktree, as with on.
   isolate_sessions: on
   # A lane runs unattended, so a permission prompt is dead time nobody sees
   # until the status line says "waiting for you". auto lets Claude Code's

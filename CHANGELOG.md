@@ -15,6 +15,33 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.47.0] — 2026-12-14
+
+### Added — `lanes.isolate_sessions: auto`: the first change decides whether a session needs a worktree
+
+- A developer who gives each terminal its own clone, as separate developers each work in their own
+  directory against one remote, was still sent into a worktree by every session: to git a clone
+  is a main checkout like any other, and `on` moved every session out of one before it had said
+  what it would do. The policy key now also takes `auto` (`lanes.isolation_mode` in
+  `hooks/lanes.py`). Nothing is said at `SessionStart`; at the first edit or `git commit` in the
+  main checkout, `isolation_refusal` (`hooks/autopilot-pretool.py`) lets the change stay when no
+  file is in the critical or sensitive tier, no other live session is in that checkout
+  (`lanes.alone_in_checkout`), no lane is open and nothing is running or queued in the integration
+  queue, which merges there. Anything else is refused towards a worktree with the same steps as
+  `on`. Paths under `.efficiency/` and `.claude/` are never granted in place, so a session cannot
+  edit the policy or its settings that decide what it may do (rule 3). A commit is judged by every
+  path it could record, both sides of a rename included and unquoted. `lanes.in_place_allowed`,
+  when it exists, decides instead, told whether the change is an edit or a commit; a session it
+  refuses that already holds files in place is told why, never sent to a worktree cut without
+  them. `on` stays the default and is unchanged.
+- `hooks/lanes.py` `live_sessions`: a session opened in a subdirectory of the checkout records the
+  subdirectory as its `cwd` (§ 48), and was not counted, so the status line's red
+  shared-checkout warning missed it too. Every `cwd` under the checkout now counts, except those
+  under `.claude/worktrees/`. A headless `claude -p` session is recorded as `interactive` and
+  counts as well, which errs towards a worktree.
+- `scripts/probes/clone-sessions.sh` measures both (§ 48). `hooks/selftest_lanes.py`
+  `case_auto_isolation_lets_a_lone_session_stay` shows each refusal firing and each grant holding.
+
 ## [0.46.0] — 2026-12-14
 
 ### Added — the review applies the standards a project declares, and only those (`standards:`)

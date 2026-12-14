@@ -588,6 +588,84 @@ COMMIT = re.compile(r"(?:^|[;&|(\n])\s*(?:\w+=\S*\s+)*git(?:\s+-[Cc]\s+\S+|\s+--
                     r"\s+commit\b", re.MULTILINE)
 
 
+# Never granted in place, whatever the tiers say: the policy, the run's ceilings and
+# Claude Code's own settings decide what a session may do (CLAUDE.md rule 3), and
+# `on` keeps them out of a session's reach by refusing every edit to the main checkout.
+IN_PLACE_NEVER = (".efficiency/", ".claude/")
+
+
+def changed_paths(main):
+    """Every path the checkout's uncommitted state touches, both sides of a rename,
+    unquoted (`-z`): what a `git commit` there could put into history."""
+    code, out = lanes_git(main, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+    if code != 0:
+        return None
+    paths, parts, i = [], out.split("\0"), 0
+    while i < len(parts):
+        e = parts[i]
+        i += 1
+        if len(e) < 4:
+            continue
+        paths.append(e[3:])
+        if e[0] in "RC" or e[1] in "RC":
+            if i < len(parts) and parts[i]:
+                paths.append(parts[i])   # the rename's source
+            i += 1
+    return paths
+
+
+def lanes_git(cwd, *args):
+    try:
+        p = subprocess.run(["git"] + list(args), cwd=cwd, capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return 1, ""
+    return p.returncode, p.stdout
+
+
+def in_place_granted(lanes, main, session, files, action="edit"):
+    """(granted, why) for a change in the main checkout under `isolate_sessions: auto`.
+
+    `why` is said on a refusal only by `lanes.in_place_allowed`, the one that
+    knows; a refusal with an empty `why` gets the worktree steps.
+
+    `lanes.in_place_allowed` decides when it exists; it also records the files,
+    which is what lets the session be delivered from there. Until then the same
+    first answers it gives: no critical or sensitive file (their review comes
+    with the queue), and nobody else who needs the checkout — no other session
+    in it, no open lane, nothing running or waiting in the queue, which merges
+    here and pauses on a dirty checkout. Anything it cannot read is a refusal."""
+    if lanes.isolation_mode(main) != "auto" or not session or not files:
+        return False, ""
+    if any(f.startswith(IN_PLACE_NEVER) for f in files):
+        return False, ""
+    decide = getattr(lanes, "in_place_allowed", None)
+    if decide:
+        ok, why = decide(main, session, files, action=action)
+        return bool(ok), why or ""
+    import fnmatch
+    patterns = lanes.tier_patterns(main, "critical") + lanes.tier_patterns(main, "sensitive")
+    if any(fnmatch.fnmatch(f, p) for f in files for p in patterns):
+        return False, ""
+    if not lanes.alone_in_checkout(main, session):
+        return False, ""
+    if any(r.get("status") == "open" for r in lanes.records(main)):
+        return False, ""
+    import integrate
+    _, running, queued, _ = integrate.summary(main)
+    if running or queued:
+        return False, ""
+    return True, "alone in this checkout"
+
+
+def in_place_refusal(lanes, main, session, what, granted):
+    """The refusal for a session already working in place: its reason, never the
+    worktree steps, since a new worktree is cut without the files it holds here."""
+    has = getattr(lanes, "inplace_files", None)
+    if granted[1] and has and has(main, session):
+        return "%s: %s" % (what, granted[1])
+    return None
+
+
 def isolation_refusal(payload, project):
     """A change to the main checkout, from a session that should be in a worktree.
 
@@ -615,7 +693,19 @@ def isolation_refusal(payload, project):
             return None
         if not lanes.in_main_checkout(cwd):
             return None
+        # Every changed file, not only the staged ones: `git add x && git commit`
+        # is one command, and the hook sees it before the add has run.
+        sid = payload.get("session_id") or ""
+        # The framework's own deployed copies change under every session alike, as in
+        # lanes.uncommitted; an edit to them is still never granted (IN_PLACE_NEVER).
+        files = [f for f in changed_paths(main) or [] if f not in lanes.FRAMEWORK_FILES]
+        granted = in_place_granted(lanes, main, sid, files, action="commit")
+        if granted[0]:
+            return None
         what = "Not committed"
+        own = in_place_refusal(lanes, main, sid, what, granted)
+        if own:
+            return own
     else:
         target = (payload.get("tool_input") or {}).get("file_path") \
             or (payload.get("tool_input") or {}).get("notebook_path") or ""
@@ -637,6 +727,13 @@ def isolation_refusal(payload, project):
             # absolute path remembered from before the move.
             return ("Not written: %s is in the main checkout, and this session works in %s. "
                     "Edit %s instead." % (target, moved, os.path.join(moved, rel)))
+        sid = payload.get("session_id") or ""
+        granted = in_place_granted(lanes, main, sid, [rel])
+        if granted[0]:
+            return None
+        own = in_place_refusal(lanes, main, sid, what, granted)
+        if own:
+            return own
     return "%s. %s" % (what, lanes.isolation_text(main))
 
 
