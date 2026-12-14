@@ -578,6 +578,16 @@ def case_combined_label_triggers_its_parts():
     r.done()
 
 
+def parent_of(pid):
+    """The parent pid of `pid`, from ps; None when it cannot be read (gone, no ps)."""
+    try:
+        out = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True,
+                             text=True, timeout=5).stdout.strip()
+        return int(out) if out else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
 def case_detach_reparents_the_child():
     """ship.detach must leave the child a child of pid 1, not of the caller or of any intermediate
     that is still alive (§ 26 `stopkill`: `claude stop` kills the tree of the Bash call)."""
@@ -597,8 +607,13 @@ def case_detach_reparents_the_child():
               "pid=%r child=%r" % (pid, child))
         check("detach: the child is not a child of the caller", ppid is not None and ppid != os.getpid(),
               "ppid=%r caller=%r" % (ppid, os.getpid()))
-        check("detach: the child is reparented to init", ppid in (1,) or (ppid is not None and ppid <= 1),
-              "ppid=%r" % ppid)
+        # Not "ppid == 1": under a child subreaper (systemd --user, some containers) an orphan
+        # goes to the subreaper. What matters is that its parent is no descendant of the caller,
+        # i.e. neither the caller nor the intermediate the caller started (G-DETACH-SUBREAPER).
+        grand = parent_of(ppid) if ppid and ppid > 1 else None
+        check("detach: the child's parent is not the intermediate", ppid is not None
+              and (ppid <= 1 or grand != os.getpid()), "ppid=%r its parent=%r caller=%r"
+              % (ppid, grand, os.getpid()))
         check("detach: a command that cannot start returns None, never raises",
               ship.detach(["/nonexistent/binary-xyz"], cwd=tmp) is None)
     finally:

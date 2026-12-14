@@ -18,6 +18,15 @@ while this section has content, so it can never again describe work consumers al
 - Re-measured the sections due on Claude Code 2.1.347 (`remeasure.py`): all held. `skill-auto-invoke.sh`'s
   `expect` now tolerates the English autopilot row never firing, as §14 already documented.
 
+## [0.48.1] — 2026-12-14
+
+### Fixed
+
+- `hooks/selftest_ship.py` `case_detach_reparents_the_child` asserted that a detached child's
+  parent is pid 1, which fails on Linux under a child subreaper (systemd --user, some containers),
+  where an orphan goes to the subreaper. It now asserts what `ship.detach` promises: the child's
+  parent is neither the caller nor the intermediate the caller started (G-DETACH-SUBREAPER).
+
 ## [0.48.0] — 2026-12-14
 
 ### Added — in-place work: a session in the main checkout delivers its own files, nothing else
