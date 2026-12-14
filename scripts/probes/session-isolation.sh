@@ -62,7 +62,8 @@ ev, cwd = p.get("hook_event_name"), p.get("cwd") or ""
 inp = p.get("tool_input") or {}
 row = {"t": round(time.time(), 1), "ev": ev, "cwd": cwd, "pdir": os.environ.get("CLAUDE_PROJECT_DIR"),
        "tool": p.get("tool_name"), "source": p.get("source"),
-       "target": inp.get("file_path") or inp.get("command") or inp.get("name") or ""}
+       "target": inp.get("file_path") or inp.get("command") or inp.get("name") or "",
+       "tpath": p.get("transcript_path") or "", "texists": os.path.exists(p.get("transcript_path") or "")}
 with open(log, "a") as f:
     f.write(json.dumps(row) + "\n")
 def inside_of(wt):
@@ -226,6 +227,14 @@ late = [r for r in rows if r["ev"] in ("PostToolUse", "Stop") and r["t"] >= next
 print("VERDICT hook payload cwd after the move:", sorted({r["cwd"] for r in late}) or "no rows")
 print("VERDICT CLAUDE_PROJECT_DIR in hooks after the move:", sorted({r["pdir"] or "-" for r in late}) or "no rows")
 print("VERDICT SessionStart fired again on the move:", sum(r["ev"] == "SessionStart" for r in rows) > 1)
+# Where the transcript is after the move, and whether a hook is told the right path (§ 31):
+# a spend guard that reads a path that is gone is blind.
+first = next((r.get("tpath") for r in rows if r.get("tpath")), "")
+print("VERDICT transcript_path after the move:", "unchanged" if {r.get("tpath") for r in late} <= {first}
+      else "changed to the worktree's project dir" if late else "no rows")
+print("VERDICT transcript_path exists for every hook after the move:",
+      "yes" if late and all(r.get("texists") for r in late) else
+      "NO (%d of %d rows point at a missing file)" % (sum(not r.get("texists") for r in late), len(late)))
 if moved:
     has_local = os.path.exists(os.path.join(wt, "LOCAL.md"))
     print("VERDICT worktree cut from:", "local HEAD (has the unpushed commit)" if has_local

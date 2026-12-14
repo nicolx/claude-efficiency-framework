@@ -26,6 +26,16 @@ while this section has content, so it can never again describe work consumers al
   parent is pid 1, which fails on Linux under a child subreaper (systemd --user, some containers),
   where an orphan goes to the subreaper. It now asserts what `ship.detach` promises: the child's
   parent is neither the caller nor the intermediate the caller started (G-DETACH-SUBREAPER).
+- `scripts/check-install.sh`, which the gate runs, fed the real `Stop` hook a payload with no
+  `session_id` and a `/nonexistent` transcript on the tree being checked. A payload without a
+  session is judged as the session driving the run, its spend could not be measured, and the hook
+  stopped the run fail-closed: an autopilot run whose gate is `scripts/qa.sh` was stopped by its own
+  first gate. The smoke check now runs the hook in an empty throwaway project, which asks the same
+  question (does it stand aside with no run in flight) without touching a live one. Proved red
+  against a copy of a live run before the fix, green after.
+- `scripts/probes/session-isolation.sh mechanics` also records `transcript_path`: after
+  `EnterWorktree` the transcript moves to the worktree's project directory, and the hook payload
+  follows it (§ 31).
 
 ## [0.48.0] — 2026-12-14
 

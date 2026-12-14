@@ -166,9 +166,15 @@ else
     hint "A session here would get no charter, no policy and no guards."
 fi
 
-ST_OUT=$(printf '{"cwd":"%s","hook_event_name":"Stop","transcript_path":"/nonexistent","stop_hook_active":false}' "$ROOT" \
-         | CLAUDE_PROJECT_DIR="$ROOT" python3 "$PLUGIN/hooks/autopilot-stop.py" 2>&1)
+# Not on "$ROOT": a payload with no session_id is judged as the session driving the run (0.34),
+# and its /nonexistent transcript leaves spend unmeasured, so on a tree with a live run this check
+# stopped that run, fail-closed. The gate of an autopilot run ran it, and killed the run it gated.
+# An empty project asks the same question: does the hook stand aside with no run in flight?
+ST_DIR=$(mktemp -d)
+ST_OUT=$(printf '{"cwd":"%s","hook_event_name":"Stop","transcript_path":"/nonexistent","stop_hook_active":false}' "$ST_DIR" \
+         | CLAUDE_PROJECT_DIR="$ST_DIR" python3 "$PLUGIN/hooks/autopilot-stop.py" 2>&1)
 ST_CODE=$?
+rm -rf "$ST_DIR"
 if [ "$ST_CODE" -eq 0 ]; then
     ok "Stop hook runs and exits 0 when it should stand aside"
 else
