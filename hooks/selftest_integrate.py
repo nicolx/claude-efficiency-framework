@@ -2007,6 +2007,14 @@ def case_review_refusal_says_why():
         r.review(r.dir)
         code, out = submit_critical(r)
         check("…and a review run on a detached HEAD is called that", "recorded on a detached HEAD" in out, out)
+        # A PASS logged on the tip whose record is missing: the hook failed after logging.
+        tip = r.git("rev-parse", br)
+        with open(os.path.join(r.dir, ".git", "efficiency", "queue", "reviews", "hook.log"), "a") as fh:
+            fh.write(json.dumps({"at": time.time(), "agent_id": "y", "verdict": "PASS", "from": "last",
+                                 "branch": br, "sha": tip}) + "\n")
+        code, out = submit_critical(r)
+        check("a PASS logged with no record: the refusal says the hook recorded nothing, not that it "
+              "was withdrawn", code != 0 and "recorded nothing" in out and "withdrawn" not in out, out)
     finally:
         r.done()
 

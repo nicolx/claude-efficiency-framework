@@ -60,6 +60,10 @@ while this section has content, so it can never again describe work consumers al
   Every failing check is named with its case, and a failing entry is reported by its status and
   every step that did not end ok, in full, instead of a 400-character cut that ended before the
   gate step: that is what showed the cause. 8 of 8 parallel runs green after.
+- `hooks/integrate.py` `review_diagnosis`: a PASS the review hook logged on the tip with no
+  `reviews/<tip>.json` behind it (the hook failed after logging) was described as "withdrawn by a
+  later verdict". It now says the hook logged a PASS and recorded nothing, and to run the review
+  again. Wording only: the proof is unchanged.
 - `scripts/probes/session-isolation.sh mechanics` also records `transcript_path`: after
   `EnterWorktree` the transcript moves to the worktree's project directory, and the hook payload
   follows it (§ 31).

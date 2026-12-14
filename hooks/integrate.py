@@ -373,6 +373,11 @@ def review_diagnosis(d, branch, tip, base):
             return (" The reviewer's latest verdict from this branch (%s, at %s) was given on %s, "
                     "not on the tip %s, and no PASS covers the tip's change, so it needs a new "
                     "review." % (said, when, sha[:8], tip[:8]))
+        if said == "PASS" and not rec:
+            # The hook wrote its log line, then failed before the record: not a withdrawal.
+            return (" The review hook logged a PASS on this tip (at %s) but recorded nothing (no "
+                    "reviews/%s.json): the hook failed after logging, so run the review again."
+                    % (when, sha[:12]))
         if said == "PASS" and rec.get("base") and base and rec["base"] != base:
             return (" The reviewer's PASS on this tip (at %s) was given against %s, and this branch "
                     "now integrates onto %s, so it needs a new review." % (when, rec["base"], base))
