@@ -353,7 +353,8 @@ def review_diagnosis(d, branch, tip):
         if not last:
             if other:   # the current hook runs, just not from this branch
                 return (" The reviewer's last run was recorded on %s, not on %s: run it from this "
-                        "branch's worktree." % (other.get("branch") or "a detached HEAD", branch))
+                        "branch's worktree." % (other.get("branch") if other.get("branch") not in ("", "HEAD")
+                                               else "a detached HEAD", branch))
             return OLD_HOOK
         when = time.strftime("%Y-%m-%d %H:%M", time.localtime(float(last.get("at") or 0)))
         if not last.get("verdict"):
@@ -366,6 +367,9 @@ def review_diagnosis(d, branch, tip):
         if sha != tip:
             return (" The reviewer's latest verdict (%s, at %s) was given on %s; the tip is now %s "
                     "and its change differs, so it needs a new review." % (said, when, sha[:8], tip[:8]))
+        if said == "PASS":   # a PASS the proof did not take: it was given against another base
+            return (" The reviewer's PASS on this tip (at %s) was given against another base than "
+                    "the one this branch now integrates onto, so it needs a new review." % when)
         return " The reviewer's latest verdict on this tip (at %s) was %s, which is not a PASS." % (when, said)
     except Exception:
         return OLD_HOOK
