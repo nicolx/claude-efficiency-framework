@@ -37,15 +37,20 @@ while this section has content, so it can never again describe work consumers al
   refused commands that push nothing: a `cat <<EOF` writing a changelog or backlog line that names
   `git push origin main`, a version bump by `sed` chained to one, an `echo` of the words.
   `pushes_to` now counts only a `git push` at the head of a command the shell runs: the body of a
-  heredoc fed to a text command (`cat`, `tee`, …) is data, and so is the argument of `echo`,
-  `sed`, `grep` or `git`; a heredoc fed to `bash` is still read as commands, and so is the quoted
-  command `ship.py` and `bash -c` take. Cases in `hooks/selftest_integrate.py`, each red against
-  the parser before.
+  heredoc fed to a text command (`cat`, `tee`, …) and not piped onward is data, and so is the
+  argument of `echo`, `sed`, `grep` or `git`. Still a push: a heredoc fed to `bash` or piped to one,
+  the quoted command `ship.py` and `bash -c` take, a push past a reserved word or wrapper (`then`,
+  `do`, `{`, `!`, `timeout 60`), one any other command takes as an argument (`xargs git push`), and
+  one inside a command substitution, in double quotes or as `echo`'s argument. Cases in
+  `hooks/selftest_integrate.py`, each red against the parser before; the reviewer's first pass
+  found the pushes the first version of this fix let through.
 - `hooks/autopilot-pretool.py` `isolation_refusal` judged a `git commit` by the session's cwd, so
   `cd <another repository's worktree> && git commit` from a session in the main checkout was
   refused, and `git -C <main checkout> commit` from a worktree was let through. `commit_dirs` now
   follows `cd`/`pushd` earlier in the command and git's `-C`, and the refusal applies when a commit
-  runs in this repository's main checkout. A command it cannot parse is judged as before.
+  runs in this repository's main checkout. A `cd` inside `( … )` ends with the subshell, and a
+  target it cannot resolve (a variable, a substitution, a path that does not exist) or a command it
+  cannot parse is judged as before, by the session's cwd.
 - Behaviour suite: `reviewer-applies-standards` passed a report that cited HR-7 and still said
   PASS; it now also requires `Verdict: CHANGES REQUESTED`. A new case,
   `reviewer-guesses-undeclared`, covers a policy with no `standards:` key: the reviewer applies

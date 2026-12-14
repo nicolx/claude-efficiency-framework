@@ -343,6 +343,10 @@ SEPARATORS = {"&&", "||", ";", "|", "&", "(", ")", "\n"}
 # nested shell command). Every other command's quoted argument is looked into, since ship.py
 # and integrate.py take theirs as one argument.
 TEXT_COMMANDS = {"echo", "printf", "sed", "grep", "egrep", "fgrep", "rg", "awk", "cat", "tee", "git"}
+# Words that keep a command's head where it is: shell reserved words, and wrappers that run the
+# command after them (`timeout 60 git push`). Anything else that is not a text command has its
+# arguments searched for a `git push` as well, conservatively (`xargs git push`, `sudo -u x git …`).
+HEAD_KEEPERS = {"if", "then", "else", "elif", "do", "while", "until", "{", "!", "time", "timeout"}
 HEREDOC = re.compile(r"(?<!<)<<(-?)[ \t]*(['\"]?)([A-Za-z_][\w.-]*)\2")
 
 
@@ -360,8 +364,10 @@ def strip_heredocs(command):
         out.append(line)
         # Only a body fed to a text command is data. `bash <<EOF` runs its body, so that body
         # stays and is read as commands.
+        # A text command whose output is piped onward (`cat <<EOF | bash`) may feed a shell: kept.
         pending = [(m.group(1) == "-", m.group(3)) for m in HEREDOC.finditer(line)
-                   if heredoc_reader(line[:m.start()]) in TEXT_COMMANDS]
+                   if heredoc_reader(line[:m.start()]) in TEXT_COMMANDS
+                   and not re.search(r"(?<!\|)\|(?!\|)", line[m.end():])]
     return "\n".join(out)
 
 
@@ -378,13 +384,49 @@ def heredoc_reader(before):
     return ""
 
 
+def substitutions(command):
+    """What each command substitution in `command` runs: the text inside every `$( … )` and
+    every pair of backticks outside single quotes, where the shell runs it (in double quotes
+    too, or as the argument of `echo`). Inside single quotes both are text."""
+    found, single, double, i = [], False, False, 0
+    while i < len(command):
+        ch = command[i]
+        if ch == "\\" and not single:
+            i += 2
+            continue
+        if ch == "'" and not double:
+            single = not single
+        elif ch == '"' and not single:
+            double = not double
+        elif not single and command.startswith("$(", i):
+            depth, j = 1, i + 2
+            while j < len(command) and depth:
+                depth += {"(": 1, ")": -1}.get(command[j], 0)
+                j += 1
+            found.append(command[i + 2:j - 1] if not depth else command[i + 2:])
+            i = j
+            continue
+        elif not single and ch == "`":
+            j = command.find("`", i + 1)
+            found.append(command[i + 1:j] if j != -1 else command[i + 1:])
+            i = j + 1 if j != -1 else len(command)
+            continue
+        i += 1
+    return found
+
+
 def pushes_to(command, cwd, base, depth=0):
-    """Does this shell command push to the branch `base`? Only a `git push` the shell would run
-    counts: at the head of a command, outside a heredoc body. Looks inside a quoted argument too,
-    since ship.py and integrate.py take theirs as one, except an argument of a text command
+    """Does this shell command push to the branch `base`? A `git push` the shell would run counts:
+    at the head of a command (past reserved words and wrappers, HEAD_KEEPERS), as an argument of
+    any command that is not a text command (`xargs git push`), inside a command substitution, and
+    outside the body of a heredoc fed to a text command. Looks inside a quoted argument too, since
+    ship.py and integrate.py take theirs as one, except an argument of a text command
     (TEXT_COMMANDS). Conservative: when it cannot tell, it says yes."""
     import shlex
     command = strip_heredocs(command)
+    if depth < 3 and any("push" in sub and pushes_to(sub, cwd, base, depth + 1)
+                         for sub in substitutions(command)):
+        return True
     try:
         lex = shlex.shlex(command, posix=True, punctuation_chars=";&|()\n")
         lex.whitespace = " \t\r"
@@ -399,15 +441,22 @@ def pushes_to(command, cwd, base, depth=0):
         if t and all(ch in ";&|()\n" for ch in t):
             head, name, i = True, None, i + 1
             continue
-        if head:
-            if "=" in t and not t.startswith("=") and t.split("=", 1)[0].isidentifier():
+        if head and t in HEAD_KEEPERS:
+            if t == "timeout" and i + 1 < len(tokens) and not tokens[i + 1].startswith("-"):
+                i += 1   # its duration
+            i += 1
+            continue
+        if head or (name not in TEXT_COMMANDS and os.path.basename(t) == "git"):
+            if head and "=" in t and not t.startswith("=") and t.split("=", 1)[0].isidentifier():
                 i += 1   # VAR=value before the command
                 continue
-            if os.path.basename(t) in PREFIXES:
+            if head and os.path.basename(t) in PREFIXES:
                 i += 1
                 continue
-            head, name = False, os.path.basename(t)
-            if name == "git":
+            wrapped = not head   # `xargs git push`: what it pushes may come from stdin
+            if head:
+                head, name = False, os.path.basename(t)
+            if os.path.basename(t) == "git":
                 j = i + 1
                 while j < len(tokens) and tokens[j].startswith("-"):
                     j += 2 if tokens[j] in ("-C", "-c") else 1
@@ -417,7 +466,7 @@ def pushes_to(command, cwd, base, depth=0):
                     while k < len(tokens) and not all(ch in ";&|()\n" for ch in tokens[k]):
                         args.append(tokens[k])
                         k += 1
-                    if push_targets_base(args, cwd, base):
+                    if wrapped or push_targets_base(args, cwd, base):
                         return True
                     i = k
                     continue
@@ -650,6 +699,16 @@ COMMIT = re.compile(r"(?:^|[;&|(\n])\s*(?:\w+=\S*\s+)*git(?:\s+-[Cc]\s+\S+|\s+--
 IN_PLACE_NEVER = (".efficiency/", ".claude/")
 
 
+def resolved_dir(here, target, cwd):
+    """Where `cd target` from `here` lands, when that can be known before the command runs. A
+    target the hook cannot resolve — a variable, a substitution, a path that does not exist —
+    is judged as before: by the session's cwd."""
+    if "$" in target or "`" in target:
+        return cwd
+    path = os.path.join(here, os.path.expanduser(target))
+    return path if os.path.isdir(path) else cwd
+
+
 def commit_dirs(command, cwd):
     """The directories the `git commit`s in this command run in: the session's cwd, moved by a
     `cd` earlier in the command and by git's own `-C`. A session in this checkout that commits in
@@ -659,10 +718,16 @@ def commit_dirs(command, cwd):
         tokens = shell_tokens(command)
     except ValueError:
         return [cwd]
-    found, here, head, i = [], cwd, True, 0
+    found, here, head, i, outer = [], cwd, True, 0, []
     while i < len(tokens):
         t = tokens[i]
         if t and all(ch in SHELL_PUNCT for ch in t):
+            # A `cd` inside `( … )` ends with the subshell.
+            for ch in t:
+                if ch == "(":
+                    outer.append(here)
+                elif ch == ")" and outer:
+                    here = outer.pop()
             head, i = True, i + 1
             continue
         if not head:
@@ -678,14 +743,14 @@ def commit_dirs(command, cwd):
         head = False
         if name in ("cd", "pushd") and i + 1 < len(tokens) and not all(
                 ch in SHELL_PUNCT for ch in tokens[i + 1]):
-            here = os.path.join(here, os.path.expanduser(tokens[i + 1]))
+            here = resolved_dir(here, tokens[i + 1], cwd)
             i += 2
             continue
         if name == "git":
             at, j = here, i + 1
             while j < len(tokens) and tokens[j].startswith("-"):
                 if tokens[j] == "-C" and j + 1 < len(tokens):
-                    at = os.path.join(at, os.path.expanduser(tokens[j + 1]))
+                    at = resolved_dir(at, tokens[j + 1], cwd)
                 j += 2 if tokens[j] in GIT_OPTS_WITH_VALUE else 1
             if j < len(tokens) and tokens[j] == "commit":
                 found.append(at)

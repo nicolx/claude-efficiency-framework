@@ -805,7 +805,13 @@ def case_no_push_to_base_beside_the_queue():
         for c in ("bash -c 'git push origin main'",
                   "cat > notes.md <<'EOF'\nrun git push origin main by hand\nEOF\ngit push origin main",
                   "cat <<-EOF > x\n\tgit push origin main\n\tEOF\ngit push",
-                  "bash <<'EOF'\ngit push origin main\nEOF"):
+                  "bash <<'EOF'\ngit push origin main\nEOF",
+                  # Heads the parser must see past, and pushes hidden in what runs (review of 0.47.2).
+                  "timeout 60 git push origin main", "if true; then git push origin main; fi",
+                  "while true; do git push origin main; break; done", "{ git push origin main; }",
+                  "! git push origin main", "cat <<'EOF' | bash\ngit push origin main\nEOF",
+                  "echo main | xargs git push origin", "echo \"$(git push origin main)\"",
+                  "echo `git push origin main`"):
             check("while the queue holds its lock, `%s` is denied" % c.replace("\n", "⏎"), denied(c))
         # Words are not a push (backlog: the refusal fired on a CHANGELOG heredoc and a sed bump).
         for c in ("git push origin worktree-a", "git push -u origin feat/x", "git status",
@@ -814,7 +820,8 @@ def case_no_push_to_base_beside_the_queue():
                   "tee -a notes.md <<EOF\ngit push origin main\nEOF",
                   "sed -i '' 's/git push origin main/ship.py/' CHANGELOG.md",
                   "echo 'git push origin main' && git status",
-                  "git tag -a v9 -m 'never git push origin main beside the queue'"):
+                  "git tag -a v9 -m 'never git push origin main beside the queue'",
+                  "sed -i '' 's/`git push origin main`/ship.py/' CHANGELOG.md"):
             check("while the queue holds its lock, `%s` is not" % c.replace("\n", "⏎"), not denied(c))
         holder.kill()
         holder.wait()

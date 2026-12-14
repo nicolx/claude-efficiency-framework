@@ -769,6 +769,14 @@ def case_main_checkout_edits_are_refused():
           deny == "deny")
     deny, _ = pretool(r, "Bash", {"command": "cd %s && git commit -m x" % r.dir}, cwd=wt)
     check("and so is `cd <main checkout> && git commit`", deny == "deny")
+    deny, _ = pretool(r, "Bash", {"command": "(cd %s && make) && git commit -am x" % wt})
+    check("a `cd` inside a subshell ends with it: the commit after it runs in the main checkout, refused",
+          deny == "deny")
+    deny, _ = pretool(r, "Bash", {"command": 'cd "$ROOT" && git commit -m y'})
+    check("a `cd` to a variable cannot be resolved: judged by the session's cwd, refused here",
+          deny == "deny")
+    deny, _ = pretool(r, "Bash", {"command": "cd %s/nowhere && git commit -m y" % r.root})
+    check("…and so is a `cd` to a path that does not exist", deny == "deny")
     r.done()
 
 
