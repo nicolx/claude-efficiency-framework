@@ -1493,18 +1493,22 @@ def _in_place_verdict(main, session, files, action, registries, dirty):
     import integrate   # beside this file
     if not session:
         return False, "no session id to register the files under", ""
+    mine = set(registries.get(session, {}).get("files", {}))
+    # A session already holding files here is never told only "use a worktree": one cut now
+    # would not have them. It delivers them first.
+    then = ""
+    if mine:
+        then = ("; deliver what you have in place first (`python3 .efficiency/lanes.py integrate "
+                "--wait`), then move into a worktree (EnterWorktree) for this")
     for f in files:
         tier = path_tier(main, f)
         if tier:
-            return False, ("%s is %s-tier work, which is reviewed on a branch: deliver what you have "
-                           "in place first (`python3 .efficiency/lanes.py integrate --wait`), then move "
-                           "into a worktree (EnterWorktree)" % (f, tier)), ""
+            return False, "%s is %s-tier work, which is reviewed on a branch%s" % (f, tier, then), ""
     if policy_value(main, "queue_stamp"):
         return False, "the queue stamps what lands (queue.queue_stamp), and in-place delivery does not", ""
     holder = queue_lock_holder(main)
     if holder and not holder.get("inplace"):
         return False, "the integration queue is merging into this checkout right now", ""
-    mine = set(registries.get(session, {}).get("files", {}))
     for sid, r in registries.items():
         theirs = set(files) & set(r.get("files", {}))
         if sid != session and theirs and session_alive(sid):
@@ -1522,10 +1526,6 @@ def _in_place_verdict(main, session, files, action, registries, dirty):
         branches = [e for e in running + queued if e.get("kind") != "inplace"]
         if not lanes_open and not branches:
             return True, "alone in this checkout", "alone"
-    # A session already holding files here is never told only "use a worktree": one cut now
-    # would not have them. It delivers them first.
-    then = ("; deliver what you have in place first (`python3 .efficiency/lanes.py integrate --wait`), "
-            "then move into a worktree (EnterWorktree) for this" if mine else "")
     if dirty is None:
         return False, "cannot read this checkout's status" + then, ""
     others = [p for p in dirty if p not in mine and p not in files]

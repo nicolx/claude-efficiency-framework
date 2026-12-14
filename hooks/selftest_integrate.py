@@ -2438,6 +2438,8 @@ def case_in_place_decision():
         ok, why = t.allow("s1", ["core/x.py"])
         check("in place: a critical file is refused, and nothing is registered",
               not ok and "critical" in why and not t.registry("s1"), why)
+        check("…and a session holding nothing in place is not told to deliver first",
+              "deliver what you have" not in why, why)
         ok, why = t.allow("s1", ["notes/secret.md"])
         check("…a sensitive file too, even inside gate_skip", not ok and "sensitive" in why, why)
 
@@ -2453,6 +2455,14 @@ def case_in_place_decision():
               not ok and "stray.txt" in why, why)
         ok, why = t.allow("s1", ["notes/a.md"])
         check("…but a file already registered stays granted", ok and "already" in why, why)
+        os.remove(os.path.join(r.dir, "stray.txt"))
+        ok, why = t.allow("s1", ["core/y.py"])
+        check("a session holding files in place is told to deliver them before moving to a worktree",
+              not ok and "critical" in why and "deliver what you have" in why and "EnterWorktree" in why, why)
+        t.edit("stray.txt", "someone else's\n")
+        ok, why = t.allow("s1", ["notes/z.md"])
+        check("…on every refusal, here other changes in the checkout",
+              not ok and "stray.txt" in why and "deliver what you have" in why, why)
         os.remove(os.path.join(r.dir, "stray.txt"))
         ok, why = t.allow("s2", ["notes/a.md"])
         check("a file in another live session's registry is refused",
