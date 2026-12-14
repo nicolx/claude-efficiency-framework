@@ -1124,7 +1124,9 @@ def integrate(project, d, e):
                     drop_stamp_checkout(project, tmp)
         else:
             mark(e, "stamp", "ok", "")
-            waived = gate and gate_waived(project, base, branch)
+            # The sha the gate judges, fixed before it runs: a commit the lane makes while the
+            # gate runs was never gated, so it is not what lands (G-UNSTAMPED-LATE-COMMIT).
+            waived = gate and gate_waived(project, base, tip)
             if waived:
                 gate = ""
             if gate:
@@ -1134,14 +1136,18 @@ def integrate(project, d, e):
                     return premerge(d, e, "gate", "the gate `%s` exited %s on the rebased %s. Log: %s\n%s"
                                     % (gate, code, branch, log, ship.log_tail({"log": log}, 25)))
             mark(e, "gate", "ok", waived)
-            record_gate_proof(d, e, wt, gate)
+            moved = git("rev-parse", branch, cwd=project)[1] != tip
+            # The proof names the gated tree, not whatever the worktree holds by now.
+            record_gate_proof(d, e, wt, gate, tree=git("rev-parse", tip + "^{tree}", cwd=project)[1])
 
-            code, out = git("merge", "--ff-only", "-q", branch, cwd=project)
+            code, out = git("merge", "--ff-only", "-q", tip, cwd=project)
             if code != 0:
                 return premerge(d, e, "merge", "%s does not fast-forward onto %s: %s" % (branch, base, out))
             # What close needs once the branch is gone (G-LANE-CLOSE-MERGED).
-            e["tip"] = git("rev-parse", branch, cwd=project)[1]
-            mark(e, "merge", "ok")
+            e["tip"] = tip
+            mark(e, "merge", "ok", "merged %s, the commit the gate ran on; %s has moved on since and "
+                 "its later commits are not in %s: submit again to land them" % (tip[:8], branch, base)
+                 if moved else "")
 
     if "push" not in done:
         pushed, failure = push_step(project, e, remote, base, has_remote)

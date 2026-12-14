@@ -64,6 +64,11 @@ while this section has content, so it can never again describe work consumers al
   `reviews/<tip>.json` behind it (the hook failed after logging) was described as "withdrawn by a
   later verdict". It now says the hook logged a PASS and recorded nothing, and to run the review
   again. Wording only: the proof is unchanged.
+- `hooks/integrate.py`, the queue without `queue_stamp`: the merge took the branch as it stood when
+  the merge ran, so a commit the lane made while the gate was running landed without having been
+  gated (G-UNSTAMPED-LATE-COMMIT). The sha is now fixed before the gate and that sha is what is
+  merged, and what the gate proof names; a later commit stays on the lane, and the merge step says
+  to submit again to land it. The stamped path already did this.
 - `scripts/probes/session-isolation.sh mechanics` also records `transcript_path`: after
   `EnterWorktree` the transcript moves to the worktree's project directory, and the hook payload
   follows it (§ 31).

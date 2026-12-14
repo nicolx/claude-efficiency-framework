@@ -1842,6 +1842,32 @@ def case_lane_commit_during_gate_not_merged():
         r.done()
 
 
+def case_unstamped_lane_commit_during_gate_not_merged():
+    """G-UNSTAMPED-LATE-COMMIT: with no stamp, a commit the lane makes while the gate runs
+    was merged ungated, since the merge took the branch as it stood then. The gated sha lands;
+    the late commit stays on the lane, and the entry says so."""
+    r = Repo()
+    try:
+        wt = r.lane("a", {"a.txt": "a\n"})
+        tip = r.git("rev-parse", "worktree-a")
+        r.gate = "git -C %s commit -q --allow-empty -m late" % wt
+        r.policy("")
+        r.git("add", "-A")
+        r.git("commit", "-q", "-m", "policy")
+        r.git("rebase", "main", cwd=wt)
+        tip = r.git("rev-parse", "worktree-a")
+        code, out = run_one(r, "worktree-a")
+        e = r.entry("worktree-a")
+        check("unstamped: a commit the lane makes while the gate runs is not merged, the gated tip is",
+              e.get("status") == "done" and r.git("rev-parse", "main") == tip
+              and "late" not in r.git("log", "--format=%s", "main")
+              and r.git("log", "-1", "--format=%s", "worktree-a") == "late"
+              and "submit again" in (e.get("steps", {}).get("merge", {}).get("detail") or ""),
+              entry_detail(e) + " | " + r.git("log", "--oneline", "--all"))
+    finally:
+        r.done()
+
+
 def case_resubmit_with_no_new_work_is_a_noop():
     r = stamp_repo()
     try:
@@ -2961,7 +2987,8 @@ def run():
              case_in_place_decision, case_in_place_delivery, case_in_place_gate_skip_and_remote,
              case_in_place_push_refused_and_resume, case_in_place_stop_hook_and_integrate,
              case_in_place_names_the_owner_of_a_pause, case_in_place_entries_are_not_the_runners,
-             case_in_place_after_step_freezes_and_thaws, case_in_place_review_findings]
+             case_in_place_after_step_freezes_and_thaws, case_in_place_review_findings,
+             case_unstamped_lane_commit_during_gate_not_merged]
     for c in cases:
         CASE[0] = c.__name__
         try:
