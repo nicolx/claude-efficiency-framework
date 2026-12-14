@@ -148,7 +148,7 @@ def frozen(d):
 
 # ── the lock ─────────────────────────────────────────────────────────────────
 
-def acquire(d, entry=""):
+def acquire(d, entry="", inplace=False):
     """(True, stale-or-None) when taken; (False, holder) when a live runner holds it.
 
     Created with O_EXCL, so two runners racing for it cannot both win. A lock
@@ -157,6 +157,8 @@ def acquire(d, entry=""):
     path = os.path.join(d, "lock")
     me = {"pid": os.getpid(), "host": socket.gethostname(), "since": time.time(), "entry": entry,
           "session": os.environ.get("CLAUDE_CODE_SESSION_ID", "")}
+    if inplace:
+        me["inplace"] = True   # an in-place delivery: it never touches the working tree
     stale = None
     for _ in range(2):
         try:
@@ -667,8 +669,9 @@ def cmd_run(cwd, args):
                 prune(project, d)
             except Exception:   # a sweep must never stop an integration
                 pass
-            todo = [e for e in entries(d) if e.get("status") == "running"] or \
-                   [e for e in entries(d) if e.get("status") == "queued"]
+            branches = [e for e in entries(d) if e.get("kind") != "inplace"]   # delivered by their own
+            todo = [e for e in branches if e.get("status") == "running"] or \
+                   [e for e in branches if e.get("status") == "queued"]
             if not todo:
                 return 0
             e = todo[0]
@@ -974,7 +977,7 @@ def integrate(project, d, e):
         e["status"] = "queued"
         e["detail"] = ("paused: the main checkout is %s" %
                        ("on %s, not %s" % (head, base) if head != base else
-                        "dirty (%s)" % ", ".join(dirty[:5])))
+                        "dirty (%s)%s" % (", ".join(dirty[:5]), inplace_owners(project))))
         save(e)
         return True
     mark(e, "check", "ok")
@@ -1128,20 +1131,10 @@ def integrate(project, d, e):
             mark(e, "merge", "ok")
 
     if "push" not in done:
-        env = dict(os.environ, EFFICIENCY_QUEUE_HOLDER=str(os.getpid()))
-        command = "git push %s %s" % (remote, base) if has_remote else "true"
-        p = subprocess.run([sys.executable, os.path.join(HERE, "ship.py"), "--label", "integrate",
-                            "--", command], cwd=project, env=env, capture_output=True, text=True)
-        job = next((line.split()[1] for line in p.stdout.splitlines()
-                    if line.startswith(ship.MARKER + " ")), "")
-        if p.returncode != 0:
-            return freeze(d, e, "push", "the push of %s failed after the merge:\n%s"
-                          % (base, (p.stdout + p.stderr)[-1500:]))
-        failed = [r for r in ship.jobs(project) if r.get("after") == job and r.get("status") == "failed"]
-        if failed:
-            return freeze(d, e, "push", "after the integration, the step `%s` failed. Log: %s"
-                          % (failed[0].get("label"), failed[0].get("log")))
-        mark(e, "push", "ok", job)
+        pushed, failure = push_step(project, e, remote, base, has_remote)
+        if failure:
+            return freeze(d, e, "push", failure if pushed else
+                          "the push of %s failed after the merge:\n%s" % (base, failure))
 
     # A resumed runner meets a lane its first close already closed: that is ok, not failed
     # (G-QUEUE-RESUMED-CLOSE-FAILED).
@@ -1158,6 +1151,21 @@ def integrate(project, d, e):
     lanes.notify(project, "efficiency · %s landed" % (e.get("lane") or e["branch"]),
                  "merged into %s%s" % (base, ", and the policy's steps ran" if has_remote else ""))
     return False
+
+
+def inplace_owners(project):
+    """What a pause on a dirty checkout says about dirt that is someone's in-place work."""
+    try:
+        owners = {}
+        for path in lanes.dirty_paths(project) or []:
+            sid, alive = lanes.in_place_owner(project, path)
+            if sid:
+                owners[sid] = alive
+        return "".join(": in-place work of session %s, delivered at its turn end" % sid[:8] if alive else
+                       ": left in place by session %s, no longer running" % sid[:8]
+                       for sid, alive in sorted(owners.items()))
+    except Exception:   # a message must never stop the queue
+        return ""
 
 
 def resubmit_command(e):
@@ -1277,12 +1285,17 @@ def gate_waived(project, base, ref):
     so. One file outside the list, or a diff git cannot list, and the gate runs.
     Both sides of a rename are counted, so moving a file out of a skipped path
     is gated. The `after:` steps are not affected: they keep their own conditions."""
-    patterns = [lanes.strict_glob(p) for p in lanes.policy_list(project, "queue", "gate_skip")]
-    if not patterns:
+    if not lanes.policy_list(project, "queue", "gate_skip"):
         return ""
     code, out = git("diff", "--name-only", "--no-renames", base, ref, cwd=project)
-    files = out.splitlines() if code == 0 else []
-    if not files or not all(any(p.match(f) for p in patterns) for f in files):
+    return waived_files(project, out.splitlines() if code == 0 else [])
+
+
+def waived_files(project, files):
+    """gate_waived's rule for a list of paths: "" unless every one matches queue.gate_skip.
+    An empty list is gated: nothing listed is not the same as nothing changed."""
+    patterns = [lanes.strict_glob(p) for p in lanes.policy_list(project, "queue", "gate_skip")]
+    if not patterns or not files or not all(any(p.match(f) for p in patterns) for f in files):
         return ""
     return "skipped: all %d changed file(s) match queue.gate_skip" % len(files)
 
@@ -1512,6 +1525,293 @@ def cmd_exclusive(cwd, args):
         kick(project)
 
 
+def push_step(project, e, remote, base, has_remote):
+    """Push the base through ship.py, labelled `integrate`, so the `after:` steps run.
+
+    (pushed, failure): failure is "" when the push and every step after it succeeded;
+    with pushed False it is the push's own output, with pushed True the failed step."""
+    env = dict(os.environ, EFFICIENCY_QUEUE_HOLDER=str(os.getpid()))
+    command = "git push %s %s" % (remote, base) if has_remote else "true"
+    p = subprocess.run([sys.executable, os.path.join(HERE, "ship.py"), "--label", "integrate",
+                        "--", command], cwd=project, env=env, capture_output=True, text=True)
+    job = next((line.split()[1] for line in p.stdout.splitlines()
+                if line.startswith(ship.MARKER + " ")), "")
+    if p.returncode != 0:
+        return False, (p.stdout + p.stderr)[-1500:] or "exit %s" % p.returncode
+    failed = [r for r in ship.jobs(project) if r.get("after") == job and r.get("status") == "failed"]
+    if failed:
+        return True, ("after the integration, the step `%s` failed. Log: %s"
+                      % (failed[0].get("label"), failed[0].get("log")))
+    mark(e, "push", "ok", job)
+    return True, ""
+
+
+# ── in place ─────────────────────────────────────────────────────────────────
+#
+# A session granted in-place work (lanes.in_place_allowed) delivers it here, at
+# the end of its turn (the Stop hook starts this detached) or when it runs
+# `lanes.py integrate --wait` itself. The shared checkout holds other people's
+# edits, so nothing here touches its working tree: the commit C is built off to
+# the side from HEAD plus the registry's files (a temporary index), the gate runs
+# in a throwaway checkout of C, and only a green or waived gate moves the base,
+# by compare-and-swap, after which the index is brought level for those files
+# alone. Every failure before that leaves the base where it was: nothing to undo.
+
+def inplace_entry(d, session, base):
+    branch = "inplace-" + re.sub(r"[^A-Za-z0-9_-]", "_", session)[:8]   # a name, not a git branch
+    path = entry_path(d, branch)
+    e = ship.read(path) or {"branch": branch, "kind": "inplace", "session": session,
+                            "base": base, "submitted": time.time(), "steps": {}}
+    e["_path"] = path
+    return e
+
+
+def inplace_fail(project, reg_path, e, why, counted, tree=""):
+    """Write down why delivery stopped. A counted failure raises the registry's
+    attempts (read and written here only), and remembers what it failed on."""
+    reg = lanes.read(reg_path) or {}
+    if counted:
+        reg["attempts"] = reg.get("attempts", 0) + 1
+        reg["failed_hash"] = tree
+    reg["last_failure"] = why
+    if reg.get("session"):
+        lanes.write(reg_path, reg)
+    e.update(status="waiting", detail=why, reported=False)
+    save(e)
+    print("not delivered: " + why)
+    return 1
+
+
+def inplace_snapshot(project, files):
+    """The tree HEAD plus `files` would make, without touching the real index: (tree, error)."""
+    d = qdir(project)
+    index = os.path.join(d, "inplace-index-%d" % os.getpid())
+    env = dict(os.environ, GIT_INDEX_FILE=index)
+    try:
+        for args in (["read-tree", "HEAD"], ["add", "-A", "--"] + files, ["write-tree"]):
+            p = subprocess.run(["git"] + args, cwd=project, env=env, capture_output=True, text=True,
+                               timeout=120)
+            if p.returncode != 0:
+                return "", (p.stdout + p.stderr).strip()[-800:]
+        return p.stdout.strip(), ""
+    except (OSError, subprocess.SubprocessError) as exc:
+        return "", str(exc)
+    finally:
+        try:
+            os.remove(index)
+        except OSError:
+            pass
+
+
+def deliver_in_place(project, session, auto=False, message=""):
+    """Commit, gate and push what `session` registered in place. 0 landed or nothing
+    to land; 1 not landed, and why is printed and written on the registry.
+
+    `auto` (the Stop hook) gives up at once when attempts have reached
+    queue.fix_retries + 1, or when the files are exactly what failed last time: a
+    red gate is not run again on every turn end. Run by hand it always tries once."""
+    project = lanes.main_checkout(project)
+    reg_path = lanes.inplace_registry(project, session)
+    reg = lanes.read(reg_path) if reg_path else None
+    if not reg or not reg.get("files"):
+        return 0
+    limit = int(setting(project, "fix_retries", "2") or 2) + 1
+    if auto and reg.get("attempts", 0) >= limit:
+        return 1
+    d = qdir(project)
+    os.makedirs(d, exist_ok=True)
+    wait = int(setting(project, "exclusive_wait", "1800") or 1800)
+    end = time.time() + wait
+    os.environ["CLAUDE_CODE_SESSION_ID"] = session
+    while True:
+        ok, _ = acquire(d, entry="inplace-" + session[:8], inplace=True)
+        if ok:
+            break
+        if time.time() > end:
+            print("not delivered: the integration lock stayed busy for %ds" % wait)
+            return 1
+        time.sleep(2)
+    os.environ["EFFICIENCY_QUEUE_HOLDER"] = str(os.getpid())
+    try:
+        return _deliver_in_place(project, d, session, reg_path, auto, message)
+    finally:
+        release(d)
+        kick(project)
+
+
+def _deliver_in_place(project, d, session, reg_path, auto, message):
+    base = setting(project, "queue_base", "main")
+    remote = setting(project, "queue_remote", "origin")
+    has_remote = git("remote", "get-url", remote, cwd=project)[0] == 0
+    e = inplace_entry(d, session, base)
+    reg = lanes.read(reg_path) or {}
+
+    # A delivery killed between moving the base and levelling the index: finish it.
+    if e.get("step") == "advancing" and e.get("c") and git("rev-parse", base, cwd=project)[1] == e["c"]:
+        git("reset", "-q", "--", *e.get("files", []), cwd=project)
+        return _push_in_place(project, d, e, reg_path, remote, base, has_remote)
+
+    code, head = git("rev-parse", "--abbrev-ref", "HEAD", cwd=project)
+    if head != base:
+        return inplace_fail(project, reg_path, e, "the main checkout is on %s, not %s" % (head, base), False)
+    if frozen(d):
+        return inplace_fail(project, reg_path, e, "the integration queue is frozen", False)
+    dirty = lanes.dirty_paths(project)
+    if dirty is None:
+        return inplace_fail(project, reg_path, e, "cannot read the checkout's status", False)
+    files = sorted(set(reg.get("files", {})) & set(dirty))
+    if not files:
+        inplace_prune(project, reg_path)
+        return 0
+    for f in files:
+        tier = lanes.path_tier(project, f)
+        if tier:
+            return inplace_fail(project, reg_path, e, "%s is %s-tier now: deliver it on a branch" % (f, tier),
+                                True)
+    e.update(status="running", detail="", files=files)
+    save(e)
+
+    if has_remote:
+        code, out = git("fetch", "-q", remote, base, cwd=project, timeout=300)
+        if code != 0:
+            return inplace_fail(project, reg_path, e, "cannot fetch %s/%s: %s" % (remote, base, out), False)
+        upstream = "%s/%s" % (remote, base)
+        if git("merge-base", "--is-ancestor", upstream, base, cwd=project)[0] != 0:
+            if git("merge-base", "--is-ancestor", base, upstream, cwd=project)[0] != 0:
+                return inplace_fail(project, reg_path, e, "%s has commits %s does not, and the remote has "
+                                    "commits it does not: not rewritten in place" % (base, upstream), True)
+            code, out = git("merge", "--ff-only", "-q", upstream, cwd=project)
+            if code != 0:
+                return inplace_fail(project, reg_path, e, "the remote changed a file being edited here, so "
+                                    "%s cannot catch up with it: %s" % (base, out[-600:]), True)
+    old = git("rev-parse", base, cwd=project)[1]
+    tree, err = inplace_snapshot(project, files)
+    if not tree:
+        return inplace_fail(project, reg_path, e, "could not build the commit: " + err, True)
+    if auto and reg.get("failed_hash") == tree:
+        e.update(status="waiting")
+        save(e)
+        return 1   # exactly what failed last time: nothing changed since, nothing to try
+    subject = message or reg.get("message") or "chore: in-place changes (%s)" % ", ".join(files[:3])
+    body = subject + "\n\n" + "\n".join(lanes.trailers(session)) + "\n"
+    p = subprocess.run(["git", "commit-tree", tree, "-p", old], cwd=project, input=body,
+                       capture_output=True, text=True)
+    c = p.stdout.strip()
+    if p.returncode != 0 or not c:
+        return inplace_fail(project, reg_path, e, "could not commit: " + p.stderr[-600:], True, tree)
+
+    gate = queue_gate(project)
+    waived = gate and gate_waived(project, old, c)
+    if gate and not waived:
+        tmp = stamp_checkout_path(project, e["branch"])
+        e["stamp_checkout"] = tmp
+        save(e)
+        drop_stamp_checkout(project, tmp)
+        try:
+            os.makedirs(os.path.dirname(tmp), exist_ok=True)
+            code, out = git("worktree", "add", "-f", "--detach", tmp, c, cwd=project)
+            if code != 0:
+                return inplace_fail(project, reg_path, e, "could not check out the commit to gate it: "
+                                    + out[-600:], True, tree)
+            setup = setting(project, "worktree_setup", "")
+            if setup:
+                subprocess.run(setup, shell=True, cwd=tmp, capture_output=True, timeout=GATE_TIMEOUT)
+            code, log = run_gate(d, e, gate, tmp)
+            if code != 0:
+                return inplace_fail(project, reg_path, e, "the gate `%s` exited %s. Log: %s\n%s"
+                                    % (gate, code, log, ship.log_tail({"log": log}, 25)), True, tree)
+            if git("rev-parse", "HEAD", cwd=tmp)[1] != c:
+                return inplace_fail(project, reg_path, e, "the gate moved HEAD of its checkout: a defect "
+                                    "of the gate, not of the change", True, tree)
+        finally:
+            drop_stamp_checkout(project, tmp)
+    mark(e, "gate", "ok", waived or "")
+    if gate and not waived:
+        record_gate_proof(d, e, project, gate, tree=tree)
+
+    e.update(step="advancing", c=c, old=old)
+    save(e)
+    code, out = git("update-ref", "refs/heads/" + base, c, old, cwd=project)
+    if code != 0:
+        return inplace_fail(project, reg_path, e, "%s moved while this was being gated: %s" % (base, out),
+                            True, tree)
+    git("reset", "-q", "--", *files, cwd=project)   # the index level with C, for these files only
+    mark(e, "merge", "ok")
+    return _push_in_place(project, d, e, reg_path, remote, base, has_remote)
+
+
+def _push_in_place(project, d, e, reg_path, remote, base, has_remote):
+    pushed, failure = push_step(project, e, remote, base, has_remote)
+    if failure and not pushed:
+        # Put the base back, only if it is still ours: the files are dirty again, nothing lost.
+        if git("rev-parse", base, cwd=project)[1] == e.get("c") and e.get("old"):
+            git("update-ref", "refs/heads/" + base, e["old"], e["c"], cwd=project)
+            git("reset", "-q", "--", *e.get("files", []), cwd=project)
+        e.update(step="push")
+        return inplace_fail(project, reg_path, e, "the push of %s was refused: %s" % (base, failure), True)
+    inplace_prune(project, reg_path)
+    if failure:
+        freeze(d, e, "push", failure)
+        print("delivered, but " + failure)
+        return 1
+    e.update(status="done", step="push", detail="", done=time.time())
+    save(e)
+    head = git("rev-parse", "--short", base, cwd=project)[1]
+    print("your in-place changes are committed on %s at %s, and pushed." % (base, head))
+    if (e.get("steps", {}).get("gate") or {}).get("detail", "").startswith("skipped"):
+        print("  gate: " + e["steps"]["gate"]["detail"])
+    return 0
+
+
+def inplace_prune(project, reg_path):
+    """Drop from the registry every file that is no longer dirty; the registry itself once
+    empty. A file edited again during delivery stays, and goes next time."""
+    reg = lanes.read(reg_path)
+    if not reg:
+        return
+    dirty = lanes.dirty_paths(project)
+    dirty = set(reg.get("files", {}) if dirty is None else dirty)   # unreadable: keep everything
+    reg["files"] = {f: v for f, v in reg.get("files", {}).items() if f in dirty}
+    if reg["files"]:
+        reg.update(attempts=0, failed_hash="", last_failure="")
+        lanes.write(reg_path, reg)
+    else:
+        try:
+            os.remove(reg_path)
+        except OSError:
+            pass
+
+
+def hook_stop(payload):
+    """Stop: start delivering this session's in-place work, detached, and return at once.
+
+    Never a decision, never the gate in the hook: a turn end costs one stat when the
+    session has no registry. Skipped while a run is active with tasks open, because
+    the autopilot is continuing the turn and the next real turn end delivers."""
+    sid = payload.get("session_id") or ""
+    cwd = payload.get("cwd") or os.getcwd()
+    reg_path = lanes.inplace_registry(cwd, sid)
+    if not reg_path or not os.path.exists(reg_path):
+        return
+    main = lanes.main_checkout(cwd)
+    run = lanes.run_summary(main)
+    if run and run.get("status") == "ACTIVE" and any(not t.get("done") for t in run.get("tasks", [])):
+        return
+    reg = lanes.read(reg_path) or {}
+    if reg.get("attempts", 0) >= int(setting(main, "fix_retries", "2") or 2) + 1:
+        return
+    ship.detach([sys.executable, os.path.join(HERE, "integrate.py"), "deliver-inplace", "--session", sid,
+                 "--auto"], cwd=main, env=dict(os.environ, CLAUDE_CODE_SESSION_ID=sid))
+
+
+def cmd_deliver_inplace(cwd, args):
+    sid = args[args.index("--session") + 1] if "--session" in args else os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    msg = args[args.index("-m") + 1] if "-m" in args else ""
+    if not sid:
+        return fail("no session: pass --session <id>")
+    return deliver_in_place(cwd, sid, auto="--auto" in args, message=msg)
+
+
 # ── putting a stopped entry back ─────────────────────────────────────────────
 
 def cmd_approve(cwd, args):
@@ -1551,6 +1851,23 @@ def cmd_thaw(cwd, args):
             return fail("%s was retried %d time(s) after the merge and failed each time. Deal with "
                         "the failure, then run `integrate.py thaw` without --retry"
                         % (f["branch"], e.get("thaw_retries", 0)))
+    if e and e.get("status") == "frozen" and e.get("kind") == "inplace" and retry:
+        # No runner resumes an in-place entry: the retry of its push happens here.
+        e["_path"] = path
+        e["thaw_retries"] = e.get("thaw_retries", 0) + 1
+        os.remove(os.path.join(d, "frozen.json"))
+        remote = setting(project, "queue_remote", "origin")
+        has_remote = git("remote", "get-url", remote, cwd=project)[0] == 0
+        _, failure = push_step(project, e, remote, e.get("base") or "main", has_remote)
+        if failure:
+            freeze(d, e, "push", failure)
+            print("still failing: " + failure)
+            return 1
+        e.update(status="done", detail="", done=time.time())
+        save(e)
+        print("thawed; the push and its steps ran again and succeeded")
+        start_runner(project)
+        return 0
     if e and e.get("status") == "frozen":
         if retry:
             steps = e.get("steps", {})
@@ -1617,7 +1934,14 @@ def attention(cwd):
         f["reported"] = True
         ship.write(os.path.join(d, "frozen.json"), f)
     for e in entries(d):
-        if e.get("status") == "waiting" and not e.get("reported"):
+        if e.get("status") == "waiting" and not e.get("reported") and e.get("kind") == "inplace":
+            lines.append("[efficiency] In-place changes of session %s were not delivered: %s. Fix them "
+                         "where they are, in the main checkout, and run `python3 .efficiency/lanes.py "
+                         "integrate --wait` from that session." % (e.get("session", "")[:8],
+                                                                   e.get("detail", "")[:400]))
+            e["reported"] = True
+            save(e)
+        elif e.get("status") == "waiting" and not e.get("reported"):
             lines.append("[efficiency] Integration of %s stopped: %s. Fix it on that branch, in its "
                          "worktree, and submit it again with `python3 .efficiency/lanes.py integrate "
                          "--wait` from there; `integrate.py drop %s` if the work is abandoned."
@@ -1657,6 +1981,12 @@ def main(argv):
         except Exception:   # never fatal for its own defects (CLAUDE.md rule 2)
             pass
         return 0
+    if argv[1:3] == ["--hook", "stop"]:
+        try:
+            hook_stop(json.load(sys.stdin))
+        except Exception:   # never fatal for its own defects (CLAUDE.md rule 2)
+            pass
+        return 0
     if argv[1:3] in (["--hook", "exit-worktree"], ["--hook", "session-end"]):
         try:
             hook_prune(json.load(sys.stdin), argv[2])
@@ -1665,7 +1995,7 @@ def main(argv):
         return 0
     commands = {"submit": cmd_submit, "run": cmd_run, "status": cmd_status, "approve": cmd_approve,
                 "thaw": cmd_thaw, "drop": cmd_drop, "exclusive": cmd_exclusive,
-                "gate-proof": cmd_gate_proof, "prune": cmd_prune}
+                "gate-proof": cmd_gate_proof, "prune": cmd_prune, "deliver-inplace": cmd_deliver_inplace}
     if len(argv) < 2 or argv[1] not in commands:
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 2

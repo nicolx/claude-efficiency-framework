@@ -1292,6 +1292,14 @@ def case_gate_skip():
         r.q("submit", "worktree-wait", "--no-run")
         code, out = r.q("submit", "worktree-wait", "--wait", cwd=os.path.join(r.dir, ".claude", "worktrees", "wait"))
         check("…and the waiting session is told the gate was skipped", "gate: skipped" in out, out)
+        # `submit --wait` started a runner of its own. Until it lets go of the lock, the
+        # next `run` returns at once ("a live runner is draining") and the next check
+        # reads an entry nobody has gated yet (G-GATE-SKIP-FLAKE).
+        lock = os.path.join(r.dir, ".git", "efficiency", "queue", "lock")
+        for _ in range(200):
+            if not os.path.exists(lock):
+                break
+            time.sleep(0.05)
 
         r.lane("mixed", {"memory/m.md": "m\n", "app.txt": "changed\n"})
         run_one(r, "worktree-mixed")
@@ -2340,6 +2348,415 @@ def case_prune_hooks_survive_garbage():
         r.done()
 
 
+
+# ── in place ─────────────────────────────────────────────────────────────────
+
+SKIP_POLICY = '  gate_skip: ["notes/**"]\n'
+
+
+class InPlace:
+    """A Repo with a fake ~/.claude/sessions, and lanes/integrate imported in-process for the
+    decision; delivery always runs as the real subprocess."""
+
+    def __init__(self, extra="", gate="test ! -f red.txt"):
+        self.r = Repo(policy_extra=SKIP_POLICY + extra, gate=gate)
+        self.sessions = os.path.join(self.r.root, "sessions")
+        os.makedirs(self.sessions)
+        self.r.env["EFFICIENCY_SESSIONS_DIR"] = self.sessions
+        self._old = os.environ.get("EFFICIENCY_SESSIONS_DIR")
+        os.environ["EFFICIENCY_SESSIONS_DIR"] = self.sessions
+        sys.path.insert(0, HERE)
+        import lanes
+        self.lanes = lanes
+        self._alone = getattr(lanes, "alone_in_checkout", None)
+
+    def session(self, sid, alive=True):
+        if alive:
+            pid = os.getpid()
+        else:
+            p = subprocess.Popen(["true"])
+            p.wait()
+            pid = p.pid
+        with open(os.path.join(self.sessions, "%s.json" % sid), "w") as fh:
+            json.dump({"pid": pid, "sessionId": sid, "cwd": self.r.dir, "kind": "interactive"}, fh)
+
+    def alone(self, value):
+        if value is None:
+            if self._alone:
+                self.lanes.alone_in_checkout = self._alone
+            elif hasattr(self.lanes, "alone_in_checkout"):
+                del self.lanes.alone_in_checkout
+        else:
+            self.lanes.alone_in_checkout = lambda main, session: value
+
+    def allow(self, sid, files, action="edit"):
+        return self.lanes.in_place_allowed(self.r.dir, sid, files, action=action)
+
+    def edit(self, rel, text):
+        self.r.write(rel, text)
+
+    def deliver(self, sid, *extra):
+        env = dict(self.r.env, CLAUDE_CODE_SESSION_ID=sid)
+        p = subprocess.run([sys.executable, INTEGRATE, "deliver-inplace", "--session", sid] + list(extra),
+                           cwd=self.r.dir, env=env, capture_output=True, text=True, timeout=300)
+        return p.returncode, p.stdout + p.stderr
+
+    def registry(self, sid):
+        return self.lanes.read(self.lanes.inplace_registry(self.r.dir, sid)) or {}
+
+    def remote_files(self):
+        return subprocess.run(["git", "--git-dir", self.r.remote, "ls-tree", "-r", "--name-only", "main"],
+                              capture_output=True, text=True).stdout.split()
+
+    def done(self):
+        self.alone(None)
+        if self._old is None:
+            os.environ.pop("EFFICIENCY_SESSIONS_DIR", None)
+        else:
+            os.environ["EFFICIENCY_SESSIONS_DIR"] = self._old
+        self.r.done()
+
+
+def case_in_place_decision():
+    t = InPlace(extra="", gate="test ! -f red.txt")
+    try:
+        r = t.r
+        t.session("s1")
+        t.session("s2")
+        t.alone(False)
+        with open(os.path.join(r.dir, ".efficiency", "policy.md")) as fh:
+            policy = fh.read()
+        with open(os.path.join(r.dir, ".efficiency", "policy.md"), "w") as fh:
+            fh.write(policy.replace("queue:\n", "tiers:\n  critical:\n    - \"core/**\"\n  sensitive: [\"notes/secret.md\"]\nqueue:\n", 1))
+        r.git("commit", "-qam", "tiers")
+        ok, why = t.allow("s1", ["core/x.py"])
+        check("in place: a critical file is refused, and nothing is registered",
+              not ok and "critical" in why and not t.registry("s1"), why)
+        ok, why = t.allow("s1", ["notes/secret.md"])
+        check("…a sensitive file too, even inside gate_skip", not ok and "sensitive" in why, why)
+
+        ok, why = t.allow("s1", ["notes/a.md"])
+        check("not alone, every file in gate_skip, a clean checkout: granted and registered",
+              ok and t.lanes.inplace_files(r.dir, "s1") == ["notes/a.md"], why)
+        ok, why = t.allow("s1", ["src/README.md"])
+        check("…a file outside gate_skip is refused", not ok and "gate_skip" in why, why)
+        t.edit("notes/a.md", "mine\n")
+        t.edit("stray.txt", "someone else's\n")
+        ok, why = t.allow("s1", ["notes/b.md"])
+        check("…a gate_skip file is refused while another change is in the checkout",
+              not ok and "stray.txt" in why, why)
+        ok, why = t.allow("s1", ["notes/a.md"])
+        check("…but a file already registered stays granted", ok and "already" in why, why)
+        os.remove(os.path.join(r.dir, "stray.txt"))
+        ok, why = t.allow("s2", ["notes/a.md"])
+        check("a file in another live session's registry is refused",
+              not ok and "another session" in why, why)
+        ok, why = t.allow("s1", ["notes/a.md"], action="commit")
+        check("a `git commit` in place is refused with the command that commits only one's own files",
+              not ok and "lanes.py integrate --wait" in why, why)
+
+        t.alone(True)
+        ok, why = t.allow("s2", ["src/app.py"])
+        check("alone in the checkout: any non-tiered file is granted", ok and "alone" in why, why)
+        os.makedirs(os.path.join(r.dir, ".git", "efficiency", "lanes"), exist_ok=True)
+        with open(os.path.join(r.dir, ".git", "efficiency", "lanes", "l.json"), "w") as fh:
+            json.dump({"name": "l", "status": "open", "branch": "worktree-l"}, fh)
+        ok, why = t.allow("s2", ["src/other.py"])
+        check("…but not while a lane is open: the queue merges into this checkout",
+              not ok, why)
+        os.remove(os.path.join(r.dir, ".git", "efficiency", "lanes", "l.json"))
+
+        t.session("dead", alive=False)
+        reg = t.lanes.inplace_registry(r.dir, "dead")
+        t.lanes.write(reg, {"session": "dead", "files": {"src/left.py": {"since": 1, "by": "alone"}}})
+        ok, why = t.allow("s2", ["src/left.py"])
+        check("a file a dead session left is adopted by a session alone in the checkout",
+              ok and "src/left.py" in t.lanes.inplace_files(r.dir, "s2")
+              and "src/left.py" not in t.lanes.inplace_files(r.dir, "dead"), why)
+
+        lock = os.path.join(r.dir, ".git", "efficiency", "queue", "lock")
+        os.makedirs(os.path.dirname(lock), exist_ok=True)
+        with open(lock, "w") as fh:
+            json.dump({"pid": os.getpid(), "host": socket.gethostname(), "entry": "worktree-x"}, fh)
+        ok, why = t.allow("s1", ["notes/c.md"])
+        check("refused while a queue runner holds the lock", not ok and "merging" in why, why)
+        with open(lock, "w") as fh:
+            json.dump({"pid": os.getpid(), "host": socket.gethostname(), "entry": "inplace-x", "inplace": True}, fh)
+        ok, why = t.allow("s1", ["notes/a.md"])
+        check("…but not while an in-place delivery holds it", ok, why)
+        os.remove(lock)
+    finally:
+        t.done()
+    t = InPlace(extra='  queue_stamp: "true"\n')
+    try:
+        t.session("s1")
+        t.alone(True)
+        ok, why = t.allow("s1", ["notes/a.md"])
+        check("refused when the queue stamps what lands", not ok and "stamp" in why, why)
+    finally:
+        t.done()
+
+
+def case_in_place_delivery():
+    t = InPlace(gate="test ! -f red.txt")
+    try:
+        r = t.r
+        t.session("s1")
+        t.alone(True)
+        check("setup: granted", t.allow("s1", ["src/a.txt", "gone.txt"])[0] and t.allow("s1", ["app.txt"])[0])
+        t.edit("src/a.txt", "a\n")
+        t.edit("app.txt", "one\ntwo\nthree\nfour\n")
+        t.edit("other.txt", "not mine\n")
+        r.git("add", "other.txt")
+        t.edit("unstaged-other.txt", "not mine either\n")
+        code, out = t.deliver("s1")
+        head = r.git("log", "-1", "--format=%B", "main")
+        check("delivery commits exactly the registry's dirty files, signed with the session",
+              code == 0 and sorted(r.git("show", "--name-only", "--format=", "main").split())
+              == ["app.txt", "src/a.txt"] and "Claude-Session: s1" in head, out + head)
+        check("…pushes them", "src/a.txt" in t.remote_files(), out)
+        st = r.git("status", "--porcelain")
+        check("…and leaves the other session's staged and unstaged changes exactly as they were",
+              "A  other.txt" in st and "?? unstaged-other.txt" in st and "app.txt" not in st, st)
+        check("…and the registry is gone once its files are clean", not t.registry("s1"), json.dumps(t.registry("s1")))
+        check("…and the gate ran (src/ is not in gate_skip)",
+              not r.entry("inplace-s1").get("steps", {}).get("gate", {}).get("detail"),
+              json.dumps(r.entry("inplace-s1")))
+        r.git("reset", "-q")
+        os.remove(os.path.join(r.dir, "other.txt"))
+        os.remove(os.path.join(r.dir, "unstaged-other.txt"))
+
+        t.allow("s1", ["red.txt"])
+        t.edit("red.txt", "x\n")
+        before = r.git("rev-parse", "main")
+        code, out = t.deliver("s1")
+        check("a red gate leaves the base and the remote where they were, and the file dirty",
+              code == 1 and r.git("rev-parse", "main") == before and "red.txt" not in t.remote_files()
+              and "?? red.txt" in r.git("status", "--porcelain"), out)
+        check("…and the attempt is counted on the registry", t.registry("s1").get("attempts") == 1,
+              json.dumps(t.registry("s1")))
+        code, out = t.deliver("s1", "--auto")
+        check("an automatic delivery does not run the gate again on exactly what failed",
+              code == 1 and t.registry("s1").get("attempts") == 1 and "gate" not in out, out)
+        reg = t.registry("s1")
+        reg["attempts"] = 3
+        t.lanes.write(t.lanes.inplace_registry(r.dir, "s1"), reg)
+        t.edit("red.txt", "changed\n")
+        code, out = t.deliver("s1", "--auto")
+        check("…nor past queue.fix_retries + 1 attempts, even on new content",
+              code == 1 and t.registry("s1").get("attempts") == 3, out)
+        code, out = t.deliver("s1")
+        check("…while a delivery asked for by hand still tries", t.registry("s1").get("attempts") == 4, out)
+        os.remove(os.path.join(r.dir, "red.txt"))
+        code, out = t.deliver("s1")
+        check("a registered file that is clean again is not committed, and the registry goes",
+              code == 0 and not t.registry("s1") and r.git("rev-parse", "main") == before, out)
+    finally:
+        t.done()
+
+
+def case_in_place_gate_skip_and_remote():
+    t = InPlace(gate="false")
+    try:
+        r = t.r
+        t.session("s1")
+        t.alone(False)
+        t.allow("s1", ["notes/n.md"])
+        t.edit("notes/n.md", "n\n")
+        code, out = t.deliver("s1")
+        check("a delivery wholly in gate_skip lands without the gate (here `false`)",
+              code == 0 and "notes/n.md" in t.remote_files() and "gate: skipped" in out, out)
+
+        # The remote moved: the base catches up first, and the commit lands on top.
+        other = os.path.join(r.root, "other")
+        subprocess.run(["git", "clone", "-q", r.remote, other], env=r.env, check=True)
+        r.write("theirs.txt", "t\n", cwd=other)
+        r.git("add", "-A", cwd=other)
+        r.git("commit", "-q", "-m", "theirs", cwd=other)
+        r.git("push", "-q", "origin", "main", cwd=other)
+        t.allow("s1", ["notes/m.md"])
+        t.edit("notes/m.md", "m\n")
+        code, out = t.deliver("s1")
+        check("the remote moved: the base catches up, and the in-place commit lands on top",
+              code == 0 and "theirs.txt" in t.remote_files() and "notes/m.md" in t.remote_files()
+              and r.git("log", "-1", "--format=%s", "main~1") == "theirs", out)
+
+        # The remote changed a file being edited here: nothing is touched.
+        r.git("pull", "-q", cwd=other)
+        r.write("notes/m.md", "remote edit\n", cwd=other)
+        r.git("commit", "-qam", "remote edit", cwd=other)
+        r.git("push", "-q", "origin", "main", cwd=other)
+        t.allow("s1", ["notes/m.md"])
+        t.edit("notes/m.md", "local edit\n")
+        before = r.git("rev-parse", "main")
+        code, out = t.deliver("s1")
+        check("the remote changed a file edited here: refused, counted, nothing local changed",
+              code == 1 and r.git("rev-parse", "main") == before
+              and open(os.path.join(r.dir, "notes/m.md")).read() == "local edit\n"
+              and t.registry("s1").get("attempts") == 1, out)
+    finally:
+        t.done()
+
+
+def case_in_place_push_refused_and_resume():
+    t = InPlace(gate="true")
+    try:
+        r = t.r
+        t.session("s1")
+        t.alone(True)
+        hook = os.path.join(r.remote, "hooks", "pre-receive")
+        with open(hook, "w") as fh:
+            fh.write("#!/bin/sh\nexit 1\n")
+        os.chmod(hook, 0o755)
+        t.allow("s1", ["src/p.txt"])
+        t.edit("src/p.txt", "p\n")
+        before = r.git("rev-parse", "main")
+        code, out = t.deliver("s1")
+        check("a refused push puts the base back, the file dirty again, the index level",
+              code == 1 and r.git("rev-parse", "main") == before
+              and r.git("status", "--porcelain", "-uall").strip() == "?? src/p.txt",
+              out + r.git("status", "--porcelain", "-uall"))
+        os.remove(hook)
+
+        # Killed between moving the base and levelling the index: the next delivery finishes it.
+        tree, _ = __import__("integrate").inplace_snapshot(r.dir, ["src/p.txt"])
+        c = subprocess.run(["git", "commit-tree", tree, "-p", before, "-m", "half"], cwd=r.dir,
+                           capture_output=True, text=True).stdout.strip()
+        r.git("update-ref", "refs/heads/main", c, before)
+        d = os.path.join(r.dir, ".git", "efficiency", "queue")
+        e = r.entry("inplace-s1")
+        e.update(step="advancing", c=c, old=before, files=["src/p.txt"])
+        with open(os.path.join(d, "entry-inplace-s1.json"), "w") as fh:
+            json.dump(e, fh)
+        code, out = t.deliver("s1")
+        check("a delivery killed after moving the base is finished: index levelled, pushed",
+              code == 0 and r.git("status", "--porcelain").strip() == "" and "src/p.txt" in t.remote_files()
+              and r.git("rev-parse", "main") == c, out + r.git("log", "--oneline", "-3", "main"))
+    finally:
+        t.done()
+
+
+def case_in_place_stop_hook_and_integrate():
+    t = InPlace(gate="true")
+    try:
+        r = t.r
+        t.session("s1")
+        t.alone(False)
+
+        def stop(payload):
+            return subprocess.run([sys.executable, INTEGRATE, "--hook", "stop"], cwd=r.dir, env=r.env,
+                                  input=payload, capture_output=True, text=True, timeout=30)
+
+        shim = os.path.join(r.root, "shim")
+        os.makedirs(shim)
+        log = os.path.join(r.root, "git-calls")
+        with open(os.path.join(shim, "git"), "w") as fh:
+            fh.write("#!/bin/sh\necho x >> %s\nexec %s \"$@\"\n" % (log, shutil.which("git")))
+        os.chmod(os.path.join(shim, "git"), 0o755)
+        p = subprocess.run([sys.executable, INTEGRATE, "--hook", "stop"], cwd=r.dir, capture_output=True,
+                           text=True, input=json.dumps({"session_id": "nobody", "cwd": r.dir}),
+                           env=dict(r.env, PATH=shim + os.pathsep + r.env["PATH"]), timeout=30)
+        check("Stop with no registry: exit 0, no output, no git call",
+              p.returncode == 0 and not p.stdout.strip() and not os.path.exists(log), p.stdout + p.stderr)
+        for bad in ("not json", json.dumps({"session_id": "s1", "cwd": "/nonexistent"})):
+            p = stop(bad)
+            check("Stop never fails for its own defects (%s)" % bad[:12], p.returncode == 0 and not p.stdout.strip(),
+                  p.stdout + p.stderr)
+
+        t.allow("s1", ["notes/s.md"])
+        t.edit("notes/s.md", "s\n")
+        p = stop(json.dumps({"session_id": "s1", "cwd": r.dir}))
+        landed = False
+        for _ in range(60):
+            if "notes/s.md" in t.remote_files():
+                landed = True
+                break
+            time.sleep(0.5)
+        check("Stop with a registry starts the delivery detached, prints no decision, and the work lands",
+              p.returncode == 0 and "decision" not in p.stdout and landed, p.stdout + p.stderr)
+
+        with open(os.path.join(r.dir, ".efficiency", "run.md"), "w") as fh:
+            fh.write("---\nstatus: active\n---\n\n## Tasks\n\n- [ ] t1 one\n")
+        t.allow("s1", ["notes/r.md"])
+        t.edit("notes/r.md", "r\n")
+        stop(json.dumps({"session_id": "s1", "cwd": r.dir}))
+        time.sleep(3)
+        check("…but not while a run is active with tasks open: the autopilot continues the turn",
+              "notes/r.md" not in t.remote_files() and t.registry("s1"), "")
+        os.remove(os.path.join(r.dir, ".efficiency", "run.md"))
+
+        env = dict(r.env, CLAUDE_CODE_SESSION_ID="s1")
+        p = subprocess.run([sys.executable, LANES, "integrate", "--wait", "-m", "docs: a note"], cwd=r.dir,
+                           env=env, capture_output=True, text=True, timeout=300)
+        check("`lanes.py integrate --wait` in the main checkout delivers the session's in-place work",
+              p.returncode == 0 and "notes/r.md" in t.remote_files()
+              and r.git("log", "-1", "--format=%s", "main") == "docs: a note", p.stdout + p.stderr)
+        p = subprocess.run([sys.executable, LANES, "integrate", "--wait"], cwd=r.dir,
+                           env=dict(r.env, CLAUDE_CODE_SESSION_ID="nobody"), capture_output=True, text=True)
+        check("…and with no in-place work it still refuses in the main checkout",
+              p.returncode != 0 and "main checkout" in p.stdout + p.stderr, p.stdout + p.stderr)
+    finally:
+        t.done()
+
+
+def case_in_place_names_the_owner_of_a_pause():
+    t = InPlace()
+    try:
+        r = t.r
+        t.session("s1")
+        t.session("gone", alive=False)
+        t.alone(True)
+        t.allow("s1", ["src/x.txt"])
+        t.edit("src/x.txt", "x\n")
+        t.lanes.write(t.lanes.inplace_registry(r.dir, "gone"), {"session": "gone", "files": {"y.txt": {}}})
+        t.edit("y.txt", "y\n")
+        r.lane("a", {"a.txt": "a\n"})
+        run_one(r, "worktree-a")
+        detail = r.entry("worktree-a").get("detail", "")
+        check("a queue paused on in-place dirt names its live owner and its dead one",
+              "in-place work of session s1" in detail and "left in place by session gone" in detail, detail)
+    finally:
+        t.done()
+
+
+
+def case_in_place_entries_are_not_the_runners():
+    t = InPlace()
+    try:
+        r = t.r
+        d = os.path.join(r.dir, ".git", "efficiency", "queue")
+        os.makedirs(d, exist_ok=True)
+        entry = {"branch": "inplace-s9", "kind": "inplace", "session": "s9", "base": "main",
+                 "status": "queued", "submitted": time.time(), "steps": {}}
+        with open(os.path.join(d, "entry-inplace-s9.json"), "w") as fh:
+            json.dump(entry, fh)
+        r.q("run")
+        e = r.entry("inplace-s9")
+        check("a queue runner never takes an in-place entry as a branch to integrate",
+              e.get("status") == "queued" and not e.get("steps"), json.dumps(e))
+    finally:
+        t.done()
+
+
+def case_in_place_after_step_freezes_and_thaws():
+    t = InPlace(extra='after:\n  - when: integrate\n    run: "test -f ../ok.flag"\n', gate="true")
+    try:
+        r = t.r
+        t.session("s1")
+        t.alone(False)
+        t.allow("s1", ["notes/f.md"])
+        t.edit("notes/f.md", "f\n")
+        code, out = t.deliver("s1")
+        check("an `after:` step failing after an in-place delivery freezes the queue; the work stays landed",
+              code == 1 and r.frozen() and "notes/f.md" in t.remote_files(), out)
+        open(os.path.join(r.root, "ok.flag"), "w").close()
+        code, out = r.q("thaw", "--retry")
+        check("…and `thaw --retry` runs the push and its steps again, and unfreezes",
+              code == 0 and not r.frozen() and r.entry("inplace-s1").get("status") == "done", out)
+    finally:
+        t.done()
+
+
 def run():
     cases = [case_two_lanes_integrate_in_order, case_lock, case_conflict_starts_a_fix_and_moves_on,
              case_red_gate, case_freeze_and_thaw, case_after_step_failure_freezes, case_notifications_on_landing_and_on_freeze, case_wait_reports_a_stop,
@@ -2364,7 +2781,11 @@ def run():
              case_unusable_temp_location_fails_the_step, case_non_utf8_stamp_output,
              case_unexpected_error_in_the_stamped_block, case_drop_waits_for_the_lock, case_checkout_path_is_injective,
              case_gate_red_on_the_lanes_own_commit_gets_the_command, case_untracked_stamp_output_is_not_gated,
-             case_resubmit_after_landing_restamps, case_lane_commit_during_gate_not_merged]
+             case_resubmit_after_landing_restamps, case_lane_commit_during_gate_not_merged,
+             case_in_place_decision, case_in_place_delivery, case_in_place_gate_skip_and_remote,
+             case_in_place_push_refused_and_resume, case_in_place_stop_hook_and_integrate,
+             case_in_place_names_the_owner_of_a_pause, case_in_place_entries_are_not_the_runners,
+             case_in_place_after_step_freezes_and_thaws]
     for c in cases:
         try:
             c()

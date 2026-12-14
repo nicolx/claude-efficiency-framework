@@ -792,7 +792,13 @@ def cmd_integrate(cwd, args):
     """The lane's last step: hand its branch to the integration queue.
 
     With no name, the lane is the one this session is (CLAUDE_CODE_SESSION_ID,
-    § 27), so the brief can say the same words to every lane."""
+    § 27), so the brief can say the same words to every lane. In the main checkout,
+    a session with in-place work delivers that instead (`-m <subject>` names it)."""
+    msg = ""
+    if "-m" in args:
+        i = args.index("-m")
+        msg = args[i + 1] if i + 1 < len(args) else ""
+        args = args[:i] + args[i + 2:]
     flags = [a for a in args if a in ("--no-run", "--wait", "--reviewed")]
     name = next((a for a in args if not a.startswith("-")), None)
     rec = lane(cwd, name) if name else by_session(cwd, os.environ.get("CLAUDE_CODE_SESSION_ID", ""))
@@ -805,6 +811,9 @@ def cmd_integrate(cwd, args):
     # Not a lane: a session the developer opened, which moved itself into a
     # worktree (§ 31). Its branch is the one checked out here.
     if in_main_checkout(cwd):
+        sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+        if sid and inplace_files(cwd, sid):   # work granted in place: delivered from here
+            return integrate.deliver_in_place(cwd, sid, message=msg)
         return fail("this is the main checkout, not a worktree: there is no branch of yours to "
                     "integrate. Move into a worktree first (EnterWorktree), commit there, then run this")
     code, branch = git("rev-parse", "--abbrev-ref", "HEAD", cwd=cwd)
@@ -1351,6 +1360,229 @@ def progress_line(cwd, exclude=""):
         return ""
 
 
+# ── in place ─────────────────────────────────────────────────────────────────
+#
+# A session may work in the main checkout itself, without a worktree, when the
+# policy says `isolate_sessions: auto` and in_place_allowed() grants it. What it
+# edits there is written down in a registry, one file per session, so that only
+# those files are ever committed for it, and the integration queue can say whose
+# dirt it is waiting for. Delivery is integrate.deliver_in_place().
+
+INPLACE_CLAIM_STALE = 10
+
+
+def inplace_dir(cwd):
+    common = common_dir(cwd)
+    return os.path.join(common, "efficiency", "inplace") if common else None
+
+
+def inplace_registry(cwd, session):
+    d = inplace_dir(cwd)
+    return os.path.join(d, re.sub(r"[^A-Za-z0-9_-]", "_", session) + ".json") if d and session else None
+
+
+def inplace_registries(cwd):
+    """{session: registry} for every registry of this repository."""
+    d, out = inplace_dir(cwd), {}
+    try:
+        names = os.listdir(d) if d else []
+    except OSError:
+        return out
+    for n in names:
+        if n.endswith(".json"):
+            r = read(os.path.join(d, n))
+            if r and r.get("session"):
+                out[r["session"]] = r
+    return out
+
+
+def inplace_files(cwd, session):
+    """The files this session has registered in place; [] when it has no registry."""
+    path = inplace_registry(cwd, session)
+    r = read(path) if path else None
+    return sorted((r or {}).get("files", {}))
+
+
+def session_alive(session):
+    """False only when ~/.claude/sessions shows this session's process gone, or lists no
+    such session (§ 31). An unreadable directory counts as alive: nothing is adopted on a
+    guess."""
+    d = os.environ.get("EFFICIENCY_SESSIONS_DIR") or os.path.expanduser("~/.claude/sessions")
+    try:
+        names = os.listdir(d)
+    except OSError:
+        return True
+    for n in names:
+        s = read(os.path.join(d, n)) if n.endswith(".json") else None
+        if s and s.get("sessionId") == session:
+            try:
+                os.kill(int(s.get("pid")), 0)
+                return True
+            except (OSError, TypeError, ValueError):
+                return False
+    return False
+
+
+def dirty_paths(wt):
+    """Every path with a change, staged or not, tracked or not, both sides of a rename,
+    unquoted; None when git cannot say. `uncommitted()` is for messages; this is for
+    deciding what to commit."""
+    try:
+        p = subprocess.run(["git", "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all"],
+                           cwd=wt, capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if p.returncode != 0:
+        return None
+    out = {rec[3:] for rec in p.stdout.split("\0") if len(rec) > 3}
+    return sorted(x for x in out if x not in FRAMEWORK_FILES)
+
+
+def path_tier(project, path):
+    """`critical`, `sensitive` or "" for one path. fnmatch, whose `*` crosses `/`: in a
+    list that forbids, matching too much is the safe side."""
+    import fnmatch
+    for tier in ("critical", "sensitive"):
+        if any(fnmatch.fnmatch(path, p) for p in tier_patterns(project, tier)):
+            return tier
+    return ""
+
+
+def in_place_owner(cwd, path):
+    """(session, alive) of the registry holding `path`, or (None, False)."""
+    for sid, r in inplace_registries(cwd).items():
+        if path in r.get("files", {}):
+            return sid, session_alive(sid)
+    return None, False
+
+
+def queue_lock_holder(main):
+    """The integration lock's holder while a live process holds it, else None. Unreadable
+    counts as held."""
+    try:
+        sys.path.insert(0, HERE)
+        import ship
+        h = ship.read(os.path.join(common_dir(main) or "", "efficiency", "queue", "lock"))
+        return h if h and ship.alive(h) else None
+    except Exception:
+        return {"pid": "?"}
+
+
+def _claim(d):
+    """A short O_EXCL lock over the registries: deciding and recording are one step."""
+    path = os.path.join(d, ".claim")
+    for _ in range(50):
+        try:
+            os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
+            return path
+        except FileExistsError:
+            try:
+                if time.time() - os.path.getmtime(path) > INPLACE_CLAIM_STALE:
+                    os.remove(path)
+                    continue
+            except OSError:
+                continue
+            time.sleep(0.1)
+        except OSError:
+            return None
+    return None
+
+
+def _in_place_verdict(main, session, files, action, registries, dirty):
+    """(granted, why, how) with no side effect; `how` names the rule that granted it."""
+    import integrate   # beside this file
+    if not session:
+        return False, "no session id to register the files under", ""
+    for f in files:
+        tier = path_tier(main, f)
+        if tier:
+            return False, "%s is %s-tier work, which is reviewed on a branch" % (f, tier), ""
+    if policy_value(main, "queue_stamp"):
+        return False, "the queue stamps what lands (queue.queue_stamp), and in-place delivery does not", ""
+    holder = queue_lock_holder(main)
+    if holder and not holder.get("inplace"):
+        return False, "the integration queue is merging into this checkout right now", ""
+    mine = set(registries.get(session, {}).get("files", {}))
+    for sid, r in registries.items():
+        theirs = set(files) & set(r.get("files", {}))
+        if sid != session and theirs and session_alive(sid):
+            return False, "another session (%s) is working on %s in place" % (
+                sid[:8], ", ".join(sorted(theirs)[:3])), ""
+    if action == "commit":
+        return False, ("in place, commit and push with `python3 .efficiency/lanes.py integrate --wait`, "
+                       "which commits only your own files"), ""
+    if files and set(files) <= mine:
+        return True, "already yours in place", "registered"
+    alone = globals().get("alone_in_checkout")
+    if alone and alone(main, session):
+        lanes_open = [r for r in records(main) if r.get("status") == "open"]
+        _, running, queued, _ = integrate.summary(main)
+        if not lanes_open and not running and not queued:
+            return True, "alone in this checkout", "alone"
+    if dirty is None:
+        return False, "cannot read this checkout's status", ""
+    others = [p for p in dirty if p not in mine and p not in files]
+    if others:
+        return False, "other changes are in this checkout (%s)" % ", ".join(others[:3]), ""
+    if files and integrate.waived_files(main, files):
+        return True, "every file is one the gate does not read (queue.gate_skip)", "gate_skip"
+    return False, "not alone in this checkout, and not every file is in queue.gate_skip", ""
+
+
+def in_place_allowed(main, session, files, action="edit"):
+    """(granted, why): may `session` change `files` in the main checkout `main`?
+
+    Decides and records in one step, under a short claim lock, so two sessions cannot
+    both take the same file. Granted files join the session's registry. A dead session's
+    files are adopted only by a session alone in the checkout."""
+    files = sorted({os.path.normpath(f) for f in files if f})
+    d = inplace_dir(main)
+    if not d:
+        return False, "no git directory"
+    try:
+        os.makedirs(d, exist_ok=True)
+    except OSError:
+        return False, "cannot write the in-place registry"
+    claim = _claim(d)
+    if not claim:
+        return False, "the in-place registry is busy"
+    try:
+        regs = inplace_registries(main)
+        granted, why, how = _in_place_verdict(main, session, files, action, regs, dirty_paths(main))
+        if not granted:
+            return False, why
+        now = time.time()
+        if how == "alone":
+            for sid, r in regs.items():
+                taken = set(files) & set(r.get("files", {}))
+                if sid != session and taken and not session_alive(sid):
+                    for f in taken:
+                        r["files"].pop(f, None)
+                    write(inplace_registry(main, sid), r)
+        rec = regs.get(session) or {"session": session, "created": now, "files": {}, "attempts": 0}
+        for f in files:
+            rec["files"].setdefault(f, {"since": now, "by": how})
+        rec["updated"] = now
+        write(inplace_registry(main, session), rec)
+        return True, why
+    finally:
+        try:
+            os.remove(claim)
+        except OSError:
+            pass
+
+
+def trailers(session):
+    """The trailers that sign a commit of `session`; prepare-commit-msg adds the same."""
+    out = ["Claude-Session: %s" % session] if session else []
+    r = by_session(os.getcwd(), session) if session else None
+    if r:
+        out.append("Claude-Lane: %s" % r["name"])
+        if r.get("origin"):
+            out.append("Claude-Origin: %s" % r["origin"])
+    return out
+
+
 # ── the two hook entry points ────────────────────────────────────────────────
 
 def git_hook(msgfile, source=""):
@@ -1358,14 +1590,8 @@ def git_hook(msgfile, source=""):
     sid = os.environ.get("CLAUDE_CODE_SESSION_ID")
     if not sid or not msgfile:
         return 0
-    trailers = ["Claude-Session: %s" % sid]
-    r = by_session(os.getcwd(), sid)
-    if r:
-        trailers.append("Claude-Lane: %s" % r["name"])
-        if r.get("origin"):
-            trailers.append("Claude-Origin: %s" % r["origin"])
     args = ["interpret-trailers", "--in-place", "--if-exists", "addIfDifferent"]
-    for t in trailers:
+    for t in trailers(sid):
         args += ["--trailer", t]
     git(*(args + [msgfile]))
     return 0

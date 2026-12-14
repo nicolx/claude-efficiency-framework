@@ -2281,6 +2281,26 @@ itself.
 
 Verified: 2026-12-14 · Claude Code 2.1.346 · `scripts/probes/clone-sessions.sh`
 
+## 49. In-place work delivered after the session's turn ends
+
+Measured **2026-12-14** on **2.1.346** with `scripts/probes/inplace-stop.sh` (Haiku, about a cent).
+A session that works in the main checkout without a worktree has its files written down in a
+registry filed under its session id (`lanes.in_place_allowed`). At the end of its turn, the Stop
+hook (`integrate.py --hook stop`) starts the delivery detached and returns. The delivery commits
+only those files, gates the commit off to the side, and pushes. This rests on two things the
+documentation does not say:
+
+| Question | Measured |
+|---|---|
+| Is the `session_id` of a Stop payload the id the session was started with? | **Yes.** The registry was filed under the id passed to `claude -p --session-id`, and the Stop hook found it. |
+| Does a process the Stop hook detaches (`ship.detach`) outlive the session's exit? | **Yes.** `claude -p` returned first; the delivery then committed `notes/probe.md` with `Claude-Session: <that id>` and pushed it to the bare remote. |
+
+§ 45 had measured detaching only from PostToolUse and SessionEnd. Because the delivery is
+detached, the hook adds a Python start and one `stat` to a turn with no registry, and never runs the
+gate itself.
+
+Verified: 2026-12-14 · Claude Code 2.1.346 · `scripts/probes/inplace-stop.sh`
+
 ## Re-running these measurements
 
 Every numbered section ends with a `Verified:` line — date, Claude Code version, and the probe that
@@ -2332,6 +2352,7 @@ bash scripts/probes/session-isolation.sh refusal    # refused at its first edit 
 bash scripts/probes/session-isolation.sh exit       # leave a landed worktree: ExitWorktree remove refuses, keep frees it
 bash scripts/probes/session-isolation.sh end        # exit still inside: SessionEnd fires there, Claude Code's lock outlives it
 bash scripts/probes/critical-design.sh              # a critical edit refused until the architect designs it: does the session?
+bash scripts/probes/inplace-stop.sh                 # in-place work registered for a session: does its Stop hook deliver it after it exits?
 bash scripts/probes/distribution.sh             # a tag on a distribution commit installs and runs, holding only that
 bash scripts/probes/ship-adoption.sh            # a fresh session's push goes through ship.py and fires its after-step
 REF=v0.30.0 bash scripts/probes/ship-adoption.sh  # the same against a plugin before the refusal: expect 0 of 3

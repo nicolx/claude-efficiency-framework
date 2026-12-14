@@ -15,6 +15,36 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.48.0] — 2026-12-14
+
+### Added — in-place work: a session in the main checkout delivers its own files, nothing else
+
+- `hooks/lanes.py`: `in_place_allowed(main, session, files, action)` decides whether a session may
+  change files in the main checkout itself, and records what it granted in a registry
+  (`<git-common-dir>/efficiency/inplace/<session>.json`), under a short claim lock so two sessions
+  cannot take the same file. In order: a critical or sensitive file is refused; so is a policy with a
+  `queue_stamp`, a queue runner holding the lock, a file in another live session's registry, and a
+  `git commit` (in place, the command is `lanes.py integrate --wait`, which commits only one's own
+  files). A file already registered stays granted. A session alone in the checkout, with no open lane
+  and nothing queued, may change any other file, and adopts what a dead session left. Otherwise only
+  files `queue.gate_skip` covers are granted, and only in a checkout with no other change. The
+  PreToolUse decision that calls it (`isolate_sessions: auto`) is a separate change.
+- `hooks/integrate.py`: `deliver_in_place` commits exactly the registry's files that are dirty,
+  without touching anyone else's staged or unstaged changes. The commit is built from HEAD plus those
+  files in a temporary index. The gate runs in a throwaway checkout of it, unless `gate_skip` waives
+  it, and only a green gate moves the base, by compare-and-swap, before the push through ship.py and
+  the `after:` steps. A red gate, a remote that changed a file being edited, or a refused push leave
+  the base and the remote as they were, and the attempt is counted on the registry. A delivery killed
+  after moving the base is finished by the next one.
+- `hooks/hooks.json`: a Stop hook (`integrate.py --hook stop`) starts that delivery detached at the
+  end of the turn. It never decides, never runs the gate itself, and costs one `stat` when the session
+  has no registry. It does nothing while a run is active with open tasks, after
+  `queue.fix_retries + 1` attempts, or on exactly the content that failed last time. Measured with
+  `scripts/probes/inplace-stop.sh` (§ 49 of `docs/verified-platform-behaviour.md`).
+- `lanes.py integrate --wait` in the main checkout delivers the session's in-place work (`-m` names
+  the commit) instead of refusing. A queue paused on a dirty checkout names the session whose
+  in-place work the dirt is, and the queue runner never takes an in-place entry as a branch.
+
 ## [0.47.1] — 2026-12-14
 
 ### Fixed — a worktree's setup no longer races the session's own install
