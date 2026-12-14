@@ -15,6 +15,36 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.47.1] — 2026-12-14
+
+### Fixed — a worktree's setup no longer races the session's own install
+
+Measured in a consumer (Composer, 32 setups over five days): 11 failed, each with a different
+error inside `vendor/` — a 0-byte zip, a path that "exists and is not a directory", a class map
+over a folder that appeared minutes later. Every job record held one setup per worktree, so the
+framework had not started two. The transcripts showed the second writer: in all 11 the session ran
+its own `composer install` from 0.3 s before to 8 s after the setup started, while it was still
+running. The first tool call in a new worktree is what starts the setup, and it is often that very
+install.
+
+- A Bash call in a worktree whose `worktree_setup` is still running waits for it to end, then
+  runs. The wait is bounded (100 s); past it the call goes ahead. The `PreToolUse` timeout is now
+  120 s to hold it. Once the setup is seen to have ended its marker goes stale, so later calls cost
+  one stat.
+- The marker is created with `O_EXCL`: the `PreToolUse` hooks of parallel tool calls run at the
+  same time, and the old check-then-write let two of them each start a setup (reproduced: six
+  callers started three).
+
+### Fixed — a failure in a worktree removed by hand closes once its work has landed
+
+`close_dir` ran only for the removals the queue and `lanes.py close` make. Worktrees also go by a
+session's own `git worktree remove` or by `ExitWorktree`'s `remove`, and their failures stayed red
+on the status line for good (ten in that consumer). Every `prune` now dismisses the open failure of
+a worktree that no longer exists, with the reason in the record, when its branch is still there and
+wholly in the base, or, the branch deleted too, when the queue landed that worktree's branch after
+the job ran (`git cherry`, so a rebased landing counts). A worktree removed with work that never
+landed keeps its failure open.
+
 ## [0.47.0] — 2026-12-14
 
 ### Added — `lanes.isolate_sessions: auto`: the first change decides whether a session needs a worktree

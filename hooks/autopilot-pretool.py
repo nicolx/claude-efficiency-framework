@@ -894,6 +894,17 @@ def main():
     if reason:
         refuse(reason)
 
+    # Last before letting the call through, so a refused call never waits: a
+    # command in a worktree whose background setup is still installing waits
+    # for it, rather than install the same dependencies over it.
+    if payload.get("tool_name") == "Bash":
+        try:
+            sys.path.insert(0, HERE)
+            import lanes
+            lanes.wait_for_setup(payload.get("cwd") or project)
+        except Exception:
+            pass   # rule 2: a defect here costs the wait, never the call
+
     reason = auto_allow_reason(payload, project)
     if reason:
         allow(reason)

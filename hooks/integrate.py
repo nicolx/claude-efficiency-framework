@@ -807,8 +807,49 @@ def prune(project, d):
                 git("branch", "-d", br, cwd=project)
                 ship.close_dir(project, wt, "worktree removed: %s landed in %s" % (br, base))
                 removed.append(br)
+    close_vanished(project, base, root, d)
     return removed
 
+
+def landed_in(project, tip, base):
+    """Every commit of `tip` is in `base`, as itself or as an equal patch — the queue rebases
+    before it merges, so the commits that landed are not the ones a job ran on."""
+    code, out = git("cherry", base, tip, cwd=project)
+    return code == 0 and not any(line.startswith("+") for line in out.splitlines())
+
+
+def close_vanished(project, base, root, d):
+    """Dismiss the open failures of worktrees removed by something other than the queue.
+
+    close_dir covers the removals this file and `lanes.py close` make. A worktree
+    also goes by `git worktree remove` run by a session, or by ExitWorktree's
+    `remove`, and nothing of ours sees either: its failures stayed red for good.
+    So a failure whose directory under .claude/worktrees/ no longer exists is
+    closed here, on evidence that the worktree's work landed: its branch, if it
+    is still there, is wholly in the base; if it is gone, the queue landed the
+    branch of that same worktree after the job ran, and that tip is in the base.
+    Not the commit the job ran on: a setup runs on the commit the worktree was
+    cut from, always in the base, whatever was committed after it. A worktree
+    deleted by hand with work that never landed keeps its failure open. Returns
+    how many."""
+    landed = [e for e in entries(d) if e.get("status") == "done" and e.get("tip")]
+    n = 0
+    for r in ship.open_failures(ship.jobs(project)):
+        cwd = os.path.realpath(r.get("cwd") or "")
+        if not cwd.startswith(root) or os.path.exists(cwd):
+            continue
+        br = r.get("branch") or ""
+        if br and git("rev-parse", "-q", "--verify", "refs/heads/" + br, cwd=project)[0] == 0:
+            if not landed_in(project, br, base):
+                continue
+        elif not any(os.path.realpath(e.get("worktree") or "") == cwd and e.get("branch") == br
+                     and (e.get("done") or 0) >= (r.get("started") or 0)
+                     and landed_in(project, e["tip"], base) for e in landed):
+            continue
+        why = "worktree removed outside the queue: %s landed in %s" % (br, base)
+        if ship.update(r["_path"], dismissed=why) is not None:
+            n += 1
+    return n
 
 PRUNE_WAIT = 30   # seconds a session's own worktree is given to be left, once it has said it is done
 

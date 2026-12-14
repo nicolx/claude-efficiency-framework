@@ -1179,6 +1179,71 @@ def case_critical_edit_waits_for_the_architect():
     r.done()
 
 
+def case_parallel_setups_start_once():
+    """Parallel tool calls run their PreToolUse hooks concurrently: two of them reaching a
+    new worktree together must start one setup, not two writing the same files."""
+    r = Repo(policy_extra="  worktree_setup: \"sleep 1\"\n")
+    wt = os.path.join(r.dir, ".claude", "worktrees", "twin")
+    r.git("worktree", "add", "-q", wt, "-b", "worktree-twin")
+    jobs = os.path.join(r.root, "jobs")
+    env = dict(r.env, EFFICIENCY_SHIP_DIR=jobs)
+    go = time.time() + 1.5
+    code = ("import sys, time; sys.path.insert(0, %r); import lanes; "
+            "time.sleep(max(0, %r - time.time())); lanes.start_worktree_setup(%r, %r)"
+            % (HERE, go, wt, os.path.join(HERE, "ship.py")))
+    procs = [subprocess.Popen([sys.executable, "-c", code], env=env) for _ in range(6)]
+    for p in procs:
+        p.wait(timeout=30)
+    time.sleep(1)
+    recorded = [n for n in os.listdir(jobs) if n.endswith(".json")] if os.path.isdir(jobs) else []
+    check("six setups started at the same instant on one worktree run exactly one",
+          len(recorded) == 1, "jobs=%r" % recorded)
+    # The same race, made certain: the second caller's look for the marker happens before
+    # the first has written it — exists() answers False although the marker is there.
+    wt2 = os.path.join(r.dir, ".claude", "worktrees", "twin2")
+    r.git("worktree", "add", "-q", wt2, "-b", "worktree-twin2")
+    jobs2 = os.path.join(r.root, "jobs2")
+    code = ("import sys, os; sys.path.insert(0, %r); import lanes; "
+            "lanes.start_worktree_setup(%r, %r); "
+            "os.path.exists = lambda p: False; lanes.start_worktree_setup(%r, %r)"
+            % (HERE, wt2, os.path.join(HERE, "ship.py"), wt2, os.path.join(HERE, "ship.py")))
+    subprocess.run([sys.executable, "-c", code], env=dict(r.env, EFFICIENCY_SHIP_DIR=jobs2), timeout=30)
+    time.sleep(1)
+    recorded = [n for n in os.listdir(jobs2) if n.endswith(".json")] if os.path.isdir(jobs2) else []
+    check("a caller that looked before the marker was written still starts no second setup",
+          len(recorded) == 1, "jobs=%r" % recorded)
+    r.done()
+
+
+def case_bash_waits_for_a_running_setup():
+    """The session's first command in a new worktree is often its own `npm ci`/`composer
+    install`, and the setup that same call starts would be writing the same tree under it.
+    So a Bash call there waits for the setup to end — within a budget, never forever."""
+    r = Repo(policy_extra="  worktree_setup: \"sleep 2 && echo done > setup-done.txt\"\n")
+    commit_all(r, "init")
+    wt = os.path.join(r.dir, ".claude", "worktrees", "slow")
+    r.git("worktree", "add", "-q", wt, "-b", "worktree-slow")
+    env = dict(r.env, EFFICIENCY_SHIP_DIR=os.path.join(r.root, "jobs"))
+    t0 = time.time()
+    deny, out = pretool(r, "Bash", {"command": "composer install"}, cwd=wt, env=env)
+    held = time.time() - t0
+    check("the call that starts a worktree's setup is held until the setup has ended",
+          deny != "deny" and os.path.exists(os.path.join(wt, "setup-done.txt")) and held >= 1.5,
+          "held=%.1fs out=%s" % (held, out))
+    t0 = time.time()
+    pretool(r, "Bash", {"command": "ls"}, cwd=wt, env=env)
+    check("…and once it has, the next call is not held", time.time() - t0 < 1.5)
+
+    wt2 = os.path.join(r.dir, ".claude", "worktrees", "slower")
+    r.git("worktree", "add", "-q", wt2, "-b", "worktree-slower")
+    t0 = time.time()
+    pretool(r, "Bash", {"command": "ls"}, cwd=wt2, env=dict(env, EFFICIENCY_SETUP_WAIT="0.5"))
+    held = time.time() - t0
+    check("the wait is bounded: past its budget the call goes ahead",
+          held < 1.8 and not os.path.exists(os.path.join(wt2, "setup-done.txt")), "held=%.1fs" % held)
+    r.done()
+
+
 CASES = [case_open, case_waiting_and_status_line, case_close, case_close_after_the_queue_deleted_the_branch, case_watch_shows_tasks_progress_and_eta,
          case_reused_lane_name_is_not_landed, case_hint_marks_nothing_until_sent,
          case_waiting_raises_a_notification, case_final_report_once_when_every_lane_finished,
@@ -1190,7 +1255,8 @@ CASES = [case_open, case_waiting_and_status_line, case_close, case_close_after_t
          case_moved_session_integrates_its_branch, case_queue_hands_a_session_branch_back,
          case_status_line_marks_a_shared_dirty_checkout, case_review_findings_stay_fixed,
          case_isolation_waits_for_a_committed_policy, case_auto_isolation_lets_a_lone_session_stay, case_in_place_reason_replaces_the_worktree_steps, case_catch_up_leaves_a_dirty_tree_alone,
-         case_status_line_red_only_when_it_should, case_critical_edit_waits_for_the_architect]
+         case_status_line_red_only_when_it_should, case_critical_edit_waits_for_the_architect,
+         case_parallel_setups_start_once, case_bash_waits_for_a_running_setup]
 
 
 def run():

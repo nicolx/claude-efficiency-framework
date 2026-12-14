@@ -863,6 +863,17 @@ def case_release_trusts_the_queue_gate():
         r.done()
 
 
+def prune_when_free(r):
+    """`prune`, once the runner a `--wait` returned from has finished its last sweep and
+    let the queue lock go: until then prune refuses, as it should."""
+    code, out = r.q("prune")
+    end = time.time() + 30
+    while "an integration is running" in out and time.time() < end:
+        time.sleep(0.5)
+        code, out = r.q("prune")
+    return code, out
+
+
 def case_prune_landed_worktrees():
     """G-MOVED-SESSION-CLEANUP: a session's own worktree is removed once its work has
     landed and nobody is in it — and only then."""
@@ -895,8 +906,9 @@ def case_prune_landed_worktrees():
             r.git("worktree", "add", "-q", os.path.join(r.dir, ".claude", "worktrees", "fresh"),
                   "-b", "worktree-fresh")
             # The runner sweeps at the start of every run, so by now it has already
-            # removed what it may; `prune` is the same sweep, asked for.
-            code, out = r.q("prune")
+            # removed what it may; `prune` is the same sweep, asked for — once the runner
+            # that `--wait` returned from has finished its last sweep and let the lock go.
+            code, out = prune_when_free(r)
             check("prune reports and succeeds", code == 0 and out.startswith("pruned"), out)
             job = lambda n: json.load(open(os.path.join(jobs, "setup-%s.json" % n)))
             check("removing a landed worktree closes its failed background jobs, saying why",
@@ -923,6 +935,58 @@ def case_prune_landed_worktrees():
     finally:
         r.done()
 
+
+def case_prune_closes_failures_of_worktrees_removed_by_hand():
+    """A worktree removed by something other than the queue — a session's own `git worktree
+    remove`, ExitWorktree's `remove` — still has its failures closed, once its work has landed;
+    one removed with work that never landed keeps them open, though its setup ran on the base."""
+    r = Repo()
+    try:
+        ship_py = os.path.join(HERE, "ship.py")
+        jobs = os.path.join(r.dir, ".git", "efficiency", "jobs")
+
+        def fresh_with_failed_setup(name):
+            # As in life: the setup runs on the commit the worktree was cut from, and the
+            # session's work is committed after it.
+            wt = os.path.join(r.dir, ".claude", "worktrees", name)
+            r.git("worktree", "add", "-q", wt, "-b", "worktree-" + name)
+            subprocess.run([sys.executable, ship_py, "--label", "worktree setup", "--", "exit 1"],
+                           cwd=wt, env=r.env, capture_output=True, timeout=30)
+            r.write(name + ".txt", name + "\n", cwd=wt)
+            r.git("add", "-A", cwd=wt)
+            r.git("commit", "-q", "-m", "work of " + name, cwd=wt)
+            return wt, [p for p in os.listdir(jobs) if p.endswith(".json")
+                        and json.load(open(os.path.join(jobs, p))).get("cwd") == os.path.realpath(wt)][0]
+        landed, job_landed = fresh_with_failed_setup("handgone")
+        lost, job_lost = fresh_with_failed_setup("lost")
+        kept, job_kept = fresh_with_failed_setup("keptbranch")
+        rec = lambda n: json.load(open(os.path.join(jobs, n)))
+        # Integrated through the queue while the session is still inside, so the queue's own
+        # prune leaves it; then the session removes it and its branch by hand, as in ntbot.
+        sitter = subprocess.Popen(["sleep", "60"], cwd=landed)
+        try:
+            code, out = r.q("submit", "worktree-handgone", "--wait")
+            check("the branch integrates while its session is inside", code == 0 and os.path.isdir(landed), out)
+        finally:
+            sitter.kill()
+            sitter.wait()
+        r.git("worktree", "remove", landed)
+        r.git("branch", "-D", "worktree-handgone")
+        r.git("worktree", "remove", "-f", "-f", lost)
+        r.git("branch", "-D", "worktree-lost")
+        r.git("worktree", "remove", "-f", "-f", kept)
+        check("all three failures are still open before a prune",
+              not any(rec(j).get("dismissed") for j in (job_landed, job_lost, job_kept)))
+        code, out = prune_when_free(r)
+        why = str(rec(job_landed).get("dismissed"))
+        check("a failure in a worktree removed by hand after it landed is dismissed, saying why",
+              code == 0 and "outside the queue" in why and "landed in main" in why, rec(job_landed))
+        check("…while one removed by hand with work that never landed stays open",
+              not rec(job_lost).get("dismissed"), rec(job_lost))
+        check("…and so does one whose unmerged branch is still there",
+              not rec(job_kept).get("dismissed"), rec(job_kept))
+    finally:
+        r.done()
 
 def case_session_is_told_to_leave_a_landed_worktree():
     """G-SESSION-WORKTREE-EXIT: once a session's own branch has landed, `integrate --wait`
@@ -2283,7 +2347,8 @@ def run():
              case_resume_after_merge, case_uncommitted_lane_is_refused, case_lane_integrates_itself,
              case_close_does_not_kill_its_own_runner, case_verdict_label, case_resumed_runner_finds_the_lane_closed,
              case_surfaces, case_no_push_to_base_beside_the_queue, case_exclusive_waits_for_the_lock, case_release_trusts_the_queue_gate,
-             case_prune_landed_worktrees, case_prune_lifts_only_a_dead_claude_lock,
+             case_prune_landed_worktrees, case_prune_closes_failures_of_worktrees_removed_by_hand,
+             case_prune_lifts_only_a_dead_claude_lock,
              case_exit_worktree_hook_prunes, case_session_end_hook_waits_for_the_session,
              case_prune_worker_gives_up_when_the_queue_is_busy, case_prune_hooks_survive_garbage,
              case_prune_ignores_caffeinate,

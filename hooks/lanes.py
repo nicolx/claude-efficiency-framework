@@ -368,20 +368,93 @@ def branch_tier(cwd, branch, base, project):
     return ""
 
 
+SETUP_MARKER = os.path.join(".efficiency", ".worktree-setup")
+SETUP_LABEL = "worktree setup"
+SETUP_FRESH = 1800   # seconds a marker is worth a look: past it, a setup is over or never will be
+SETUP_GRACE = 10     # seconds a fresh marker may go without its job record before it is given up on
+SETUP_WAIT = 100     # seconds a Bash call waits for a running setup; hooks.json allows PreToolUse 120
+
+
 def start_worktree_setup(wt, ship_py):
     """Run the policy's `worktree_setup` once in a new worktree — a lane's or a
     moved session's — through ship.py, detached, so a slow `npm ci` neither
-    holds anything up nor loses its outcome if it fails."""
+    holds anything up nor loses its outcome if it fails.
+
+    Once means once even when two hooks get here together — the PreToolUse hooks
+    of parallel tool calls run concurrently — so the marker is created with
+    O_EXCL, and only the process that created it starts the setup."""
     setup = policy_value(wt, "worktree_setup")
-    marker = os.path.join(wt, ".efficiency", ".worktree-setup")
-    if not setup or os.path.exists(marker):
+    if not setup:
         return
+    marker = os.path.join(wt, SETUP_MARKER)
     try:
         os.makedirs(os.path.dirname(marker), exist_ok=True)
-        open(marker, "w").write(setup + "\n")
-        detach([sys.executable, ship_py, "--label", "worktree setup", "--", setup], cwd=wt)
+        fd = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+    except OSError:   # FileExistsError included: someone else has it
+        return
+    try:
+        with os.fdopen(fd, "w") as fh:
+            fh.write(setup + "\n")
+        detach([sys.executable, ship_py, "--label", SETUP_LABEL, "--", setup], cwd=wt)
     except OSError:
         return
+
+
+def worktree_root(cwd):
+    """`<anything>/.claude/worktrees/<name>` that `cwd` is inside, or None."""
+    real = os.path.realpath(cwd or "")
+    key = os.sep + WORKTREES + os.sep
+    i = real.find(key)
+    if i < 0:
+        return None
+    name = real[i + len(key):].split(os.sep, 1)[0]
+    return real[:i + len(key)] + name if name else None
+
+
+def wait_for_setup(cwd, budget=None):
+    """Hold a Bash call until the worktree's background `worktree_setup` has ended.
+
+    The setup starts on the first tool call in a new worktree, and that call is
+    often the session installing the dependencies itself: two `composer install`
+    writing one vendor/ corrupt each other (measured in a consumer, 11 failures
+    in 32). So while the setup runs, a command in that worktree waits for it.
+    Bounded by `budget`, after which the call goes ahead: never fatal (rule 2).
+
+    One stat per call once the marker is stale, and the marker is made stale on
+    purpose once its setup is seen to have ended, so the job diary is read only
+    while a setup may still be running. True when it waited."""
+    wt = worktree_root(cwd)
+    if not wt:
+        return False
+    marker = os.path.join(wt, SETUP_MARKER)
+    try:
+        born = os.stat(marker).st_mtime
+    except OSError:
+        return False
+    if time.time() - born > SETUP_FRESH:
+        return False
+    if budget is None:
+        try:
+            budget = float(os.environ.get("EFFICIENCY_SETUP_WAIT") or SETUP_WAIT)
+        except ValueError:
+            budget = SETUP_WAIT
+    sys.path.insert(0, HERE)
+    import ship
+    deadline, waited = time.time() + budget, False
+    while True:
+        mine = [r for r in ship.jobs(wt) if r.get("label") == SETUP_LABEL
+                and os.path.realpath(r.get("cwd") or "") == wt]
+        ended = bool(mine) and all(ship.state(r) != "running" for r in mine)
+        if ended or (not mine and time.time() - born > SETUP_GRACE):
+            try:
+                os.utime(marker, (0, 0))   # stale from now on: no more diary reads
+            except OSError:
+                pass
+            return waited
+        if time.time() >= deadline:
+            return waited
+        time.sleep(0.25)
+        waited = True
 
 
 def catch_up(wt, project):

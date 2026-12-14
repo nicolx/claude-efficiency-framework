@@ -1375,8 +1375,9 @@ What the design takes from it:
 - **Aliases are not portable across call sites.** `--model haiku` resolves; the prompt hook's
   `model` field does not. § 16 again, in a new place.
 - **The latency fits the `Stop` hook, not `PreToolUse`.** 3 s against the Stop hook's
-  timeout (1200 s since 0.23.0) is nothing; against `autopilot-pretool.py`'s 20 s, on every
-  tool call, it is not. The verdict is taken at the boundary and the in-turn guard only reads it.
+  timeout (1200 s since 0.23.0) is nothing; against a hook that runs on every tool call,
+  `autopilot-pretool.py`, it is not. The verdict is taken at the boundary and the in-turn guard
+  only reads it.
 
 Not measured: whether `--safe-mode` also keeps an *installed plugin's* hooks out of the nested
 session — the marker was a `--settings` hook. The help text says it does; a supervisor should still
