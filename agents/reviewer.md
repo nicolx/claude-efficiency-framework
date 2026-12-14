@@ -53,7 +53,12 @@ prevent.
 
 ## Your verdict
 
-End with exactly one of:
+The **last line** of your report is the verdict and nothing else — `Verdict: PASS`,
+`Verdict: CHANGES REQUESTED` or `Verdict: NEEDS A HUMAN`. A hook records it from
+that line; a verdict written only at the top, or inside a sentence, may never be
+recorded, and the queue then refuses work you passed. Put no notes after it.
+
+It is exactly one of:
 
 - **PASS** — every criterion satisfied, nothing unrequested, no CONFIRMED finding.
 - **CHANGES REQUESTED** — at least one CONFIRMED finding, or a criterion unmet.

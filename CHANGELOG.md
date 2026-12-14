@@ -15,6 +15,27 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.42.2] — 2026-12-14
+
+### Fixed — a reviewer PASS written on the first line went unrecorded (G-VERDICT-FIRST-LINE)
+
+- `hooks/integrate.py`: `verdict_of` read only the last line of the reviewer's report. A consuming
+  project's reviewer opened three reports in a row with `**Verdict: PASS.**` and ended on notes;
+  `hook.log` shows the hook firing each time with `from: none`, and the queue refused the branch.
+  When the last line has no verdict, the first line now counts, but only if it carries the
+  `Verdict` label and no other labelled line disagrees. The verdict must be a whole word:
+  `PASSABLE` is not a PASS.
+- The refusal of a critical branch with no recorded PASS always blamed "a session older than the
+  plugin". Every `hook.log` line now records the branch and commit it reviewed, and the refusal
+  reads them: the reviewer ran without a readable verdict, it ran on an older tip, it ran from
+  another branch, or (only when no current-format line exists) the session's hook is old. This
+  changes the wording only; the proof is still read from the record the hook writes.
+- `agents/reviewer.md`: the last line of the report is the verdict alone, and the agent is told
+  that a verdict written anywhere else may not be recorded.
+- Cases in `hooks/selftest_integrate.py` cover the first-line shapes, each refusal explanation,
+  and the consumer's report queued end to end.
+- `hooks/lib/model-costs.json`: the alias mapping re-measured on Claude Code 2.1.346, unchanged.
+
 ## [0.42.1] — 2026-12-13
 
 ### Fixed — a failed background job outlived the worktree it ran in

@@ -559,8 +559,8 @@ def case_critical_integrates_without_a_person():
         code, out = r.q("submit", "worktree-f", "--wait")
         check("an empty last handback does not let an earlier PASS stand",
               code != 0 and not r.entry("worktree-f"), out)
-        check("…and the refusal says a session started before the plugin update is the cause, and a fresh one fixes it",
-              "before the plugin was updated" in out and "fresh session" in out, out)
+        check("…and the refusal says the hook ran and read no verdict, not that the hook is old",
+              "no verdict could be read" in out and "old hook" not in out, out)
         os.remove(os.path.join(r.dir, ".git", "efficiency", "lanes", "f.json"))
         r.git("worktree", "remove", "--force", wf)
         r.git("branch", "-D", "worktree-f")
@@ -648,8 +648,22 @@ def case_verdict_label():
         "x\n\n**Verdict: PASS**", "x\n\nVerdict: PASS", "x\n\n**Verdict:** PASS",
         "x\n\n**verdict: changes requested**", "Verdict: PASS\n\nCHANGES REQUESTED", "Verdict: PASS\n\nthanks")}
     vals = list(got.values())
-    check("a `Verdict:` label, with markdown around it, still records the verdict, last line only",
-          vals == ["PASS", "PASS", "PASS", "CHANGES REQUESTED", "CHANGES REQUESTED", None], repr(vals))
+    check("a `Verdict:` label, with markdown around it, still records the verdict, last line first",
+          vals == ["PASS", "PASS", "PASS", "CHANGES REQUESTED", "CHANGES REQUESTED", "PASS"], repr(vals))
+    # G-VERDICT-FIRST-LINE: the shape that went unrecorded three times in a row.
+    first = [integrate.verdict_of(t) for t in (
+        "**Verdict: PASS.** The diff meets all six criteria.\n\n## Criteria\n- met",
+        "Pass 1 of the review: diff read.\n\nnotes",
+        "PASS on the parser.\n\nnotes",
+        "**Verdict: PASS.**\n\nnotes\n\nVerdict: CHANGES REQUESTED",
+        "would PASS if the test ran\n\nVerdict: PASS\n\nnotes",
+        "**Verdict: NEEDS A HUMAN** — no card.\n\nwhat I need",
+        "Verdict: PASS\n\nVerdict: CHANGES REQUESTED after all\n\nnotes",
+        "x\n\nVerdict: PASSABLE")]
+    check("a labelled verdict on the first line counts when the last line has none; "
+          "an unlabelled opener, a mid-report verdict, a disagreeing label and PASSABLE do not; "
+          "the last line wins",
+          first == ["PASS", None, None, "CHANGES REQUESTED", None, "NEEDS A HUMAN", None, None], repr(first))
 
 
 def case_resumed_runner_finds_the_lane_closed():
@@ -1691,6 +1705,52 @@ def case_review_survives_a_clean_rebase():
         r.done()
 
 
+def case_review_refusal_says_why():
+    """G-VERDICT-FIRST-LINE: the refusal used to blame an old hook whatever happened,
+    while hook.log said the hook ran and read no verdict. Now it says which."""
+    r = Repo()
+    try:
+        wt, br = review_lane(r)
+        log = os.path.join(r.dir, ".git", "efficiency", "queue", "reviews", "hook.log")
+        os.makedirs(os.path.dirname(log), exist_ok=True)
+        with open(log, "a") as fh:   # a line from a hook older than the branch field says nothing
+            fh.write(json.dumps({"at": 1, "agent_id": "x", "verdict": "", "from": "none"}) + "\n")
+        code, out = submit_critical(r)
+        check("never reviewed by the current hook: the refusal keeps the old-session explanation",
+              code != 0 and "old hook" in out, out)
+        r.review(wt, text="The diff meets all six criteria.\n\n## Notes\n- one\n- two")
+        row = json.loads(open(log).read().splitlines()[-1])
+        check("the hook.log line names the branch and the commit it reviewed",
+              row.get("branch") == br and row.get("sha") == r.git("rev-parse", br) and row.get("verdict") == "",
+              json.dumps(row))
+        code, out = submit_critical(r)
+        check("a review with no readable verdict is refused, and the refusal says so, not that the hook is old",
+              code != 0 and not r.entry(br) and "no verdict could be read" in out and "old hook" not in out, out)
+        consumer = "**Verdict: PASS.** The diff meets all six criteria.\n\n## Criteria\n- met\n- met"
+        r.review(wt, text=consumer)
+        r.write("more.txt", "m\n", cwd=wt)
+        r.git("add", "-A", cwd=wt)
+        r.git("commit", "-q", "-m", "more", cwd=wt)
+        code, out = submit_critical(r)
+        check("a PASS on an older tip: the refusal says the tip changed",
+              code != 0 and "needs a new review" in out and "old hook" not in out, out)
+        r.review(wt, text=consumer)
+        code, out = submit_critical(r)
+        check("the report shape that went unrecorded, a labelled PASS on the first line, is now queued",
+              code == 0 and r.entry(br).get("status") == "queued", out)
+    finally:
+        r.done()
+    r = Repo()
+    try:
+        wt, br = review_lane(r)
+        r.review(r.dir)   # delegated from the main checkout, not the lane's worktree
+        code, out = submit_critical(r)
+        check("a review run from another branch: the refusal says where to run it",
+              code != 0 and "run it from this branch's worktree" in out and "old hook" not in out, out)
+    finally:
+        r.done()
+
+
 def case_review_refused_when_the_patch_changed():
     # indentation only: the same words in a different layout is a different change
     r = Repo()
@@ -1833,6 +1893,7 @@ def run():
              case_stamp_without_changes, case_resubmit_with_no_new_work_is_a_noop, case_stamp_base_moved_during_resume,
              case_two_stamped_lanes_either_order, case_review_survives_a_clean_rebase,
              case_review_refused_when_the_patch_changed,
+             case_review_refusal_says_why,
              case_merge_failure_leaves_lane_untouched, case_lane_untouched_on_every_failure,
              case_resume_killed_mid_stamp, case_resume_killed_after_merge,
              case_unusable_temp_location_fails_the_step, case_non_utf8_stamp_output,

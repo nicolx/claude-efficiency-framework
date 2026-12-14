@@ -264,12 +264,10 @@ def cmd_submit(cwd, args):
                         "is recorded for its current tip %s%s. Delegate to the efficiency:reviewer "
                         "agent, from this branch's worktree, with `git diff %s...%s` and the task's "
                         "acceptance criteria; fix what it asks for and commit (a changed diff needs a "
-                        "new review; a clean rebase keeps it); on PASS submit again. Nobody else needs to approve it. If the "
-                        "reviewer did answer PASS and nothing was recorded, this session started "
-                        "before the plugin was updated and still runs the old hook: a fresh session "
-                        "fixes it, and nobody has to write the proof by hand."
+                        "new review; a clean rebase keeps it); on PASS submit again. Nobody else needs to approve it.%s"
                         % (branch, tip[:8], " (--reviewed does not stand in for it)"
-                           if "--reviewed" in args else "", e["base"], branch))
+                           if "--reviewed" in args else "", e["base"], branch,
+                           review_diagnosis(d, branch, tip)))
     e["status"] = "queued"
     e["reviewed"] = proof or False
     ship.write(path, e)
@@ -288,22 +286,89 @@ REVIEWERS = ("efficiency:reviewer",)
 VERDICTS = ("PASS", "CHANGES REQUESTED", "NEEDS A HUMAN")
 
 
+def verdict_on(line, labelled):
+    """The verdict one line states, or None. With `labelled`, only a line that
+    carries the `Verdict` label counts. The word must end there: PASSABLE is not PASS."""
+    s = line.strip().strip("*_`#>- ").upper()
+    if s.startswith("VERDICT"):
+        s = s[len("VERDICT"):].lstrip(" :*_`-")
+    elif labelled:
+        return None
+    return next((v for v in VERDICTS if s.startswith(v) and (len(s) == len(v) or not s[len(v)].isalnum())),
+                None)
+
+
 def verdict_of(text):
     """The reviewer's verdict: the report ends with exactly one of the three
-    (agents/reviewer.md), so only its last non-empty line is read — a "would PASS
+    (agents/reviewer.md), so its last non-empty line is read first — a "would PASS
     if" in the middle of a report is not a verdict. An optional `Verdict:` label,
-    with markdown around it, may precede the word (G-VERDICT-LABEL)."""
+    with markdown around it, may precede the word (G-VERDICT-LABEL).
+
+    A reviewer sometimes opens with the verdict and ends on notes instead
+    (`**Verdict: PASS.** The diff meets…`): three PASSes in a row went unrecorded
+    that way. So when the last line has none, the first line counts — only with
+    the `Verdict` label, since "Pass 1 of the review" is not a verdict, and only
+    when no other labelled line disagrees with it (G-VERDICT-FIRST-LINE)."""
     lines = [ln for ln in (text or "").strip().splitlines() if ln.strip()]
     if not lines:
         return None
-    last = lines[-1].strip().strip("*_`#>- ").upper()
-    if last.startswith("VERDICT"):
-        last = last[len("VERDICT"):].lstrip(" :*_`-")
-    return next((v for v in VERDICTS if last.startswith(v)), None)
+    v = verdict_on(lines[-1], False)
+    if v or len(lines) < 2:
+        return v
+    first = verdict_on(lines[0], True)
+    if first and all(verdict_on(ln, True) in (None, first) for ln in lines[1:]):
+        return first
+    return None
 
 
 def reviews_dir(d):
     return os.path.join(d, "reviews")
+
+
+OLD_HOOK = (" If the reviewer did answer PASS and nothing was recorded, this session started "
+            "before the plugin was updated and still runs the old hook: a fresh session "
+            "fixes it, and nobody has to write the proof by hand.")
+
+
+def review_diagnosis(d, branch, tip):
+    """The last sentence of a missing-review refusal: which cause the hook's own log
+    points to. Wording only — it never makes or reads a proof, so a model writing to
+    hook.log can change what a refusal says, never whether there is one. Lines from a
+    hook older than the `branch` field say nothing and are skipped; any failure falls
+    back to the old-session explanation."""
+    try:
+        last, other = None, None
+        with open(os.path.join(reviews_dir(d), "hook.log"), errors="replace") as fh:
+            for line in fh:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(row, dict) or "branch" not in row:
+                    continue
+                if row.get("branch") == branch or (tip and row.get("sha") == tip):
+                    last = row
+                else:
+                    other = row
+        if not last:
+            if other:   # the current hook runs, just not from this branch
+                return (" The reviewer's last run was recorded on %s, not on %s: run it from this "
+                        "branch's worktree." % (other.get("branch") or "a detached HEAD", branch))
+            return OLD_HOOK
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(float(last.get("at") or 0)))
+        if not last.get("verdict"):
+            return (" The reviewer ran (at %s) but no verdict could be read from its report, so "
+                    "nothing was recorded: run it again and have it end with `Verdict: PASS` alone "
+                    "on the last line." % when)
+        sha = last.get("sha") or ""
+        said = (ship.read(os.path.join(reviews_dir(d), sha + ".json")) or {}).get("verdict") if sha else None
+        said = said or last["verdict"]
+        if sha != tip:
+            return (" The reviewer's latest verdict (%s, at %s) was given on %s; the tip is now %s "
+                    "and its change differs, so it needs a new review." % (said, when, sha[:8], tip[:8]))
+        return " The reviewer's latest verdict on this tip (at %s) was %s, which is not a PASS." % (when, said)
+    except Exception:
+        return OLD_HOOK
 
 
 def patch_id(cwd, base, tip):
@@ -458,22 +523,25 @@ def hook_subagent_stop(payload):
     except Exception:   # never fatal: the log line below must still be written
         hb = None
     verdict = verdict_of(report) or verdict_of(hb)
+    try:
+        code, tip = git("rev-parse", "HEAD", cwd=cwd)
+        tip = tip if code == 0 else ""
+        branch = git("rev-parse", "--abbrev-ref", "HEAD", cwd=cwd)[1] if tip else ""
+    except Exception:   # never fatal: the log line below must still be written
+        tip, branch = "", ""
     # Every firing is logged, verdict or not: whether this hook runs at all for a
-    # given kind of subagent is the platform fact the proof rests on (§ 40).
+    # given kind of subagent is the platform fact the proof rests on (§ 40). The
+    # branch and commit let a refusal say which of its causes it was (review_diagnosis).
     os.makedirs(reviews_dir(d), exist_ok=True)
     with open(os.path.join(reviews_dir(d), "hook.log"), "a") as fh:
         fh.write(json.dumps({"at": time.time(), "agent_id": payload.get("agent_id") or "",
                              "verdict": verdict or "", "from": "message" if verdict_of(report) else
-                             ("handback" if verdict else "none")}) + "\n")
-    if not verdict:
-        return
-    code, tip = git("rev-parse", "HEAD", cwd=cwd)
-    if code != 0:
+                             ("handback" if verdict else "none"),
+                             "branch": branch, "sha": tip}) + "\n")
+    if not verdict or not tip:
         return
     if verdict == "PASS" and lanes.uncommitted(cwd):
         verdict = "PASS-WITH-UNCOMMITTED-CHANGES"
-    os.makedirs(reviews_dir(d), exist_ok=True)
-    branch = git("rev-parse", "--abbrev-ref", "HEAD", cwd=cwd)[1]
     project = lanes.main_checkout(cwd)
     rec = next((r for r in lanes.records(project) if r.get("branch") == branch and r.get("status") == "open"),
                None)
