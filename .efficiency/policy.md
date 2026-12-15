@@ -86,10 +86,8 @@ twice.
 - **Nothing a model can edit may extend a run.** Counters belong to the hook.
 - **Shipped documents are in English**, whatever language the conversation uses.
 - **Python only, standard library only.** No package to install.
-- **A shipped change carries a release fragment, never a version.** A branch
-  that changes a path `scripts/lib/distribution.py` ships adds `changes/<name>.md`
-  (`bump:` line, then `###` entries) and never edits `VERSION`, the two manifests or a `## [` heading of
-  `CHANGELOG.md`; a new measurement is written as `changes/sections/NEW-<slug>.md`.
-  The queue's stamp numbers both. Repo-internal work may add a `bump: none` fragment.
+- **A shipped change carries a release fragment, never a version**, and a new
+  measurement a pending section: the queue's stamp numbers both. Formats and the
+  files the stamp owns: `scripts/lib/fragments.py` and `scripts/lib/new-sections.py`.
 - **Prefer extending an existing file over adding a parallel one**, and match the
   comment density and idiom already in it.

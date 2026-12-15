@@ -81,14 +81,12 @@ diff do what the task said, and only that.
 
 ### 6. Version every change to a shipped artefact — and then actually release it
 
-A branch that changes a shipped artefact adds a **release fragment**, `changes/<name>.md`: a `bump:
-patch|minor|major` line, then its `### Added/Fixed/Changed` entries. It never writes the number.
-`VERSION`, `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` and the `CHANGELOG.md`
-section belong to the integration queue: its stamp (`queue.queue_stamp` in `.efficiency/policy.md`)
-runs `scripts/lib/fragments.py apply` under the lock, on the rebased branch, and commits the release
-there. A new measurement is the same: it is written as `changes/sections/NEW-<slug>.md` and referred
-to as `§ NEW-<slug>`, and `scripts/lib/new-sections.py apply` gives it its number. The format of
-each is defined in that script's docstring, nowhere else.
+A branch that changes a shipped artefact adds a **release fragment** and never writes the version
+number; a new measurement is written as a pending section referred to by its slug. The integration
+queue's stamp (`queue.queue_stamp` in `.efficiency/policy.md`) numbers both under the lock, on the
+rebased branch, and commits the release there. What a fragment looks like and which files the stamp
+owns are defined in the docstring of `scripts/lib/fragments.py`; the pending-section format in that
+of `scripts/lib/new-sections.py`.
 
 Before this, every branch bumped all three files itself, and two sessions in parallel collided on
 them whatever their work was: rebases, renamed versions, renumbered sections and a fresh review for
