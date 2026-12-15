@@ -396,9 +396,10 @@ gitignored: they are copies of plugin code, refreshed whenever the plugin change
 **Shipping runs in the background.** Commit, push, PR and deploy go through `.efficiency/ship.py`
 with the Bash tool's `run_in_background`, and the conversation moves on. A success opens no turn —
 the platform would open one for every finished background command, and the prompt hook swallows the
-successful ones — and is said on the status line for ten minutes. A failure comes back with its log, and stays on the status line until a later
-run of the same job succeeds. The outcome is written to a diary in the repository's git directory,
-so it is not lost when the session that launched the job has ended.
+successful ones — and is said on the status line for ten minutes. A failure comes back with its log,
+and stays on the status line until a later run of the same job succeeds. The outcome is written to a
+diary in the repository's git directory, so it is not lost when the session that launched the job
+has ended.
 
 **Lanes work beside you.** `/efficiency:lanes` opens background sessions — `claude --bg
 --worktree`, each on its own branch, model and autopilot — so independent work proceeds in

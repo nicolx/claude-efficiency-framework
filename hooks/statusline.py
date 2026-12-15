@@ -377,12 +377,15 @@ def queue_line(project, cols, warn, dim, off):
     try:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import integrate
-        import activity
         frozen, running, queued, waiting = integrate.summary(project)
         stopped = integrate.braked(integrate.qdir(project) or "")
-        moving = activity.queue_parts(project)
     except Exception:
         return ""
+    try:   # apart: a freeze is still said when the copy of activity.py is missing
+        import activity
+        moving = activity.queue_parts(project)
+    except Exception:
+        moving = ["integrating"] if running else []
     if frozen:
         return "%s%s%s" % (warn, fit("🔴 integration frozen after %s (%s) · Claude fixes it, then "
                                      "integrate.py thaw --retry"
