@@ -2447,9 +2447,12 @@ def case_exit_worktree_hook_prunes():
     try:
         wt = _landed(r, "x")
         _lock(r, wt, _claude_reason(_dead_pid(), "x"))
-        code, out = _hook(r, "exit-worktree", {"tool_input": {"action": "remove"}, "cwd": r.dir})
+        code, out = _hook(r, "exit-worktree", {"tool_input": {"action": "discard"}, "cwd": r.dir})
         time.sleep(2)
-        check("action remove does nothing", code == 0 and out == "" and os.path.isdir(wt), out)
+        check("an unknown or missing action does nothing", code == 0 and out == "" and os.path.isdir(wt), out)
+        code, out = _hook(r, "exit-worktree", {"cwd": r.dir})
+        time.sleep(1)
+        check("…nor does no action at all", code == 0 and out == "" and os.path.isdir(wt), out)
         code, out = _hook(r, "exit-worktree", {"tool_input": {"action": "keep"}, "cwd": r.dir})
         check("action keep exits 0 and prints nothing", code == 0 and out == "", out)
         check("…and the landed worktree is removed by itself",
@@ -3082,6 +3085,312 @@ def case_in_place_review_findings():
         t.done()
 
 
+# ── an entry whose branch and worktree were both removed ─────────────────────
+
+def _sline(r):
+    """The status line as a session sees it, from the project's own copy of the scripts."""
+    for name in ("statusline.py", "integrate.py", "lanes.py", "ship.py"):
+        shutil.copy(os.path.join(HERE, name), os.path.join(r.dir, ".efficiency", name))
+    env = dict(r.env, CLAUDE_PROJECT_DIR=r.dir, NO_COLOR="1", COLUMNS="200")
+    return subprocess.run([sys.executable, os.path.join(r.dir, ".efficiency", "statusline.py")],
+                          input="{}", env=env, capture_output=True, text=True).stdout
+
+
+def _attention(r):
+    """What the prompt hook tells the model: `integrate.attention`, in a process of its own."""
+    code = ("import json, sys; sys.path.insert(0, %r); import integrate; "
+            "print(json.dumps(integrate.attention(sys.argv[1])))" % HERE)
+    p = subprocess.run([sys.executable, "-c", code, r.dir], env=r.env, capture_output=True, text=True)
+    try:
+        return json.loads(p.stdout)
+    except ValueError:
+        return [p.stdout + p.stderr]
+
+
+def _stopped(r, name, lane_record=None, main_moves=True):
+    """A branch whose rebase conflicts: its entry waits (no lane) or is being fixed (a lane)."""
+    wt = r.lane(name, {"app.txt": "one\nLANE %s\nthree\n" % name}, lane_record=lane_record)
+    if main_moves:
+        r.write("app.txt", "one\nMAIN %s\nthree\n" % name)
+        r.git("commit", "-q", "-am", "main moved for " + name)
+    r.q("submit", "worktree-" + name, "--no-run")
+    r.q("run")
+    return wt
+
+
+def _remove_both(r, wt, name):
+    r.git("worktree", "remove", "-f", "-f", wt)
+    r.git("branch", "-D", "worktree-" + name)
+
+
+def case_vanished_entry_that_landed_is_settled():
+    r = Repo()
+    try:
+        wt = _stopped(r, "a")
+        sha = r.git("rev-parse", "worktree-a")
+        jobs = os.path.join(r.dir, ".git", "efficiency", "jobs")
+        os.makedirs(jobs, exist_ok=True)
+        jp = os.path.join(jobs, "setup-a.json")
+        with open(jp, "w") as fh:
+            json.dump({"id": "setup-a", "label": "worktree setup", "cwd": wt, "branch": "worktree-a",
+                       "status": "failed", "exit": 1, "started": time.time() - 100}, fh)
+        check("control: the entry waits and the status line says integration stopped",
+              r.entry("worktree-a").get("status") == "waiting" and "integration stopped" in _sline(r),
+              entry_detail(r.entry("worktree-a")))
+        # The work reaches main by another road, as the same patch, and the session removes both.
+        r.git("reset", "-q", "--hard", "HEAD~1")
+        r.git("cherry-pick", "worktree-a")
+        _remove_both(r, wt, "a")
+        code, out = prune_when_free(r)
+        e = r.entry("worktree-a")
+        check("a vanished entry whose last commit is in the base is done, with that commit as its tip",
+              code == 0 and e.get("status") == "done" and e.get("tip") == sha == e.get("branch_tip"),
+              entry_detail(e))
+        check("…said to have landed outside the queue", "outside the queue" in e.get("detail", ""), e.get("detail"))
+        check("…the status line says nothing and the model is told nothing",
+              "integration stopped" not in _sline(r) and _attention(r) == [], _sline(r))
+        check("…and the failed setup of that worktree is dismissed in the same pass",
+              "landed in main" in str(json.load(open(jp)).get("dismissed")), open(jp).read())
+    finally:
+        r.done()
+
+
+def case_vanished_entry_that_did_not_land_is_said_once():
+    r = Repo()
+    try:
+        wt = _stopped(r, "b")
+        sha = r.git("rev-parse", "worktree-b")
+        _remove_both(r, wt, "b")
+        prune_when_free(r)
+        e = r.entry("worktree-b")
+        check("an entry whose work is not in the base becomes vanished, not done",
+              e.get("status") == "vanished" and not e.get("tip"), entry_detail(e))
+        check("…and leaves the status line", "integration stopped" not in _sline(r), _sline(r))
+        first, second = _attention(r), _attention(r)
+        text = "\n".join(first)
+        check("…the model is told once, with the full sha and the command that brings it back",
+              sha in text and "git branch worktree-b %s" % sha in text and "nothing for them to run" in text
+              and second == [], json.dumps([first, second]))
+        r.git("branch", "worktree-b", sha)
+        check("…and that command does bring the commit back", r.git("rev-parse", "worktree-b") == sha)
+        code, out = r.q("status")
+        code2, out2 = r.q("status", "--all")
+        check("status hides it once said, and status --all shows it",
+              "worktree-b" not in out and "worktree-b" in out2 and "vanished" in out2, out + out2)
+    finally:
+        r.done()
+
+
+def case_vanished_entry_ignores_an_earlier_landing():
+    """The observed case: an earlier landing's `tip` is in the base, and must not prove that the work
+    since then landed."""
+    r = Repo()
+    try:
+        wt = r.lane("o", {"o.txt": "o\n"})
+        sitter = subprocess.Popen(["sleep", "60"], cwd=wt)
+        try:
+            code, out = r.q("submit", "worktree-o", "--wait")
+        finally:
+            sitter.kill()
+            sitter.wait()
+        old = r.entry("worktree-o").get("tip")
+        check("the first submission lands", code == 0 and old, out)
+        r.write("app.txt", "one\nMAIN\nthree\n")
+        r.git("commit", "-q", "-am", "main moved")
+        r.write("app.txt", "one\nLANE\nthree\n", cwd=wt)
+        r.git("add", "-A", cwd=wt)
+        r.git("commit", "-q", "-m", "more work", cwd=wt)
+        r.q("submit", "worktree-o", "--no-run")
+        r.q("run")
+        e = r.entry("worktree-o")
+        check("control: the resubmission conflicts and waits, with the old tip still on it",
+              e.get("status") == "waiting" and e.get("tip") == old, entry_detail(e))
+        path = os.path.join(r.dir, ".git", "efficiency", "queue", "entry-worktree-o.json")
+        e.pop("branch_tip", None)   # an entry an older version wrote
+        with open(path, "w") as fh:
+            json.dump(e, fh)
+        _remove_both(r, wt, "o")
+        prune_when_free(r)
+        e = r.entry("worktree-o")
+        text = "\n".join(_attention(r))
+        check("an earlier landing does not settle it: vanished, with no commit recorded",
+              e.get("status") == "vanished" and "recorded no commit" in text and old not in text,
+              entry_detail(e) + text)
+    finally:
+        r.done()
+
+
+def case_branch_tip_is_recorded_and_refreshed():
+    r = Repo()
+    try:
+        r.lane("t", {"t.txt": "t\n"})
+        r.q("submit", "worktree-t", "--no-run")
+        check("submit records the branch's tip",
+              r.entry("worktree-t").get("branch_tip") == r.git("rev-parse", "worktree-t"), entry_detail(r.entry("worktree-t")))
+        _stopped(r, "c")
+        e = r.entry("worktree-c")
+        check("after a conflict it is still the branch's tip, and `tip` is not set",
+              e.get("branch_tip") == r.git("rev-parse", "worktree-c") and not e.get("tip"), entry_detail(e))
+        # A clean rebase onto a moved base, then a red gate: the branch is at a new sha.
+        wt = r.lane("g", {"red.txt": "x\n"})
+        before = r.git("rev-parse", "worktree-g")
+        r.write("other.txt", "o\n")
+        r.git("add", "-A")
+        r.git("commit", "-q", "-m", "main moves on")
+        r.q("submit", "worktree-g", "--no-run")
+        r.q("run")
+        e, now = r.entry("worktree-g"), r.git("rev-parse", "worktree-g")
+        check("after a rebase and a red gate it is the rebased sha, not the submitted one",
+              e.get("status") == "waiting" and now != before and e.get("branch_tip") == now and not e.get("tip"),
+              entry_detail(e) + " before=%s now=%s tip=%s" % (before, now, e.get("branch_tip")))
+        # Work committed after the submission and before the run.
+        wt = r.lane("h", {"app.txt": "one\nLANE h\nthree\n"})
+        r.write("app.txt", "one\nMAIN2\nthree\n")
+        r.git("commit", "-q", "-am", "main moved again")
+        r.q("submit", "worktree-h", "--no-run")
+        submitted = r.entry("worktree-h").get("branch_tip")
+        r.write("late.txt", "late\n", cwd=wt)
+        r.git("add", "-A", cwd=wt)
+        r.git("commit", "-q", "-m", "late", cwd=wt)
+        r.q("run")
+        e = r.entry("worktree-h")
+        check("a commit made while it was queued is the one recorded on failure",
+              e.get("status") == "waiting" and e.get("branch_tip") == r.git("rev-parse", "worktree-h")
+              != submitted, entry_detail(e))
+    finally:
+        r.done()
+
+
+def case_vanished_needs_both_gone():
+    r = Repo()
+    try:
+        w1 = _stopped(r, "p1")
+        w2 = _stopped(r, "p2")
+        w3 = _stopped(r, "p3")
+        r.git("worktree", "remove", "-f", "-f", w1)                    # the branch is kept
+        r.git("checkout", "-q", "--detach", cwd=w2)                    # the directory is kept
+        r.git("branch", "-D", "worktree-p2")
+        subprocess.run(["git", "rebase", "main"], cwd=w3, env=r.env, capture_output=True)   # mid-rebase
+        prune_when_free(r)
+        st = {n: r.entry("worktree-" + n).get("status") for n in ("p1", "p2", "p3")}
+        check("each stays waiting while the branch or the worktree is still there",
+              st == {"p1": "waiting", "p2": "waiting", "p3": "waiting"}, str(st))
+        check("…and the status line still says so", "integration stopped" in _sline(r), _sline(r))
+        sys.path.insert(0, HERE)
+        import integrate
+        check("git failing is not evidence that a branch is gone",
+              integrate.branch_gone("/nonexistent/nowhere", "x") is False)
+        check("…while git answering with no such branch is", integrate.branch_gone(r.dir, "no-such-branch") is True)
+    finally:
+        r.done()
+
+
+def case_vanished_leaves_other_entries_alone():
+    r = Repo()
+    try:
+        wt = _stopped(r, "l", lane_record={})
+        e = r.entry("worktree-l")
+        check("control: a lane's conflict is being fixed, and counts as queued",
+              e.get("status") == "fixing" and "1 queued" in _sline(r), entry_detail(e))
+        qd = os.path.join(r.dir, ".git", "efficiency", "queue")
+        for n, extra in (("ip", {"status": "waiting", "kind": "inplace"}), ("fr", {"status": "frozen"})):
+            with open(os.path.join(qd, "entry-ghost-%s.json" % n), "w") as fh:
+                json.dump(dict({"branch": "ghost-" + n, "worktree": None, "base": "main", "submitted": 1,
+                                "branch_tip": "0" * 40, "detail": "x"}, **extra), fh)
+        _remove_both(r, wt, "l")
+        prune_when_free(r)
+        check("an in-place entry and a frozen one with nothing left are untouched",
+              r.entry("ghost-ip").get("status") == "waiting" and r.entry("ghost-fr").get("status") == "frozen")
+        check("a lane's fixing entry with both gone becomes vanished and leaves the queued count",
+              r.entry("worktree-l").get("status") == "vanished" and "worktree-l" not in _sline(r), _sline(r))
+    finally:
+        r.done()
+
+
+def case_vanished_loses_to_a_resubmission():
+    r = Repo()
+    try:
+        wt = _stopped(r, "m")
+        _remove_both(r, wt, "m")
+        # `submit` takes no queue lock: in the middle of the sweep the branch is back and queued again.
+        code = ("import json, os, subprocess, sys, time; sys.path.insert(0, %r); import integrate, ship\n"
+                "project, d = sys.argv[1], sys.argv[2]\n"
+                "real = integrate.landed_in\n"
+                "def racing(project, tip, base):\n"
+                "    out = real(project, tip, base)\n"
+                "    subprocess.run(['git', 'branch', 'worktree-m', tip], cwd=project)\n"
+                "    path = os.path.join(d, 'entry-worktree-m.json')\n"
+                "    e = ship.read(path); e.update(status='queued', resubmitted=time.time()); ship.write(path, e)\n"
+                "    return out\n"
+                "integrate.landed_in = racing\n"
+                "integrate.prune(project, d)\n" % HERE)
+        qd = os.path.join(r.dir, ".git", "efficiency", "queue")
+        subprocess.run([sys.executable, "-c", code, r.dir, qd], env=r.env, capture_output=True, text=True)
+        check("an entry resubmitted during the sweep stays as the resubmission made it",
+              r.entry("worktree-m").get("status") == "queued", entry_detail(r.entry("worktree-m")))
+        # Separately: a vanished entry whose branch is restored goes through the queue again.
+        _stopped(r, "n")
+        wt2 = os.path.join(r.dir, ".claude", "worktrees", "n")
+        _remove_both(r, wt2, "n")
+        prune_when_free(r)
+        e = r.entry("worktree-n")
+        fixes = e.get("fix_attempts")
+        check("control: it is vanished", e.get("status") == "vanished", entry_detail(e))
+        r.git("worktree", "add", "-q", wt2, "-b", "worktree-n", "main")
+        r.write("n2.txt", "n2\n", cwd=wt2)
+        r.git("add", "-A", cwd=wt2)
+        r.git("commit", "-q", "-m", "n again", cwd=wt2)
+        code, out = r.q("submit", "worktree-n", "--wait")
+        e = r.entry("worktree-n")
+        check("a vanished entry whose branch is restored can be submitted and lands, its fix count kept",
+              code == 0 and e.get("status") == "done" and e.get("fix_attempts") == fixes, out + entry_detail(e))
+    finally:
+        r.done()
+
+
+def case_vanished_while_queued_ends_the_wait():
+    r = Repo()
+    try:
+        wt = r.lane("q", {"q.txt": "q\n"})
+        r.q("submit", "worktree-q", "--no-run")
+        _remove_both(r, wt, "q")
+        r.q("run")
+        e = r.entry("worktree-q")
+        check("a queued entry with both gone ends vanished in one run",
+              e.get("status") == "vanished", entry_detail(e))
+        sys.path.insert(0, HERE)
+        import integrate
+        import io
+        import contextlib
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            t0 = time.time()
+            rc = integrate.wait_for(r.dir, os.path.join(r.dir, ".git", "efficiency", "queue"), "worktree-q")
+        check("…and a wait on it returns 1 at once, printing why",
+              rc == 1 and time.time() - t0 < 5 and "closed without landing" in buf.getvalue(), buf.getvalue())
+    finally:
+        r.done()
+
+
+def case_remove_and_session_end_settle_a_vanished_entry():
+    r = Repo()
+    try:
+        wt = _stopped(r, "x1")
+        _remove_both(r, wt, "x1")
+        code, out = _hook(r, "exit-worktree", {"tool_input": {"action": "remove"}, "cwd": r.dir})
+        check("ExitWorktree remove settles a vanished entry with no other command",
+              code == 0 and out == "" and _until(lambda: r.entry("worktree-x1").get("status") == "vanished", 20),
+              entry_detail(r.entry("worktree-x1")))
+        wt2 = _stopped(r, "x2")
+        _remove_both(r, wt2, "x2")
+        code, out = _hook(r, "session-end", {"cwd": wt2})
+        check("SessionEnd whose cwd is the deleted worktree settles it too",
+              code == 0 and out == "" and _until(lambda: r.entry("worktree-x2").get("status") == "vanished", 20),
+              entry_detail(r.entry("worktree-x2")))
+    finally:
+        r.done()
+
+
 def run():
     cases = [case_two_lanes_integrate_in_order, case_lock, case_conflict_starts_a_fix_and_moves_on,
              case_red_gate, case_freeze_and_thaw, case_after_step_failure_freezes, case_notifications_on_landing_and_on_freeze, case_wait_reports_a_stop,
@@ -3113,7 +3422,12 @@ def run():
              case_in_place_after_step_freezes_and_thaws, case_in_place_review_findings,
              case_unstamped_lane_commit_during_gate_not_merged,
              case_orphan_stamp_checkout_is_swept,
-             case_stamp_is_redone_across_a_remote_move]
+             case_stamp_is_redone_across_a_remote_move,
+             case_vanished_entry_that_landed_is_settled, case_vanished_entry_that_did_not_land_is_said_once,
+             case_vanished_entry_ignores_an_earlier_landing, case_branch_tip_is_recorded_and_refreshed,
+             case_vanished_needs_both_gone, case_vanished_leaves_other_entries_alone,
+             case_vanished_loses_to_a_resubmission, case_vanished_while_queued_ends_the_wait,
+             case_remove_and_session_end_settle_a_vanished_entry]
     for c in cases:
         CASE[0] = c.__name__
         try:

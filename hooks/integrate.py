@@ -10,6 +10,7 @@
     python3 .efficiency/integrate.py drop <branch>      # take an entry out
     python3 .efficiency/integrate.py prune              # remove landed worktrees nobody is in (the runner does it too;
                                                         # so do the ExitWorktree and SessionEnd hooks, once the session is out)
+                                                        # and settle an entry whose branch and worktree were both removed
 
 Lanes (hooks/lanes.py) work in parallel; integrating them must not. This is a
 queue with one runner at a time, holding a lock in the repository's common git
@@ -110,6 +111,12 @@ def git(*args, cwd=None, timeout=120):
     except (OSError, subprocess.SubprocessError) as e:
         return 1, str(e)
     return p.returncode, ((p.stdout or "") + (p.stderr or "")).strip()
+
+
+def branch_tip(project, branch):
+    """The commit the branch points at now, or "" when it is not there."""
+    code, out = git("rev-parse", "--verify", "-q", "refs/heads/%s^{commit}" % branch, cwd=project)
+    return out if code == 0 else ""
 
 
 def setting(project, key, default):
@@ -254,6 +261,7 @@ def cmd_submit(cwd, args):
         "fix_attempts": e.get("fix_attempts", 0),   # never reset by a resubmission
         "steps": {}, "step": None, "detail": "", "reported": False,
         "stamp_commit": None, "stamp_tip": None,
+        "branch_tip": branch_tip(cwd, branch),   # what a vanished entry is judged by; empty overwrites an old one
     })
     critical = ((rec or {}).get("tier") == "critical" if rec else
                 lanes.branch_tier(cwd, branch, e["base"], project) == "critical")
@@ -574,7 +582,7 @@ def hook_subagent_stop(payload):
     ship.write(os.path.join(reviews_dir(d), tip + ".json"), record)
 
 
-SETTLED = ("done", "waiting", "frozen", "fixing")
+SETTLED = ("done", "waiting", "frozen", "fixing", "vanished")
 
 
 def wait_for(project, d, branch):
@@ -785,13 +793,14 @@ def prune(project, d):
     a worktree just made), nothing uncommitted, nothing queued for it, and no
     process has its working directory inside. A worktree Claude Code locked is
     unlocked, and only then removed, once all of that holds and the lock is a
-    dead session's (claude_lock_stale); any other lock keeps it. Returns the
-    branches removed."""
+    dead session's (claude_lock_stale); any other lock keeps it. Then the entries
+    whose branch and worktree are both gone are settled (settle_vanished). Returns
+    the branches removed."""
     base = setting(project, "queue_base", None) or git("rev-parse", "--abbrev-ref", "HEAD", cwd=project)[1]
     root = os.path.join(os.path.realpath(project), lanes.WORKTREES) + os.sep
     open_lanes = {os.path.realpath(r.get("worktree") or "") for r in lanes.records(project)
                   if r.get("status") == "open"}
-    queued = {e["branch"] for e in entries(d) if e.get("status") != "done"}
+    queued = {e["branch"] for e in entries(d) if e.get("status") not in ("done", "vanished")}
     done = {e["branch"] for e in entries(d) if e.get("status") == "done"}
     _, out = git("worktree", "list", "--porcelain", cwd=project)
     removed, path, branch, lock = [], None, None, None
@@ -819,8 +828,62 @@ def prune(project, d):
                 git("branch", "-d", br, cwd=project)
                 ship.close_dir(project, wt, "worktree removed: %s landed in %s" % (br, base))
                 removed.append(br)
+    settle_vanished(project, base, d)
     close_vanished(project, base, root, d)
     return removed
+
+
+def branch_gone(project, branch):
+    """True only when git answered and the branch is not there; a git that failed is not evidence."""
+    ref = "refs/heads/" + branch
+    code, out = git("for-each-ref", "--format=%(refname)", ref, cwd=project)
+    return code == 0 and ref not in out.splitlines()
+
+
+def settle_vanished(project, base, d):
+    """Settle the entries that stopped (`waiting`, `fixing`) and whose branch and worktree were both removed.
+
+    Nobody is left to act on them, yet the status line kept saying "integration stopped". A session
+    removes its own worktree and branch with `git worktree remove` and `branch -D`, or with
+    ExitWorktree's `remove`, and nothing of the queue's sees it. The entry becomes `done` when the
+    last commit it recorded (`branch_tip`, never `tip`, which is an earlier landing's after a
+    resubmission) is in the base, else `vanished`, which says so once (`attention`) and leaves the
+    status line. Taken only on evidence: the branch is not there and git said so, the worktree path
+    does not exist; undetermined leaves the entry as it is. `submit` takes no queue lock, so the
+    entry is read again before it is written, and a resubmission wins."""
+    for e in entries(d):
+        br, wt = e.get("branch"), e.get("worktree")
+        if e.get("kind") == "inplace" or e.get("status") not in ("waiting", "fixing") or not br:
+            continue
+        if (wt and os.path.lexists(wt)) or not branch_gone(project, br):
+            continue
+        into = e.get("base") or base
+        sha = e.get("branch_tip") or ""
+        landed = bool(sha) and landed_in(project, sha, into)
+        now = ship.read(e["_path"]) or {}
+        if now.get("status") != e.get("status") or now.get("resubmitted") != e.get("resubmitted") \
+                or not branch_gone(project, br):
+            continue
+        if landed:
+            e.update(status="done", tip=sha, done=time.time(),
+                     detail="landed in %s outside the queue; branch and worktree removed" % into)
+        else:
+            if not sha:
+                last = ("The queue recorded no commit for it (an entry written by an older version); "
+                        "`git fsck --lost-found` lists unreachable commits if the work is needed.")
+            elif git("cat-file", "-e", sha + "^{commit}", cwd=project)[0] == 0:
+                last = ("The last commit the queue saw is `%s`: if the work is still needed, `git branch %s %s` "
+                        "brings it back until git collects it, then submit it again from a worktree."
+                        % (sha, br, sha))
+            else:
+                last = "The last commit the queue saw, `%s`, is no longer in the repository." % sha
+            e.update(status="vanished", reported=False,
+                     detail="Integration of %s is closed without landing: it had stopped at step %s, then its "
+                            "branch and worktree were both removed, and %s does not hold its commits as they "
+                            "were. %s If that work reached %s in another form or was abandoned, nothing is "
+                            "left to do. Mention it to the developer in one line; there is nothing for them "
+                            "to run." % (br, e.get("step") or "-", into, last, into))
+        save(e)
 
 
 def landed_in(project, tip, base):
@@ -835,7 +898,7 @@ def close_vanished(project, base, root, d):
 
     close_dir covers the removals this file and `lanes.py close` make. A worktree
     also goes by `git worktree remove` run by a session, or by ExitWorktree's
-    `remove`, and nothing of ours sees either: its failures stayed red for good.
+    `remove`, and neither closes its failures: they stayed red for good.
     So a failure whose directory under .claude/worktrees/ no longer exists is
     closed here, on evidence that the worktree's work landed: its branch, if it
     is still there, is wholly in the base; if it is gone, the queue landed the
@@ -971,14 +1034,16 @@ def log_prune(d, wt, gone, why):
 
 def hook_prune(payload, event):
     """`PostToolUse` ExitWorktree and `SessionEnd`: start a detached prune for the worktree
-    the session is leaving (§ 45). Parses, gates and spawns, nothing else: at SessionEnd
-    claude is still inside, so the worker polls until it is not. Only an adopted project
-    is swept — one with .efficiency/policy.md — and the worker runs from "/", for a
+    the session is leaving (§ 45), on `keep` and on `remove` alike: `remove` takes nothing the
+    queue would, but it can leave an entry with neither branch nor worktree, which the sweep
+    settles. Parses, gates and spawns, nothing else: at SessionEnd claude is still inside, so the
+    worker polls until it is not. A SessionEnd whose cwd is the deleted worktree still sweeps. Only
+    an adopted project is swept — one with .efficiency/policy.md — and the worker runs from "/", for a
     process started inside the worktree would be what occupies it."""
     cwd = payload.get("cwd") or ""
-    if not cwd or not os.path.isdir(cwd):
+    if not cwd or (not os.path.isdir(cwd) and not lanes.worktree_root(cwd)):
         return
-    if event == "exit-worktree" and (payload.get("tool_input") or {}).get("action") != "keep":
+    if event == "exit-worktree" and (payload.get("tool_input") or {}).get("action") not in ("keep", "remove"):
         return
     project = lanes.main_checkout(cwd)
     if not project or not os.path.isfile(os.path.join(project, ".efficiency", "policy.md")):
@@ -1558,6 +1623,9 @@ def premerge(d, e, step, detail, again=True):
     itself says not to submit again (a stamp failure, a red gate the stamp caused)."""
     mark(e, step, "failed", detail)
     project = lanes.main_checkout(e.get("worktree") or os.getcwd())
+    # The tip the entry is judged by if its branch and worktree are both removed (settle_vanished);
+    # every way a branch entry becomes waiting or fixing passes here.
+    e["branch_tip"] = branch_tip(project, e["branch"]) or e.get("branch_tip") or ""
     retries = int(setting(project, "fix_retries", "2") or 2)
     e["fix_attempts"] = e.get("fix_attempts", 0) + 1
     e["detail"] = detail
@@ -2112,6 +2180,10 @@ def attention(cwd):
                          % (e["branch"], e.get("detail", "")[:400], e["branch"]))
             e["reported"] = True
             save(e)
+        elif e.get("status") == "vanished" and not e.get("reported"):
+            lines.append("[efficiency] " + e.get("detail", ""))
+            e["reported"] = True
+            save(e)
     return lines
 
 
@@ -2120,7 +2192,8 @@ def cmd_status(cwd, args):
     f = frozen(d) if d else None
     if f:
         print("FROZEN after %s at %s: %s" % (f["branch"], f["step"], f["detail"][:300]))
-    es = [e for e in (entries(d) if d else []) if e.get("status") != "done" or "--all" in args]
+    es = [e for e in (entries(d) if d else [])
+          if "--all" in args or not (e.get("status") == "done" or (e.get("status") == "vanished" and e.get("reported")))]
     if not es and not f:
         print("the queue is empty")
     for e in es:
