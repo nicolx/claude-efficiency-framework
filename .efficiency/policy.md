@@ -2,6 +2,7 @@
 gate: "bash scripts/qa.sh"
 
 lanes:
+  isolate_sessions: auto     # a session alone in its checkout works there; otherwise a worktree
   lane_permission_mode: auto
 queue:
   # This gate exits 2 for "passed what could run" (skips it cannot run here,
