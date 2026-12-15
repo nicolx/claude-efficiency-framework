@@ -1199,16 +1199,37 @@ def case_plan_follows_the_session_into_its_worktree():
     code = r.git("merge", "--ff-only", "-q", "worktree-feat").returncode
     check("the branch carrying the plan lands on the main checkout", code == 0)
 
-    # Planning again after landing: the same file name, now tracked (§ NEW-plan-file).
-    process("A", 11)
-    check("a session revises its own landed plan in the main checkout", write_plan("a.md", "A", "plan a, second\n"))
-    check("…and that modification pauses nobody", m.uncommitted(r.dir) == [], m.uncommitted(r.dir))
+    # A landed plan is tracked: the queue's reset would throw a revision made there away.
+    check("a landed plan is revised on a branch, not in the main checkout", not write_plan("a.md", "A", "second\n"))
+    common = r.git("rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
+    json.dump({"session": "A", "files": [".claude/plans/a.md"]},
+              open(os.path.join(common, "efficiency", "plans", "A.json"), "w"))
+    open(os.path.join(plans, "a.md"), "w").write("edited by hand\n")
+    check("…and a change to one still makes the main checkout dirty, recorded or not",
+          m.uncommitted(r.dir) == [".claude/plans/a.md"], m.uncommitted(r.dir))
+    r.git("checkout", "-q", "--", ".")
+
+    # One terminal: a plan put aside, /clear, another plan, then the work.
+    process("C", 33)
+    write_plan("later.md", "C", "later\n")
+    process("C2", 33)
+    write_plan("now.md", "C2", "now\n")
     wt2 = os.path.join(r.dir, ".claude", "worktrees", "more")
     r.git("worktree", "add", "-q", wt2, "-b", "worktree-more")
-    pretool(r, "Bash", {"command": "ls"}, cwd=wt2, session="A")
-    check("…it moves too, and the main checkout is back to the landed one",
-          open(os.path.join(wt2, ".claude", "plans", "a.md")).read() == "plan a, second\n"
-          and open(os.path.join(plans, "a.md")).read() == "plan a\n")
+    pretool(r, "Bash", {"command": "ls"}, cwd=wt2, session="C2")
+    pretool(r, "Bash", {"command": "ls"}, cwd=wt2, session="C2")
+    there = os.listdir(os.path.join(wt2, ".claude", "plans"))
+    check("a session with a plan of its own leaves the terminal's earlier one behind",
+          "now.md" in there and "later.md" not in there and os.path.exists(os.path.join(plans, "later.md")), there)
+
+    # A file of that name with uncommitted content is already in the worktree.
+    process("D", 44)
+    write_plan("d.md", "D", "from main\n")
+    open(os.path.join(wt2, ".claude", "plans", "d.md"), "w").write("already here\n")
+    pretool(r, "Bash", {"command": "ls"}, cwd=wt2, session="D")
+    check("an uncommitted file under the same name is not overwritten, and the plan is kept",
+          open(os.path.join(wt2, ".claude", "plans", "d.md")).read() == "already here\n"
+          and open(os.path.join(plans, "d.md")).read() == "from main\n")
     r.done()
 
 
@@ -1231,13 +1252,37 @@ def case_plan_of_in_place_work_is_delivered_with_it():
           deny != "deny" and m.inplace_files(r.dir, "S") == [".claude/plans/p.md", "app.py"],
           "%s %s" % (m.inplace_files(r.dir, "S"), out))
     r.done()
+    r = Repo(policy_extra="  isolate_sessions: auto\n")
+    r.env["EFFICIENCY_SESSIONS_DIR"] = sessions = os.path.join(r.root, "sessions")
+    os.makedirs(sessions)
+    os.makedirs(os.path.join(r.dir, ".claude", "plans"))
+    json.dump({"plansDirectory": ".claude/plans"}, open(os.path.join(r.dir, ".claude", "settings.json"), "w"))
+    commit_all(r, "adopt")
+    plan = os.path.join(r.dir, ".claude", "plans", "p.md")
+    for sid in ("A", "A2"):   # /clear between the plan and the work
+        json.dump({"pid": os.getpid(), "procStart": "T", "sessionId": sid, "cwd": r.dir, "kind": "interactive"},
+                  open(os.path.join(sessions, "s.json"), "w"))
+        if sid == "A":
+            pretool(r, "Write", {"file_path": plan}, mode="plan", session="A")
+            open(plan, "w").write("plan\n")
+    pretool(r, "Write", {"file_path": os.path.join(r.dir, "new.py")}, session="A2")
+    check("…across a /clear too", m.inplace_files(r.dir, "A2") == [".claude/plans/p.md", "new.py"],
+          m.inplace_files(r.dir, "A2"))
+    r.done()
 
 
 def case_uncommitted_names_the_first_path_whole():
     import lanes as m
     r = Repo()
     open(os.path.join(r.dir, ".gitignore"), "a").write("x\n")
-    check("the first changed path keeps its first character", m.uncommitted(r.dir) == [".gitignore"], m.uncommitted(r.dir))
+    check("the first changed path keeps its first character", m.uncommitted(r.dir) == [".gitignore"],
+          m.uncommitted(r.dir))
+    r.git("checkout", "-q", "--", ".gitignore")
+    blob = r.git("rev-parse", "HEAD:.gitignore").stdout.strip()
+    subprocess.run([b"git", b"update-index", b"--add", b"--cacheinfo", b"100644," + blob.encode() + b",caf\xe9.txt"],
+                   cwd=r.dir, env=r.env, capture_output=True)
+    check("a file name that is not UTF-8 is a change like any other, not a crash", len(m.uncommitted(r.dir)) == 1,
+          ascii(m.uncommitted(r.dir)))
     r.done()
 
 

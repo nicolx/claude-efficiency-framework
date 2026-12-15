@@ -1,4 +1,4 @@
-Added: **2026-12-15** · Claude Code **2.1.347** — § NEW-plan-file, the plan file of a session in the main checkout.
+Added: **2026-12-15** · Claude Code **2.1.347** — § NEW-plan-file, where plan mode writes.
 
 ## NEW-plan-file. Where plan mode writes, and what becomes of the plan in a worktree
 

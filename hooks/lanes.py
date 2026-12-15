@@ -188,9 +188,30 @@ def plan_records(cwd):
     return [(p, r) for p, r in found if r]
 
 
-def plan_files(cwd):
-    """Every recorded plan file, relative to the main checkout."""
-    return {f for _, r in plan_records(cwd) for f in r.get("files", [])}
+def untracked_in(main, rel):
+    """True when `rel` exists in `main` and git does not know it, not even staged."""
+    return os.path.isfile(os.path.join(main, rel)) \
+        and git("ls-files", "--error-unmatch", "--", rel, cwd=main)[0] != 0
+
+
+def plan_files(main):
+    """The recorded plan files waiting in the main checkout. Only untracked ones: the queue's
+    rebase stops on a modified tracked file, and its reset would throw the change away."""
+    return {f for f in {f for _, r in plan_records(main) for f in r.get("files", [])} if untracked_in(main, f)}
+
+
+def session_plans(main, session):
+    """[(path, record)] holding the plans of `session`: its own record, or else the one the same
+    process wrote before a `/clear`. A session that planned for itself leaves an older plan
+    of that terminal where it is."""
+    mine = plan_registry(main, session)
+    recs = plan_records(main) if mine else []
+    own = [(p, r) for p, r in recs if p == mine]
+    others = [(p, r) for p, r in recs if r.get("files")]
+    if own or not others:
+        return own
+    process = session_process(session)
+    return [(p, r) for p, r in others if process and r.get("process") == process]
 
 
 def session_process(session):
@@ -211,23 +232,22 @@ def session_process(session):
 def plan_granted(main, session, rel):
     """May a session in plan mode write `rel` in the main checkout? Records it when so.
 
-    Only a Markdown file directly in `plansDirectory`, and only one git does not track, so a
-    `plansDirectory` that also holds documents opens none of them; a plan this session wrote
-    stays its own after it has landed. The policy's own directory is never granted (rule 3)."""
+    Only a Markdown file directly in `plansDirectory`, and only one git does not track: a
+    `plansDirectory` that also holds documents opens none of them, and a plan that has landed
+    is revised on a branch (`plan_files` says why). The policy's own directory is never
+    granted (rule 3)."""
     where = plans_directory(main)
     if not where or os.path.dirname(rel) != where or not rel.endswith(".md") \
             or rel.split(os.sep)[0] == ".efficiency":
         return False
     path = plan_registry(main, session)
-    if not path:
+    if not path or git("ls-files", "--error-unmatch", "--", rel, cwd=main)[0] == 0:
         return False
-    rec = read(path) or {"session": session, "files": []}
-    if rel in rec["files"]:
+    old = read(path) or {}
+    rec = {"session": session, "files": sorted(set(old.get("files", [])) | {rel}),
+           "process": session_process(session)}   # again each time: a resumed session has a new one
+    if rec == old:
         return True
-    if git("ls-files", "--error-unmatch", "--", rel, cwd=main)[0] == 0:
-        return False
-    rec["files"].append(rel)
-    rec["process"] = session_process(session)
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         write(path, rec)
@@ -245,37 +265,27 @@ def carry_plan(main, wt, session):
 
 
 def _carry_plan(main, wt, session):
-    """Move this session's plan from the main checkout into the worktree it works in.
-
-    The copy is written before the original goes. A plan that has already landed is put back
-    as committed rather than deleted."""
-    mine = plan_registry(main, session)
-    recs = plan_records(main) if mine else []
-    if not recs:
-        return
-    process = session_process(session) if any(p != mine for p, _ in recs) else ""
-    dirty = None
-    for path, rec in recs:
-        if path != mine and not (process and rec.get("process") == process):
-            continue
+    """Move this session's plan from the main checkout into the worktree it works in, and
+    forget it: from there on it is work like any other. Runs before every tool call of a
+    moved session, so a record with nothing left costs one directory listing. A different
+    uncommitted file already there under that name is never overwritten."""
+    import shutil
+    for path, rec in session_plans(main, session):
+        left = []
         for rel in rec.get("files", []):
-            src, dst = os.path.join(main, rel), os.path.join(wt, rel)
-            if not os.path.isfile(src):
-                continue
-            if dirty is None:
-                dirty = dirty_paths(main) or []
-            if rel not in dirty:
+            if not untracked_in(main, rel):
+                continue   # moved, deleted, or landed
+            dst = os.path.join(wt, rel)
+            if os.path.exists(dst) and git("status", "--porcelain", "--", rel, cwd=wt) != (0, ""):
+                left.append(rel)
                 continue
             try:
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
-                with open(src, "rb") as a, open(dst, "wb") as b:
-                    b.write(a.read())
-                if git("ls-files", "--error-unmatch", "--", rel, cwd=main)[0] == 0:
-                    git("checkout", "-q", "--", rel, cwd=main)
-                else:
-                    os.remove(src)
+                shutil.move(os.path.join(main, rel), dst)
             except OSError:
-                continue   # still in the main checkout, still recorded
+                left.append(rel)   # still in the main checkout, still recorded
+        if left != rec.get("files", []):
+            write(path, dict(rec, files=left))
 
 
 def is_lane_worktree(wt, project):
@@ -897,14 +907,14 @@ FRAMEWORK_FILES = {".efficiency/run.md", ".efficiency/autopilot.json", ".efficie
 def uncommitted(wt):
     """The changes that make a checkout dirty, for a decision to wait and for messages.
 
-    In the main checkout a session's plan file is not one (`plan_granted`): it waits there
-    for the session to move, and pausing everyone's queue on it would be the isolation
-    defeating itself. In a worktree it is work like any other, to be committed."""
+    In the main checkout a session's new plan file is not one (`plan_granted`): it waits
+    there for the session to move, and no merge touches it. In a worktree it is work like
+    any other, to be committed."""
     paths = dirty_paths(wt)
     if paths is None:
         return ["git status failed"]
-    plans = plan_files(wt) if paths else set()
-    if plans and in_main_checkout(wt):
+    if paths and plan_records(wt) and in_main_checkout(wt):
+        plans = plan_files(wt)
         paths = [p for p in paths if p not in plans]
     return paths
 
@@ -1568,7 +1578,7 @@ def dirty_paths(wt):
     deciding what to commit."""
     try:
         p = subprocess.run(["git", "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all"],
-                           cwd=wt, capture_output=True, text=True, timeout=30)
+                           cwd=wt, capture_output=True, text=True, errors="replace", timeout=30)
     except (OSError, subprocess.SubprocessError):
         return None
     if p.returncode != 0:
@@ -1708,8 +1718,8 @@ def in_place_allowed(main, session, files, action="edit"):
                     write(inplace_registry(main, sid), r)
         rec = regs.get(session) or {"session": session, "created": now, "files": {}, "attempts": 0}
         # Work that stays in place is delivered from here, and its plan with it.
-        reg = plan_registry(main, session)
-        plans = [f for f in (read(reg) or {}).get("files", []) if not path_tier(main, f)] if reg else []
+        plans = [f for _, r in session_plans(main, session) for f in r.get("files", [])
+                 if untracked_in(main, f) and not path_tier(main, f)]
         for f in files + plans:
             rec["files"].setdefault(f, {"since": now, "by": how})
         rec["updated"] = now
