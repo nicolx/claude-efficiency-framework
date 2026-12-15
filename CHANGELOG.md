@@ -15,6 +15,8 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.48.2] — 2026-12-15
+
 ### Changed — the queue cuts this repository's releases (G-RELEASE-AT-QUEUE-B2)
 
 - `.efficiency/policy.md` declares `queue.queue_stamp`: under the integration lock the queue numbers
@@ -26,6 +28,22 @@ while this section has content, so it can never again describe work consumers al
   shipped path without a fragment, or edits a file the stamp owns, is red.
 - CLAUDE.md rule 6, the policy's declared default and the upgrade brief in
   `scripts/lib/upgrade-watch.py` now say "write a fragment", not "bump the version".
+
+### Fixed — plan mode works in the main checkout
+
+In a project that keeps its plans in the repository (`plansDirectory`), the isolation hook refused
+the plan file itself: the session left plan mode with a plan that had never been saved, then opened a
+worktree only to write it. Planning changes no code, so a session now plans where it is. Only the
+plan file is let through, only in plan mode; everything else in the main checkout is refused as before.
+
+The plan does not pause the integration queue while it waits there, and it moves into the worktree
+when the session starts to implement, so it is committed with the work. A session that works in
+place delivers it with its changes (§ 50).
+
+### Fixed — the queue's "dirty" message names the first file whole
+
+The first changed path lost its first character, which also kept a framework file listed first from
+being recognised as one.
 
 ## [0.48.1] — 2026-12-14
 

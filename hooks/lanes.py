@@ -154,7 +154,7 @@ def remember_move(session_id, wt, project):
 # writes there before there is any work to isolate. The session plans where it is;
 # the file is recorded, so it pauses nobody's queue, and follows the session into
 # the worktree it implements in, where Claude Code looks for it under the same name
-# (§ NEW-plan-file).
+# (§ 50).
 
 def plans_directory(main):
     """`plansDirectory` relative to `main`, or "" when plans live outside the repository.
@@ -216,7 +216,7 @@ def session_plans(main, session):
 
 def session_process(session):
     """`<pid> <start>` of the process running `session`, or "". `/clear`, which approving a
-    plan may do, gives the same process a new session id (§ NEW-plan-file)."""
+    plan may do, gives the same process a new session id (§ 50)."""
     d = os.environ.get("EFFICIENCY_SESSIONS_DIR") or os.path.expanduser("~/.claude/sessions")
     try:
         names = os.listdir(d)
