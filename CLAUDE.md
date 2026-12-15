@@ -81,24 +81,23 @@ diff do what the task said, and only that.
 
 ### 6. Version every change to a shipped artefact — and then actually release it
 
-A branch that changes a shipped artefact adds a **release fragment**, `changes/<name>.md`: a
-`bump: patch|minor|major` line, then its `### Added/Fixed/Changed` entries. It never writes the
-number. `VERSION`, `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` and the
-`CHANGELOG.md` section belong to the integration queue: its stamp (`queue.queue_stamp` in
-`.efficiency/policy.md`) runs `scripts/lib/fragments.py apply` under the lock, on the rebased branch,
-and commits the release there. A new measurement is the same: it is written as
-`changes/sections/NEW-<slug>.md` and referred to as `§ NEW-<slug>`, and
-`scripts/lib/new-sections.py apply` gives it its number. The format of each is defined in that
-script's docstring, nowhere else.
+A branch that changes a shipped artefact adds a **release fragment**, `changes/<name>.md`: a `bump:
+patch|minor|major` line, then its `### Added/Fixed/Changed` entries. It never writes the number.
+`VERSION`, `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` and the `CHANGELOG.md`
+section belong to the integration queue: its stamp (`queue.queue_stamp` in `.efficiency/policy.md`)
+runs `scripts/lib/fragments.py apply` under the lock, on the rebased branch, and commits the release
+there. A new measurement is the same: it is written as `changes/sections/NEW-<slug>.md` and referred
+to as `§ NEW-<slug>`, and `scripts/lib/new-sections.py apply` gives it its number. The format of
+each is defined in that script's docstring, nowhere else.
 
 Before this, every branch bumped all three files itself, and two sessions in parallel collided on
 them whatever their work was: rebases, renamed versions, renumbered sections and a fresh review for
-every new tip. `scripts/qa.sh` runs `fragments.py check`, which fails a branch that changes a shipped
-path with no fragment or edits a file the stamp owns, because a consumer pins by ref and a silent
-change is a change to their sessions.
+every new tip. `scripts/qa.sh` runs `fragments.py check`, which fails a branch that changes a
+shipped path with no fragment or edits a file the stamp owns, because a consumer pins by ref and a
+silent change is a change to their sessions.
 
-Bumping used to be the whole rule, and that cost six releases. 0.14.0 through 0.18.1 were
-bumped, announced and committed exactly as the rule then said, and not one of them was ever tagged or
+Bumping used to be the whole rule, and that cost six releases. 0.14.0 through 0.18.1 were bumped,
+announced and committed exactly as the rule then said, and not one of them was ever tagged or
 pushed: consumers resolve `ref`, so `origin` went on serving 0.13.0 while the changelog described
 work nobody could install. Nothing caught it, because the gate compared five copies of the version
 inside the working tree and never asked git whether the release existed.
@@ -110,19 +109,19 @@ bash scripts/release.sh          # gate, changelog, tag, push, then verify the r
 ```
 
 Nobody runs it by hand any more. `.efficiency/policy.md` declares it `after: when: integrate` with
-`--if-bumped`, so an integration whose stamp bumped `VERSION` releases it, and any other
-integration leaves it a no-op. The next step, `scripts/install-local.sh`, updates the plugin installed on this
+`--if-bumped`, so an integration whose stamp bumped `VERSION` releases it, and any other integration
+leaves it a no-op. The next step, `scripts/install-local.sh`, updates the plugin installed on this
 machine, because a release this machine does not run is not finished. Deliver a release the way you
 deliver any work: `python3 .efficiency/lanes.py integrate --wait` from your worktree.
 
-The tag it cuts points at a **distribution commit**, made by `scripts/lib/distribution.py`: the files
-a consumer installs and nothing else, as a child of HEAD. That file is where "what is distributed"
-is defined.
+The tag it cuts points at a **distribution commit**, made by `scripts/lib/distribution.py`: the
+files a consumer installs and nothing else, as a child of HEAD. That file is where "what is
+distributed" is defined.
 
 `scripts/lib/check-release-tag.py` holds the invariant between releases — every version `VERSION`
-has ever held has a tag, at a tree whose `VERSION` agrees. The version currently in flight is exempt,
-because the commit that bumps to X cannot already carry a tag pointing at itself; that leaves one
-release's worth of hole, and `release.sh` is what closes it.
+has ever held has a tag, at a tree whose `VERSION` agrees. The version currently in flight is
+exempt, because the commit that bumps to X cannot already carry a tag pointing at itself; that
+leaves one release's worth of hole, and `release.sh` is what closes it.
 
 Not every change is a release, and that is the hole the rule leaves. Work under `scripts/`, `docs/`
 or in this file changes nothing a consumer receives, so it does not bump — its fragment says
