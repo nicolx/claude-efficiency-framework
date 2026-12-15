@@ -216,6 +216,12 @@ def _segment(words, globbed):
             return "lanes.py integrate hands a branch to the integration queue"
         return None
 
+    # Reading what runs, and the developer's brake: neither can lose work (activity.py says why).
+    if cmd in ("python3", "python") and args[:1] == [".efficiency/activity.py"]:
+        if args[1:] in ([], ["show"]) or (args[1:2] in (["stop"], ["resume"]) and args[2:] in ([], ["--everywhere"])):
+            return "activity.py shows, stops or resumes background work"
+        return None
+
     # The integration queue. Every subcommand but `exclusive` touches only the
     # queue's own files: submitting, putting a stopped entry back, thawing
     # (with --retry, pushing again and re-running the policy's own `after:`

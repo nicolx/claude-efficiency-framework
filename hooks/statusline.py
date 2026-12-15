@@ -281,10 +281,9 @@ def fit(text, limit):
 def shipping_line(project, cols, warn, dim, off):
     """Background shipping, only when there is something to say.
 
-    A push that succeeded says nothing here, by design: success is the
-    expected case, and the developer asked not to be told about it. What is
-    shown is what is in flight, what failed and was not superseded, and the
-    `after:` steps left to the model. Read
+    What is shown is what is in flight and for how long, what failed and was
+    not superseded, and the `after:` steps left to the model; what succeeded is
+    `recent_line`'s. Read
     through ship.py, which sits beside this file both in the plugin and in the
     project, so the diary has one reader."""
     try:
@@ -306,7 +305,8 @@ def shipping_line(project, cols, warn, dim, off):
         more = " · ⏳ %d running" % len(running) if running else ""
         return "%s%s%s" % (warn, fit("🔴 failed in background: %s → ask Claude%s" % (names, more), cols), off)
     if running:
-        names = ", ".join(r.get("label") or "job" for r in running)
+        names = ", ".join("%s %dm" % (r.get("label") or "job", max(0, time.time() - r.get("started", 0)) // 60)
+                          for r in running)
         return "%s%s%s" % (dim, fit("⏳ in background: %s" % names, cols), off)
     return ""
 
@@ -373,11 +373,14 @@ def shared_checkout_line(payload, project, cols, warn, dim, off):
 
 
 def queue_line(project, cols, warn, dim, off):
-    """The integration queue: frozen and waiting loudly, moving quietly."""
+    """The integration queue: frozen, stopped and waiting loudly, moving quietly."""
     try:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import integrate
+        import activity
         frozen, running, queued, waiting = integrate.summary(project)
+        stopped = integrate.braked(integrate.qdir(project) or "")
+        moving = activity.queue_parts(project)
     except Exception:
         return ""
     if frozen:
@@ -387,12 +390,23 @@ def queue_line(project, cols, warn, dim, off):
     if waiting:
         return "%s%s%s" % (warn, fit("🛣 integration stopped, back to its session: %s"
                                      % ", ".join(e["branch"] for e in waiting), cols), off)
-    if running or queued:
-        parts = ["integrating %s" % running[0]["branch"]] if running else []
-        if queued:
-            parts.append("%d queued" % len(queued))
-        return "%s%s%s" % (dim, fit("⏳ " + " · ".join(parts), cols), off)
+    if stopped:
+        return "%s%s%s" % (warn, fit(" · ".join(["⏸ background work stopped by you"] + moving
+                                                + ["/efficiency:activity resume"]), cols), off)
+    if moving:
+        return "%s%s%s" % (dim, fit("⏳ " + " · ".join(moving), cols), off)
     return ""
+
+
+def recent_line(project, cols, dim, off):
+    """What landed or shipped in the last minutes: work that finishes out of sight says so here."""
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import activity
+        done = activity.recent(project)
+    except Exception:
+        return ""
+    return "%s%s%s" % (dim, fit("✓ " + " · ".join(done[:3]), cols), off) if done else ""
 
 
 def main():
@@ -431,6 +445,10 @@ def main():
         print(line)
 
     line = queue_line(project, cols, warn, dim, off)
+    if line:
+        print(line)
+
+    line = recent_line(project, cols, dim, off)
     if line:
         print(line)
 

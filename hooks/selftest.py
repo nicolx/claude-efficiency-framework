@@ -3961,6 +3961,8 @@ ALLOWED = [
     "python3 .efficiency/integrate.py thaw", "python3 .efficiency/integrate.py thaw --retry --wait",
     "python3 .efficiency/integrate.py approve worktree-a", "python3 .efficiency/integrate.py drop worktree-a",
     "python3 .efficiency/integrate.py run",
+    "python3 .efficiency/activity.py", "python3 .efficiency/activity.py stop",
+    "python3 .efficiency/activity.py stop --everywhere", "python3 .efficiency/activity.py resume",
 ]
 
 ASKED = [
@@ -3985,6 +3987,7 @@ ASKED = [
     "python3 .efficiency/lanes.py open a --model opus -- 'x'", "python3 .efficiency/lanes.py close a",
     "python3 .efficiency/lanes.py install-git-hook", "python3 .efficiency/lanes.py status; rm x",
     "python3 .efficiency/integrate.py thaw; rm -rf x", "python3 .efficiency/integrate.py drop a b",
+    "python3 .efficiency/activity.py stop x", "python3 .efficiency/activity.py; rm -rf x",
     "python3 .efficiency/integrate.py thaw --force", "python3 .efficiency/lanes.py integrate a b",
     "python3 .efficiency/integrate.py exclusive --label deploy -- git push --force origin main",
     "python3 .efficiency/integrate.py exclusive --label deploy -- bash deploy.sh",

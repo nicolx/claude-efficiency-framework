@@ -901,7 +901,7 @@ def cmd_close(cwd, args):
 FRAMEWORK_FILES = {".efficiency/run.md", ".efficiency/autopilot.json", ".efficiency/tools.md",
                    ".efficiency/statusline.py", ".efficiency/ship.py", ".efficiency/lanes.py",
                    ".efficiency/midturn-cache.json", ".efficiency/.worktree-setup",
-                   ".efficiency/integrate.py"}
+                   ".efficiency/integrate.py", ".efficiency/activity.py"}
 
 
 def uncommitted(wt):

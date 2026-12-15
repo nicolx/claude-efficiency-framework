@@ -179,6 +179,13 @@ if command -v python3 >/dev/null 2>&1; then
         bad "integration queue selftest"
         printf '%s\n' "$out" | sed 's/^/        /'
     fi
+
+    if out=$(python3 hooks/activity.py --selftest 2>&1); then
+        ok "activity selftest: $(printf '%s' "$out" | tail -1)"
+    else
+        bad "activity selftest"
+        printf '%s\n' "$out" | sed 's/^/        /'
+    fi
 else
     skip "python checks" "python3 not found"
 fi

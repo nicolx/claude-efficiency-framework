@@ -394,9 +394,9 @@ neither the status line command nor the model is told where the plugin lives —
 gitignored: they are copies of plugin code, refreshed whenever the plugin changes.
 
 **Shipping runs in the background.** Commit, push, PR and deploy go through `.efficiency/ship.py`
-with the Bash tool's `run_in_background`, and the conversation moves on. A success says nothing —
-the platform turns every finished background command into a new turn, and the prompt hook swallows
-the successful ones. A failure comes back with its log, and stays on the status line until a later
+with the Bash tool's `run_in_background`, and the conversation moves on. A success opens no turn —
+the platform would open one for every finished background command, and the prompt hook swallows the
+successful ones — and is said on the status line for ten minutes. A failure comes back with its log, and stays on the status line until a later
 run of the same job succeeds. The outcome is written to a diary in the repository's git directory,
 so it is not lost when the session that launched the job has ended.
 
@@ -447,6 +447,7 @@ step that stopped.
 | Execute it | `/efficiency:run` | per piece of work |
 | Read what happened | `/efficiency:run-report` | after |
 | Parallelise a batch outside a run | `/efficiency:fanout` | only when you ask |
+| See what runs in the background, stop it, resume it | `/efficiency:activity` | whenever you wonder |
 | Open parallel lanes — a team of background sessions | `/efficiency:lanes` | only when you ask |
 
 ### You do not have to use the commands
@@ -632,7 +633,7 @@ If your project declares a standard, the reviewer applies it too. If not, it sti
 ```text
 .claude-plugin/   plugin and marketplace manifests
 agents/           implementer-fast (haiku) · architect (opus) · reviewer (opus)
-skills/           init · plan-run · run · fanout · lanes · run-report
+skills/           init · plan-run · run · fanout · lanes · run-report · activity
 output-styles/    Signals, the opt-in reply format
 hooks/            the autopilot Stop hook and its mid-turn half, the SessionStart charter,
                   the spend meter, the backlog status line, keep-awake

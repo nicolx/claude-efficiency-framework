@@ -266,6 +266,32 @@ def refresh_statusline(project, plugin_root):
     copy_into(project, plugin_root, "ship.py")
     copy_into(project, plugin_root, "lanes.py")
     copy_into(project, plugin_root, "integrate.py")
+    copy_into(project, plugin_root, "activity.py")
+    exclude_tool(project, "activity.py")
+
+
+def exclude_tool(project, name):
+    """Keep a copied tool out of `git status` and of `git add -A`.
+
+    `init` writes the `.gitignore` once, so a tool added by a later release is in no adopted
+    project's list. `.git/info/exclude` is git's own place for a rule of this machine's: shared
+    by every worktree, committed by nobody."""
+    rule = ".efficiency/" + name
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import ship
+        common = ship.common_dir(project)
+        if not common:
+            return
+        path = os.path.join(common, "info", "exclude")
+        for listed in (os.path.join(project, ".gitignore"), path):
+            if os.path.exists(listed) and rule in open(listed, errors="replace").read().splitlines():
+                return
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a") as fh:
+            fh.write("%s\n" % rule)
+    except Exception:
+        return  # never fatal: an untracked file is a nuisance, not a broken session
 
 
 def isolation_line(project, plugin_root):

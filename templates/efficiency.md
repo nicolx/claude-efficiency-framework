@@ -148,9 +148,10 @@ parallel:
 
 # ── Shipping ─────────────────────────────────────────────────────────────────
 # Commit, push, PR and deploy run in the background through .efficiency/ship.py,
-# so the conversation moves on while they run. A success is never reported; a
-# failure comes back with its log, as a new turn or at the next prompt, and stays
-# on the status line until a later run of the same job succeeds.
+# so the conversation moves on while they run. What runs, and for how long, is on
+# the status line; a success stays there for ten minutes; a failure comes back with
+# its log, as a new turn or at the next prompt, and stays until a later run of the
+# same job succeeds. /efficiency:activity shows everything at once and stops it.
 ship:
   # off: wait for every commit and push in the foreground, as before.
   background: on

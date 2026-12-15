@@ -153,6 +153,12 @@ def frozen(d):
     return ship.read(os.path.join(d, "frozen.json"))
 
 
+def braked(d):
+    """The developer's brake, written and lifted by activity.py: while it is there no runner starts
+    and none takes another entry. Not a freeze: nothing failed, so nobody is asked to fix it."""
+    return ship.read(os.path.join(d, "paused.json"))
+
+
 # ── the lock ─────────────────────────────────────────────────────────────────
 
 def acquire(d, entry="", inplace=False):
@@ -604,6 +610,11 @@ def wait_for(project, d, branch):
             stalled = ("the queue is frozen after %s at step %s: %s"
                        % (f.get("branch"), f.get("step"), (f.get("detail") or "")[:300]))
             break
+        if braked(d) and not held_by_other(project):
+            stalled = ("the developer stopped background work here. The branch keeps its place in the "
+                       "queue and integrates when they resume it: do not submit it again, do not resume "
+                       "it yourself, and report it as not landed yet")
+            break
         # No live runner for a few seconds — a dirty main checkout paused it, or
         # an entry ahead did: waiting longer changes nothing.
         idle = 0 if held_by_other(project) else idle + 1
@@ -669,7 +680,7 @@ def cmd_run(cwd, args):
     if not d or not os.path.isdir(d):
         return 0
     while True:
-        if frozen(d):
+        if frozen(d) or braked(d):
             return 0
         ok, holder = acquire(d)
         if not ok:
@@ -1710,7 +1721,7 @@ def kick(cwd):
     frozen. A queue paused on a dirty main checkout resumes this way, at the
     next prompt of any session in the repository — a few file reads."""
     d = qdir(cwd)
-    if not d or frozen(d) or held_by_other(cwd):
+    if not d or frozen(d) or braked(d) or held_by_other(cwd):
         return False
     if any(e.get("status") == "queued" for e in entries(d)):
         start_runner(lanes.main_checkout(cwd))
@@ -2025,6 +2036,8 @@ def hook_stop(payload):
     if not reg_path or not os.path.exists(reg_path):
         return
     main = lanes.main_checkout(cwd)
+    if braked(qdir(main) or ""):
+        return
     run = lanes.run_summary(main)
     if run and run.get("status") == "ACTIVE" and any(not t.get("done") for t in run.get("tasks", [])):
         return

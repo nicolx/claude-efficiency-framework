@@ -1,0 +1,361 @@
+#!/usr/bin/env python3
+"""activity.py — what is working out of sight right now, and the one command that stops it.
+
+    python3 .efficiency/activity.py                       # every adopting project on this machine
+    python3 .efficiency/activity.py stop [--everywhere]   # this project's queue, or every one
+    python3 .efficiency/activity.py resume [--everywhere]
+
+Work that lands by itself is the framework's purpose; work nobody can see is not. The queue, the
+shipping diary and Claude Code's own background commands each had a reader, and none answered
+"why is this machine busy, for what, and until when". This file is that one reader, for the
+command above and for the status line (`queue_parts`, `recent`), which reads files only.
+
+`stop` is the developer's brake. What it may interrupt is decided by what interrupting costs:
+
+  * an integration in its stamp or gate step: killed. Nothing has been merged, the entry goes
+    back to the queue, and the branch is as it was;
+  * an integration already merging, pushing, releasing or deploying: left to finish. Half a
+    deploy is worse than a whole one. The pause holds from the next entry on;
+  * a wait left behind by a session that is gone (a shell of Claude's, reparented to pid 1, with
+    nothing under it but `sleep`): killed. Nobody can read its answer;
+  * anything a live session runs: listed, never killed. That session is the one to stop it.
+
+The pause is a file in the queue's directory, which `integrate.py` honours, so it survives the
+session that asked for it and no prompt restarts the queue until `resume`.
+"""
+
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import ship        # noqa: E402
+import lanes       # noqa: E402
+import integrate   # noqa: E402
+
+RECENT = 600        # how long a landed branch stays on the status line
+SETTLE = 60         # how long `stop` waits for a step it may not interrupt to end
+GRACE = 10          # between asking a gate to stop and making it: its own cleanup runs here
+KILLABLE = ("stamp", "gate")
+# A Bash tool command carries its shell snapshot on the command line (§ 25).
+SNAPSHOT_MARK = "shell-snapshots"
+
+
+# ── reading files: cheap enough for the status line ──────────────────────────
+
+def ago(seconds):
+    seconds = max(0, int(seconds))
+    if seconds < 60:
+        return "%ds" % seconds
+    if seconds < 3600:
+        return "%dm" % (seconds // 60)
+    if seconds < 86400:
+        return "%dh%02dm" % (seconds // 3600, seconds % 3600 // 60)
+    return "%dd" % (seconds // 86400)
+
+
+def step_now(e):
+    """(step, since) of a running entry. The queue writes a step when it ends, so the one in
+    progress is the first that has not ended well, and it began when the last one did."""
+    steps = e.get("steps") or {}
+    since = max([v.get("at") or 0 for v in steps.values()] + [e.get("resumed") or 0])
+    for s in integrate.STEPS:
+        if (steps.get(s) or {}).get("status") != "ok":
+            return s, since or e.get("resubmitted") or time.time()
+    return integrate.STEPS[-1], since
+
+
+def usual_gate(es):
+    """The median seconds of the last gates that ran here, or 0 when none did."""
+    took = []
+    for e in sorted(es, key=lambda e: e.get("done") or 0, reverse=True):
+        steps = e.get("steps") or {}
+        gate = steps.get("gate") or {}
+        before = max([(steps.get(s) or {}).get("at") or 0 for s in ("rebase", "stamp")])
+        if (e.get("status") == "done" and before and gate.get("at", 0) > before
+                and not (gate.get("detail") or "").startswith("skipped")):
+            took.append(gate["at"] - before)
+        if len(took) == 9:
+            break
+    return sorted(took)[len(took) // 2] if took else 0
+
+
+def queue_parts(project, now=None):
+    """What the queue is doing, as short phrases: the entry in progress, its step, for how long
+    and how long that usually takes; then who waits behind it."""
+    now = now or time.time()
+    d = integrate.qdir(project)
+    es = integrate.entries(d) if d else []
+    parts = []
+    for e in [e for e in es if e.get("status") == "running"][:1]:
+        step, since = step_now(e)
+        usual = usual_gate(es) if step == "gate" else 0
+        parts.append("integrating %s · %s %s%s" % (e.get("branch"), step, ago(now - since),
+                                                  " (usually %s)" % ago(usual) if usual else ""))
+    queued = [e.get("branch") or "?" for e in es if e.get("status") in ("queued", "fixing")]
+    if queued:
+        parts.append("waiting: " + ", ".join(queued[:3])
+                     + (" +%d" % (len(queued) - 3) if len(queued) > 3 else ""))
+    return parts
+
+
+def recent(project, now=None):
+    """What finished well in the last minutes, newest first: a success is said, not only a failure."""
+    now = now or time.time()
+    d = integrate.qdir(project)
+    done = [(e.get("done") or 0, "%s landed" % e.get("branch"))
+            for e in (integrate.entries(d) if d else []) if e.get("status") == "done"]
+    for r in ship.jobs(project):
+        if ship.state(r) == "ok" and r.get("cmd") and r.get("label") != "integrate":
+            done.append((r.get("ended") or 0, r.get("label") or "job"))
+    done = sorted((x for x in done if 0 <= now - x[0] < RECENT), reverse=True)
+    return ["%s %s ago" % (name, ago(now - at)) for at, name in done]
+
+
+# ── reading processes: only for the command ──────────────────────────────────
+
+def seconds(etime):
+    """`ps`'s [[dd-]hh:]mm:ss."""
+    days, _, rest = etime.rpartition("-")
+    total = 0
+    for part in rest.split(":"):
+        total = total * 60 + int(part)
+    return total + int(days or 0) * 86400
+
+
+def processes():
+    """{pid: (ppid, seconds alive, command)}"""
+    try:
+        out = subprocess.run(["ps", "-Ao", "pid=,ppid=,etime=,command="], capture_output=True, text=True,
+                             errors="replace", timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    table = {}
+    for line in out.splitlines():
+        parts = line.split(None, 3)
+        try:
+            table[int(parts[0])] = (int(parts[1]), seconds(parts[2]), parts[3] if len(parts) > 3 else "")
+        except (IndexError, ValueError):
+            continue
+    return table
+
+
+def below(table, pid):
+    """Every descendant of `pid`."""
+    out, level = [], [pid]
+    while level:
+        level = [p for p, (ppid, _, _) in table.items() if ppid in level and p not in out and p != pid]
+        out += level
+    return out
+
+
+def only_waits(table, pid):
+    """True when `pid`, a shell, has nothing under it but `sleep`: it computes nothing."""
+    under = below(table, pid)
+    return bool(under) and all(os.path.basename(table[p][2].split(" ", 1)[0]) == "sleep" for p in under)
+
+
+def said(command):
+    """What a Bash tool command runs, without the wrapping Claude Code puts around it."""
+    m = re.search(r"&& eval '(.*?)'(?: < /dev/null)?(?: && pwd|$)", command, re.S)
+    text = (m.group(1) if m else command).replace("'\\''", "'").replace("'\"'\"'", "'")
+    text = " ".join(text.replace("\\012", " ").split())   # ps writes a newline as \\012
+    return text if len(text) <= 90 else text[:89] + "…"
+
+
+def leftover_waits(table):
+    if os.environ.get("EFFICIENCY_ACTIVITY_LEFTOVERS") == "off":   # a selftest must not touch the developer's
+        return []
+    return [p for p, (ppid, _, cmd) in table.items()
+            if ppid == 1 and SNAPSHOT_MARK in cmd and only_waits(table, p)]
+
+
+def sessions():
+    d = os.environ.get("EFFICIENCY_SESSIONS_DIR") or os.path.expanduser("~/.claude/sessions")
+    try:
+        names = [n for n in os.listdir(d) if n.endswith(".json")]
+    except OSError:
+        return []
+    found = [ship.read(os.path.join(d, n)) for n in names]
+    return [s for s in found if isinstance(s, dict) and s.get("pid") and s.get("cwd")]
+
+
+def projects(table, here=None):
+    """The main checkouts of the adopting projects something is alive in: a session, a queue
+    runner, or the directory this was run from."""
+    places = [here] if here else []
+    places += [s["cwd"] for s in sessions() if s["pid"] in table]
+    for _, _, cmd in table.values():
+        m = re.search(r"\s(/.*)/\.efficiency/integrate\.py run$", cmd)
+        if m:
+            places.append(m.group(1))
+    out = []
+    for p in places:
+        if not os.path.isdir(p):
+            continue
+        root = os.path.realpath(lanes.main_checkout(p))
+        if root not in out and os.path.exists(os.path.join(root, ".efficiency", "policy.md")):
+            out.append(root)
+    return out
+
+
+# ── the commands ─────────────────────────────────────────────────────────────
+
+def cmd_show(cwd, args):
+    table = processes()
+    alive = [s for s in sessions() if s["pid"] in table]
+    quiet = True
+    for root in projects(table, cwd):
+        lines = []
+        d = integrate.qdir(root)
+        if d and integrate.braked(d):
+            lines.append("PAUSED by the developer: nothing integrates until `activity.py resume`")
+        lines += queue_parts(root)
+        for r in ship.jobs(root):
+            if ship.state(r) == "running" and r.get("label") != "integrate":
+                lines.append("%s · %s · %s" % (r.get("label"), ago(time.time() - r.get("started", 0)),
+                                               said(r.get("cmd") or "")))
+        for s in alive:
+            if os.path.realpath(lanes.main_checkout(s["cwd"])) != root:
+                continue
+            cmds = [p for p, (ppid, age, cmd) in table.items()
+                    if ppid == s["pid"] and SNAPSHOT_MARK in cmd and age >= 10]
+            for p in sorted(cmds):
+                lines.append("session %s · %s%s · %s" % (
+                    s.get("name") or str(s.get("sessionId"))[:8], ago(table[p][1]),
+                    " · only waiting" if only_waits(table, p) else "", said(table[p][2])))
+        done = recent(root)
+        if done:
+            lines.append("finished: " + ", ".join(done[:5]))
+        if lines:
+            quiet = False
+            print("%s\n  %s" % (os.path.basename(root), "\n  ".join(lines)))
+    left = leftover_waits(table)
+    for p in left:
+        quiet = False
+        print("left behind by a closed session (pid %d, %s) · %s" % (p, ago(table[p][1]), said(table[p][2])))
+    if quiet:
+        print("nothing is running in the background")
+    return 0
+
+
+def send(pid, sig):
+    try:
+        os.kill(pid, sig)
+        return True
+    except OSError:
+        return False
+
+
+def end_tree(pids):
+    """Ask, then make: a gate's own cleanup runs on the first signal."""
+    for p in pids:
+        send(p, signal.SIGTERM)
+    end = time.time() + GRACE
+    while time.time() < end:
+        table = processes()
+        pids = [p for p in pids if p in table and not table[p][2].startswith("(")]
+        if not pids:
+            return
+        time.sleep(0.2)
+    for p in pids:
+        send(p, signal.SIGKILL)
+
+
+def running(d):
+    return next((e for e in integrate.entries(d) if e.get("status") == "running"), None)
+
+
+def stop_queue(root):
+    """Pause the queue, and interrupt the integration in progress if that loses nothing.
+
+    The runner is frozen before its entry is read, so the step cannot change between the decision
+    and the kill; and it is killed before its gate, or it would take the dead gate for a red one
+    and open a session to fix it."""
+    d = integrate.qdir(root)
+    if not d:
+        return "not a git repository"
+    os.makedirs(d, exist_ok=True)
+    ship.write(os.path.join(d, "paused.json"), {"at": time.time()})
+    end = time.time() + SETTLE
+    while True:
+        holder = ship.read(os.path.join(d, "lock"))
+        if not holder or not ship.alive(holder):
+            return "paused; nothing was integrating"
+        e = running(d)
+        if holder.get("inplace") or (e is None and holder.get("entry")):
+            return "paused; `%s` is left to finish" % (holder.get("entry") or "a delivery")
+        pid = int(holder["pid"])
+        if e:
+            send(pid, signal.SIGSTOP)
+            e = running(d)
+            step = step_now(e)[0] if e else ""
+            if step in KILLABLE:
+                children = below(processes(), pid)
+                send(pid, signal.SIGKILL)
+                end_tree(children)
+                e.update(status="queued", detail="stopped by the developer during the %s" % step)
+                integrate.save(e)
+                now = ship.read(os.path.join(d, "lock")) or {}
+                if now.get("pid") == holder["pid"]:
+                    integrate.release(d)
+                return "paused; %s was in its %s: interrupted, back in the queue" % (e["branch"], step)
+            send(pid, signal.SIGCONT)
+            if step in ("merge", "push", "close"):
+                return "paused; %s is already at `%s`: left to finish" % (e["branch"], step)
+        if time.time() > end:
+            return "paused; the integration in progress could not be interrupted and is left to finish"
+        time.sleep(0.5)
+
+
+def chosen(cwd, args):
+    table = processes()
+    here = os.path.realpath(lanes.main_checkout(cwd))
+    if "--everywhere" in args:
+        return table, projects(table, here)
+    return table, [here]
+
+
+def cmd_stop(cwd, args):
+    table, roots = chosen(cwd, args)
+    for root in roots:
+        print("%s: %s" % (os.path.basename(root), stop_queue(root)))
+    for p in leftover_waits(table):
+        end_tree([p] + below(table, p))
+        print("stopped a wait left behind by a closed session (%s) · %s" % (ago(table[p][1]), said(table[p][2])))
+    print("Commands of live sessions are not touched: `activity.py` lists them.")
+    return 0
+
+
+def cmd_resume(cwd, args):
+    _, roots = chosen(cwd, args)
+    for root in roots:
+        d = integrate.qdir(root)
+        try:
+            os.remove(os.path.join(d or "", "paused.json"))
+        except OSError:
+            print("%s: was not paused" % os.path.basename(root))
+            continue
+        print("%s: resumed%s" % (os.path.basename(root), ", integrating" if integrate.kick(root) else ""))
+    return 0
+
+
+def main(argv):
+    if argv[1:2] == ["--selftest"]:
+        import selftest_activity
+        return selftest_activity.run()
+    commands = {"show": cmd_show, "stop": cmd_stop, "resume": cmd_resume}
+    name = argv[1] if len(argv) > 1 else "show"
+    if name not in commands:
+        print(__doc__.split("\n\n")[1], file=sys.stderr)
+        return 2
+    return commands[name](os.getcwd(), argv[2:])
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

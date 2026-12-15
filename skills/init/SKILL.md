@@ -489,7 +489,8 @@ session**, not for the one that found it.
 
 **`.gitignore`** — add `.efficiency/run.md`, `.efficiency/autopilot.json`,
 `.efficiency/tools.md`, `.efficiency/statusline.py`, `.efficiency/ship.py`,
-`.efficiency/lanes.py`, `.efficiency/integrate.py`, `.efficiency/midturn-cache.json`,
+`.efficiency/lanes.py`, `.efficiency/integrate.py`, `.efficiency/activity.py`,
+`.efficiency/midturn-cache.json`,
 `.efficiency/.worktree-setup` and `.claude/worktrees/` — where Claude Code puts every lane's
 worktree.
 The policy travels with the repo; the run state and the hook's own counters do
