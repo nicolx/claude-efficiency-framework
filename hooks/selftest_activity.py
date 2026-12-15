@@ -47,19 +47,41 @@ def alive(pid):
         return False
 
 
+def quiet(r):
+    """No shell of the developer's is a candidate, and no project of theirs is known."""
+    r.env["EFFICIENCY_ACTIVITY_LEFTOVERS"] = "off"
+    r.env["EFFICIENCY_ACTIVITY_DIR"] = os.path.join(r.root, "activity")
+
+
+def act(r, *args, cwd=None):
+    p = subprocess.run([sys.executable, ACTIVITY] + list(args), cwd=cwd or r.dir, env=r.env,
+                       capture_output=True, text=True, timeout=120)
+    return p.stdout + p.stderr
+
+
+def start(r, *args):
+    return subprocess.Popen([sys.executable, si.INTEGRATE] + list(args), cwd=r.dir, env=r.env,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                            start_new_session=True)
+
+
+def end(*procs):
+    for p in procs:
+        if p and p.poll() is None:
+            os.killpg(p.pid, signal.SIGKILL)
+
+
 class Repo(si.Repo):
     def __init__(self, **kw):
         super().__init__(**kw)
         # no session of the developer's is ever read, and no shell of theirs is ever a candidate
         self.env["EFFICIENCY_SESSIONS_DIR"] = os.path.join(self.root, "sessions")
         self.env["EFFICIENCY_NO_NOTIFY"] = "1"
-        self.env["EFFICIENCY_ACTIVITY_LEFTOVERS"] = "off"
+        quiet(self)
         os.makedirs(self.env["EFFICIENCY_SESSIONS_DIR"])
 
     def act(self, *args):
-        p = subprocess.run([sys.executable, ACTIVITY] + list(args), cwd=self.dir, env=self.env,
-                           capture_output=True, text=True, timeout=120)
-        return p.stdout + p.stderr
+        return act(self, *args)
 
     def line(self):
         env = dict(self.env, CLAUDE_PROJECT_DIR=self.dir, NO_COLOR="1", COLUMNS="200")
@@ -159,18 +181,30 @@ def case_stop_leaves_a_delivery_to_finish():
 
 def case_leftover_waits():
     """Decided on a made-up process table: the real one holds the developer's own shells."""
-    zsh = "/bin/zsh -c source /x/.claude/shell-snapshots/s.sh && eval '%s' < /dev/null && pwd"
+    zsh = lambda ms, what: ("/bin/zsh -c source /x/.claude/shell-snapshots/snapshot-zsh-%d-ab.sh && eval '%s' "
+                            "< /dev/null && pwd" % (ms, what))
+    old, new = 1700000000000, 1700000900000
     table = {
-        10: (1, 9000, zsh % "until [ -f x ]; do sleep 5; done"), 11: (10, 3, "sleep 5"),
-        20: (1, 9000, zsh % "npm start"), 21: (20, 9000, "node server.js"),
-        30: (99, 9000, zsh % "sleep 900"), 31: (30, 9000, "sleep 900"),
+        5: (1, 100, "claude"),
+        10: (1, 9000, zsh(old, "until [ -f x ]; do sleep 5; done")), 11: (10, 3, "sleep 5"),
+        15: (1, 9000, zsh(new, "( sleep 300; do-something ) &")), 16: (15, 3, "sleep 300"),
+        20: (1, 9000, zsh(old, "npm start")), 21: (20, 9000, "node server.js"),
+        30: (5, 9000, zsh(old, "sleep 900")), 31: (30, 9000, "sleep 900"),
         40: (1, 9000, "/bin/zsh -c my-own-script"), 41: (40, 1, "sleep 5"),
-        50: (1, 9000, zsh % "true"),
-        60: (1, 9000, zsh % "python3 x.py; sleep 3"), 61: (60, 9, "python3 x.py"), 62: (61, 1, "sleep 3"),
+        50: (1, 9000, zsh(old, "true")),
+        60: (1, 9000, zsh(old, "python3 x.py; sleep 3")), 61: (60, 9, "python3 x.py"), 62: (61, 1, "sleep 3"),
     }
-    check("only a wait whose session is gone is a leftover: not a server, not a live session's wait, "
-          "not a shell Claude did not start, not one with nothing under it, not one still computing",
-          activity.leftover_waits(table) == [10], activity.leftover_waits(table))
+    real = activity.sessions
+    try:
+        activity.sessions = lambda: [{"pid": 5, "cwd": "/", "startedAt": 1700000500000}]
+        found = activity.leftover_waits(table)
+        check("only a wait older than every live session is a leftover: not a live session's detached "
+              "wait, a server, a wait with a parent, a shell Claude did not start, one with nothing "
+              "under it, or one still computing", found == [10], found)
+        activity.sessions = lambda: [{"pid": 5, "cwd": "/"}]
+        check("…and when a session's age is unknown, nothing is", activity.leftover_waits(table) == [])
+    finally:
+        activity.sessions = real
     heredoc = "/bin/zsh -c source /x/.claude/shell-snapshots/s.sh && eval 'cat <<'\"'\"'E'\"'\"'\\012hi\\012E' && pwd -P"
     check("what a command runs is shown without its wrapping, a here-document's included",
           activity.said(table[20][2]) == "npm start" and activity.said(heredoc) == "cat <<'E' hi E",
@@ -201,7 +235,143 @@ def case_small_readers():
         r.done()
 
 
-CASES = [case_small_readers, case_leftover_waits, case_stop_during_the_gate,
+def case_second_stop_spares_the_rebase():
+    side = tempfile.mkdtemp(prefix="activity-selftest-")
+    r = Repo(gate=slow_gate(side))
+    hold, slow, pidfile = (os.path.join(side, n) for n in ("hold", "slow", "gate.pid"))
+    p = None
+    try:
+        open(hold, "w").close()
+        wt = r.lane("a", {"a.txt": "a\n"})
+        r.q("submit", "worktree-a", "--no-run")
+        p = r.runner()
+        until(lambda: os.path.exists(pidfile))
+        r.act("stop")
+        p.wait(timeout=20)
+        r.write("moved.txt", "m\n")
+        r.git("add", "-A")
+        r.git("commit", "-q", "-m", "main moved")
+        r.git("push", "-q", "origin", "main")
+        hook = os.path.join(r.dir, ".git", "hooks", "pre-rebase")
+        with open(hook, "w") as fh:
+            fh.write("#!/bin/sh\ntouch %s.seen\nwhile [ -f %s ]; do sleep 0.1; done\n" % (slow, slow))
+        os.chmod(hook, 0o755)
+        open(slow, "w").close()
+        r.act("resume")
+        until(lambda: os.path.exists(slow + ".seen"))
+        line = r.line()
+        check("a resumed integration shows the step it is in, not the one it had reached",
+              "· rebase " in line, line)
+        subprocess.Popen(["/bin/sh", "-c", "sleep 1.5; rm %s" % slow])
+        out = r.act("stop")
+        e = r.entry("worktree-a")
+        check("a stop during the rebase waits for it, and interrupts the gate after it",
+              "in its gate" in out and e.get("status") == "queued" and not e.get("fix_attempts"), out)
+        check("…so the branch is never left mid-rebase", "rebase in progress" not in r.git("status", cwd=wt))
+        os.remove(hold)
+        r.act("resume")
+        check("…and it lands on resume", until(lambda: r.entry("worktree-a").get("status") == "done", 60),
+              json.dumps(r.entry("worktree-a")))
+    finally:
+        end(p)
+        r.act("stop")
+        r.done()
+        shutil.rmtree(side, ignore_errors=True)
+
+
+def case_stop_spares_a_deploy_beside_a_dead_runners_entry():
+    side = tempfile.mkdtemp(prefix="activity-selftest-")
+    r = Repo()
+    p = None
+    try:
+        r.lane("a", {"a.txt": "a\n"})
+        r.q("submit", "worktree-a", "--no-run")
+        r.set_entry("worktree-a", status="running", doing={
+            "step": "gate", "at": time.time(), "pid": 999999, "host": activity.ship.socket.gethostname()})
+        check("an entry whose runner died is not shown as working", "interrupted" in r.line(), r.line())
+        p = start(r, "exclusive", "--label", "deploy", "--",
+                  "touch %s/started; sleep 3; touch %s/deployed" % (side, side))
+        until(lambda: os.path.exists(os.path.join(side, "started")))
+        out = r.act("stop")
+        p.wait(timeout=60)
+        check("stop never kills a deploy, whatever a dead runner's entry says",
+              "`deploy` is left to finish" in out and p.returncode == 0
+              and os.path.exists(os.path.join(side, "deployed")), out)
+    finally:
+        end(p)
+        r.done()
+        shutil.rmtree(side, ignore_errors=True)
+
+
+def case_everywhere_both_ways():
+    a, b = Repo(), Repo()
+    try:
+        a.env["EFFICIENCY_ACTIVITY_DIR"] = b.env["EFFICIENCY_ACTIVITY_DIR"] = os.path.join(a.root, "activity")
+        for r in (a, b):   # what session-start does, with no session left in either afterwards
+            subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, %r); import activity; "
+                            "activity.remember(%r)" % (HERE, r.dir)], env=r.env, timeout=30)
+        b.lane("x", {"x.txt": "x\n"})
+        b.q("submit", "worktree-x", "--no-run")
+        held = lambda r: os.path.exists(os.path.join(r.dir, ".git", "efficiency", "queue", "paused.json"))
+        a.act("stop", "--everywhere")
+        check("stop --everywhere reaches a project nobody is in", held(a) and held(b))
+        out = a.act("resume", "--everywhere")
+        check("…and resume --everywhere reaches it too, and its work lands", not held(b)
+              and until(lambda: b.entry("worktree-x").get("status") == "done", 60), out)
+        job = subprocess.Popen([sys.executable, os.path.join(HERE, "ship.py"), "--label", "deploy", "--", "sleep 5"],
+                               cwd=b.dir, env=b.env, stdout=subprocess.DEVNULL, start_new_session=True)
+        seen = until(lambda: "deploy ·" in a.act(), 5)
+        end(job)
+        check("a deploy in a project with no session is listed from another one", seen)
+    finally:
+        a.done()
+        b.done()
+
+
+def case_in_place_waits_for_the_resume():
+    t = si.InPlace(gate="true")
+    try:
+        r = t.r
+        quiet(r)
+        t.session("s1")
+        t.alone(True)
+        t.allow("s1", ["src/a.txt"])
+        t.edit("src/a.txt", "a\n")
+        act(r, "stop")
+        code, out = t.deliver("s1", "--auto")
+        check("an in-place delivery does not push past the brake, and it costs no attempt",
+              code == 1 and "developer stopped" in out and "src/a.txt" not in t.remote_files()
+              and not t.registry("s1").get("attempts"), out)
+        act(r, "resume")
+        check("…and resume delivers it, with no turn of its session needed",
+              until(lambda: "src/a.txt" in t.remote_files(), 30))
+        until(lambda: not os.path.exists(os.path.join(r.dir, ".git", "efficiency", "queue", "lock")), 10)
+    finally:
+        t.done()
+
+
+def case_exclude_keeps_the_last_rule():
+    r = Repo()
+    try:
+        path = os.path.join(r.dir, ".git", "info", "exclude")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as fh:
+            fh.write("secrets.env")   # no final newline
+        for _ in range(2):
+            subprocess.run([sys.executable, os.path.join(HERE, "session-start.py")], cwd=r.dir,
+                           env=dict(r.env, CLAUDE_PROJECT_DIR=r.dir, CLAUDE_PLUGIN_ROOT=os.path.dirname(HERE)),
+                           input=json.dumps({"cwd": r.dir, "session_id": "s", "source": "startup"}),
+                           capture_output=True, text=True, timeout=60)
+        text = open(path).read()
+        check("the exclude rule is added once, and never joined to the developer's last one",
+              text == "secrets.env\n**/.efficiency/activity.py\n", repr(text))
+    finally:
+        r.done()
+
+
+CASES = [case_exclude_keeps_the_last_rule, case_in_place_waits_for_the_resume, case_everywhere_both_ways,
+         case_stop_spares_a_deploy_beside_a_dead_runners_entry, case_second_stop_spares_the_rebase,
+         case_small_readers, case_leftover_waits, case_stop_during_the_gate,
          case_stop_leaves_a_delivery_to_finish]
 
 

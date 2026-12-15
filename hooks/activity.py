@@ -16,8 +16,8 @@ command above and for the status line (`queue_parts`, `recent`), which reads fil
     back to the queue, and the branch is as it was;
   * an integration already merging, pushing, releasing or deploying: left to finish. Half a
     deploy is worse than a whole one. The pause holds from the next entry on;
-  * a wait left behind by a session that is gone (a shell of Claude's, reparented to pid 1, with
-    nothing under it but `sleep`): killed. Nobody can read its answer;
+  * a wait left behind by a session that is gone (a shell of Claude's, older than every session
+    alive, with nothing under it but `sleep`): killed. Nobody can read its answer;
   * anything a live session runs: listed, never killed. That session is the one to stop it.
 
 The pause is a file in the queue's directory, which `integrate.py` honours, so it survives the
@@ -30,6 +30,7 @@ import re
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -60,14 +61,14 @@ def ago(seconds):
 
 
 def step_now(e):
-    """(step, since) of a running entry. The queue writes a step when it ends, so the one in
-    progress is the first that has not ended well, and it began when the last one did."""
-    steps = e.get("steps") or {}
-    since = max([v.get("at") or 0 for v in steps.values()] + [e.get("resumed") or 0])
-    for s in integrate.STEPS:
-        if (steps.get(s) or {}).get("status") != "ok":
-            return s, since or e.get("resubmitted") or time.time()
-    return integrate.STEPS[-1], since
+    """(step, since, pid) of a running entry, as its own process wrote it down. A dead process
+    leaves the entry `interrupted`; a runner older than this file leaves no note at all."""
+    note = e.get("doing")
+    if not note:
+        return "working", e.get("resubmitted") or e.get("submitted") or time.time(), 0
+    if not ship.alive(note):
+        return "interrupted", note.get("at") or 0, 0
+    return note.get("step"), note.get("at") or 0, note.get("pid")
 
 
 def usual_gate(es):
@@ -93,7 +94,7 @@ def queue_parts(project, now=None):
     es = integrate.entries(d) if d else []
     parts = []
     for e in [e for e in es if e.get("status") == "running"][:1]:
-        step, since = step_now(e)
+        step, since, _ = step_now(e)
         usual = usual_gate(es) if step == "gate" else 0
         parts.append("integrating %s · %s %s%s" % (e.get("branch"), step, ago(now - since),
                                                   " (usually %s)" % ago(usual) if usual else ""))
@@ -169,10 +170,22 @@ def said(command):
 
 
 def leftover_waits(table):
+    """The waits no live session can be behind.
+
+    Parent pid 1 is not proof: a live session's `( sleep 300; x ) &` is reparented too. The shell
+    snapshot on the command line carries the millisecond it was made in, by its own session; one
+    older than every session alive now belongs to none of them. Unsure is not a leftover."""
     if os.environ.get("EFFICIENCY_ACTIVITY_LEFTOVERS") == "off":   # a selftest must not touch the developer's
         return []
-    return [p for p, (ppid, _, cmd) in table.items()
-            if ppid == 1 and SNAPSHOT_MARK in cmd and only_waits(table, p)]
+    started = [s.get("startedAt") for s in sessions() if s["pid"] in table]
+    if not all(isinstance(t, (int, float)) for t in started):
+        return []
+    found = []
+    for p, (ppid, _, cmd) in table.items():
+        m = re.search(SNAPSHOT_MARK + r"/snapshot-\w+-(\d{13})-", cmd)
+        if ppid == 1 and m and only_waits(table, p) and all(int(m.group(1)) < t for t in started):
+            found.append(p)
+    return found
 
 
 def sessions():
@@ -185,15 +198,33 @@ def sessions():
     return [s for s in found if isinstance(s, dict) and s.get("pid") and s.get("cwd")]
 
 
+def registry():
+    """Where this machine's adopting projects are remembered: work outlives its session, so a
+    project with a deploy running and nobody in it must still be found, and so must one that was
+    stopped and is to be resumed."""
+    d = os.environ.get("EFFICIENCY_ACTIVITY_DIR") or os.path.join(
+        os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude"),
+        "efficiency-activity")
+    return os.path.join(d, "projects.json")
+
+
+def known():
+    return [p for p in (ship.read(registry()) or {}).get("projects") or [] if os.path.isdir(p)]
+
+
+def remember(project):
+    """Called at every session start. A throwaway directory (a test, an eval) is not a project."""
+    root = os.path.realpath(lanes.main_checkout(project))
+    throwaway = os.path.realpath(tempfile.gettempdir())
+    if root in known() or (root.startswith(throwaway + os.sep) and not os.environ.get("EFFICIENCY_ACTIVITY_DIR")):
+        return
+    os.makedirs(os.path.dirname(registry()), exist_ok=True)
+    ship.write(registry(), {"projects": known() + [root]})
+
+
 def projects(table, here=None):
-    """The main checkouts of the adopting projects something is alive in: a session, a queue
-    runner, or the directory this was run from."""
-    places = [here] if here else []
-    places += [s["cwd"] for s in sessions() if s["pid"] in table]
-    for _, _, cmd in table.values():
-        m = re.search(r"\s(/.*)/\.efficiency/integrate\.py run$", cmd)
-        if m:
-            places.append(m.group(1))
+    """The main checkouts of every adopting project this machine knows."""
+    places = ([here] if here else []) + known() + [s["cwd"] for s in sessions() if s["pid"] in table]
     out = []
     for p in places:
         if not os.path.isdir(p):
@@ -244,6 +275,10 @@ def cmd_show(cwd, args):
     return 0
 
 
+def alive(pid):
+    return send(pid, 0)
+
+
 def send(pid, sig):
     try:
         os.kill(pid, sig)
@@ -267,42 +302,44 @@ def end_tree(pids):
         send(p, signal.SIGKILL)
 
 
-def running(d):
-    return next((e for e in integrate.entries(d) if e.get("status") == "running"), None)
+def entry_of(d, pid):
+    """The entry the runner `pid` is taking through its steps: never one a dead runner left."""
+    return next((e for e in integrate.entries(d) if e.get("status") == "running"
+                 and e.get("kind") != "inplace" and step_now(e)[2] == pid), None)
 
 
 def stop_queue(root):
     """Pause the queue, and interrupt the integration in progress if that loses nothing.
 
-    The runner is frozen before its entry is read, so the step cannot change between the decision
-    and the kill; and it is killed before its gate, or it would take the dead gate for a red one
-    and open a session to fix it."""
+    The lock says who is working: a runner takes it with no name, and whoever gives one (a release,
+    a deploy, an in-place delivery) is left to finish. The runner is frozen before its step is read,
+    so the step cannot change between the decision and the kill; and it is killed before its gate,
+    or it would take the dead gate for a red one and open a session to fix it."""
     d = integrate.qdir(root)
     if not d:
         return "not a git repository"
     os.makedirs(d, exist_ok=True)
     ship.write(os.path.join(d, "paused.json"), {"at": time.time()})
-    end = time.time() + SETTLE
+    lock, end = os.path.join(d, "lock"), time.time() + SETTLE
     while True:
-        holder = ship.read(os.path.join(d, "lock"))
+        holder = ship.read(lock)
         if not holder or not ship.alive(holder):
             return "paused; nothing was integrating"
-        e = running(d)
-        if holder.get("inplace") or (e is None and holder.get("entry")):
+        if holder.get("inplace") or holder.get("entry"):
             return "paused; `%s` is left to finish" % (holder.get("entry") or "a delivery")
         pid = int(holder["pid"])
-        if e:
+        if entry_of(d, pid):
             send(pid, signal.SIGSTOP)
-            e = running(d)
+            e = entry_of(d, pid) if (ship.read(lock) or {}).get("pid") == pid else None
             step = step_now(e)[0] if e else ""
             if step in KILLABLE:
                 children = below(processes(), pid)
                 send(pid, signal.SIGKILL)
                 end_tree(children)
+                e.pop("doing", None)
                 e.update(status="queued", detail="stopped by the developer during the %s" % step)
                 integrate.save(e)
-                now = ship.read(os.path.join(d, "lock")) or {}
-                if now.get("pid") == holder["pid"]:
+                if (ship.read(lock) or {}).get("pid") == pid:
                     integrate.release(d)
                 return "paused; %s was in its %s: interrupted, back in the queue" % (e["branch"], step)
             send(pid, signal.SIGCONT)
@@ -310,7 +347,7 @@ def stop_queue(root):
                 return "paused; %s is already at `%s`: left to finish" % (e["branch"], step)
         if time.time() > end:
             return "paused; the integration in progress could not be interrupted and is left to finish"
-        time.sleep(0.5)
+        time.sleep(0.2)
 
 
 def chosen(cwd, args):
@@ -325,6 +362,7 @@ def cmd_stop(cwd, args):
     table, roots = chosen(cwd, args)
     for root in roots:
         print("%s: %s" % (os.path.basename(root), stop_queue(root)))
+    table = processes()   # read again: stopping the queues took time, and a wait may have ended
     for p in leftover_waits(table):
         end_tree([p] + below(table, p))
         print("stopped a wait left behind by a closed session (%s) · %s" % (ago(table[p][1]), said(table[p][2])))
@@ -342,6 +380,15 @@ def cmd_resume(cwd, args):
             print("%s: was not paused" % os.path.basename(root))
             continue
         print("%s: resumed%s" % (os.path.basename(root), ", integrating" if integrate.kick(root) else ""))
+        held = os.path.join(d, "paused-inplace.json")
+        waiting = (ship.read(held) or {}).get("sessions") or []
+        if os.path.exists(held):
+            os.remove(held)
+        # A session in the middle of a turn delivers at its end: its files are half-written now.
+        busy = [s.get("sessionId") for s in sessions() if s.get("status") == "busy" and alive(s["pid"])]
+        for sid in [x for x in waiting if x not in busy]:
+            ship.detach([sys.executable, os.path.join(HERE, "integrate.py"), "deliver-inplace", "--session",
+                         sid, "--auto"], cwd=root, env=dict(os.environ, CLAUDE_CODE_SESSION_ID=sid))
     return 0
 
 

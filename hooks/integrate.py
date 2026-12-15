@@ -159,6 +159,14 @@ def braked(d):
     return ship.read(os.path.join(d, "paused.json"))
 
 
+def postpone(d, session):
+    """Remember an in-place delivery the brake held back: activity.py starts it on resume."""
+    path = os.path.join(d, "paused-inplace.json")
+    waiting = (ship.read(path) or {}).get("sessions") or []
+    if session and session not in waiting:
+        ship.write(path, {"sessions": waiting + [session]})
+
+
 # ── the lock ─────────────────────────────────────────────────────────────────
 
 def acquire(d, entry="", inplace=False):
@@ -610,7 +618,7 @@ def wait_for(project, d, branch):
             stalled = ("the queue is frozen after %s at step %s: %s"
                        % (f.get("branch"), f.get("step"), (f.get("detail") or "")[:300]))
             break
-        if braked(d) and not held_by_other(project):
+        if braked(d) and status != "running":
             stalled = ("the developer stopped background work here. The branch keeps its place in the "
                        "queue and integrates when they resume it: do not submit it again, do not resume "
                        "it yourself, and report it as not landed yet")
@@ -706,7 +714,7 @@ def cmd_run(cwd, args):
             if e.get("status") == "running":
                 e["resumed"] = time.time()   # its runner died mid-way: resume, do not restart
             e["status"] = "running"
-            save(e)
+            doing(e, "check")
             paused = integrate(project, d, e)
             if paused:
                 return 0
@@ -1116,6 +1124,15 @@ def mark(e, step, status, detail=""):
     save(e)
 
 
+def doing(e, step):
+    """Write down the step that starts now, and whose process it is.
+
+    `steps` holds how each one ended, and a resumed entry carries the ends of its earlier attempt,
+    so it cannot say what is in progress. Who stops an integration decides on this and nothing else."""
+    e["doing"] = {"step": step, "at": time.time(), "pid": os.getpid(), "host": socket.gethostname()}
+    save(e)
+
+
 def integrate(project, d, e):
     """Take one entry through its steps. True when the queue must pause."""
     base, branch, wt = e["base"], e["branch"], e.get("worktree")
@@ -1136,6 +1153,7 @@ def integrate(project, d, e):
 
     remote = setting(project, "queue_remote", "origin")
     has_remote = git("remote", "get-url", remote, cwd=project)[0] == 0
+    doing(e, "fetch")
     if has_remote:
         code, out = git("fetch", "-q", remote, base, cwd=project, timeout=300)
         if code != 0:
@@ -1167,6 +1185,7 @@ def integrate(project, d, e):
         done.add("merge")
 
     if "merge" not in done:
+        doing(e, "rebase")
         if not wt or not os.path.isdir(wt):
             return premerge(project, d, e, "rebase", "the branch's worktree %s is gone" % wt)
         if lanes.uncommitted(wt):
@@ -1213,6 +1232,7 @@ def integrate(project, d, e):
                 if code != 0:
                     return premerge(project, d, e, "stamp", "could not make the stamp checkout: %s.%s" % (out[-800:], QUEUE_FAULT),
                                     again=False)
+                doing(e, "stamp")
                 failure, sha = run_stamp(project, e, tmp)
                 if failure:
                     return premerge(project, d, e, "stamp", failure, again=False)
@@ -1223,6 +1243,7 @@ def integrate(project, d, e):
                 if waived:
                     gate = ""
                 if gate:
+                    doing(e, "gate")
                     code, log = run_gate(d, e, gate, tmp)
                     if code != 0:
                         if sha != tip:
@@ -1250,6 +1271,7 @@ def integrate(project, d, e):
                 mark(e, "gate", "ok", waived)
                 if gate:
                     record_gate_proof(d, e, tmp, gate, tree=git("rev-parse", sha + "^{tree}", cwd=project)[1])
+                doing(e, "merge")
                 code, out = git("merge", "--ff-only", "-q", sha, cwd=project)
                 if code != 0:
                     return premerge(project, d, e, "merge", "%s (stamped) does not fast-forward onto %s: %s"
@@ -1275,6 +1297,7 @@ def integrate(project, d, e):
             if waived:
                 gate = ""
             if gate:
+                doing(e, "gate")
                 code, log = run_gate(d, e, gate, wt)
                 # The autopilot's rule, one rule in one place: green is exit 0.
                 if code != 0:
@@ -1285,6 +1308,7 @@ def integrate(project, d, e):
             # The proof names the gated tree, not whatever the worktree holds by now.
             record_gate_proof(d, e, wt, gate, tree=git("rev-parse", tip + "^{tree}", cwd=project)[1])
 
+            doing(e, "merge")
             code, out = git("merge", "--ff-only", "-q", tip, cwd=project)
             if code != 0:
                 return premerge(project, d, e, "merge", "%s does not fast-forward onto %s: %s" % (branch, base, out))
@@ -1295,6 +1319,7 @@ def integrate(project, d, e):
                  if moved else "")
 
     if "push" not in done:
+        doing(e, "push")
         pushed, failure = push_step(project, e, remote, base, has_remote)
         if failure:
             return freeze(d, e, "push", failure if pushed else
@@ -1305,6 +1330,7 @@ def integrate(project, d, e):
     if e.get("lane") and (lanes.lane(project, e["lane"]) or {}).get("status") == "closed":
         mark(e, "close", "ok")
     elif e.get("lane"):
+        doing(e, "close")
         mark(e, "close", "running")   # a death inside `lanes.py close` then reads as close, not fetch
         code = subprocess.run([sys.executable, os.path.join(HERE, "lanes.py"), "close", e["lane"]],
                               cwd=project, capture_output=True, text=True).returncode
@@ -1642,6 +1668,7 @@ def cmd_gate_proof(cwd, args):
 def premerge(project, d, e, step, detail, again=True):
     """Only this lane is affected: record, start its fix, move on. `again=False` when the detail
     itself says not to submit again (a stamp failure, a red gate the stamp caused)."""
+    doing(e, "repair")   # first: a step that failed is no longer one to interrupt
     mark(e, step, "failed", detail)
     # The tip the entry is judged by if its branch and worktree are both removed (settle_vanished);
     # every way a branch entry becomes waiting or fixing passes here.
@@ -1864,7 +1891,14 @@ def deliver_in_place(project, session, auto=False, message=""):
     end = time.time() + wait
     os.environ["CLAUDE_CODE_SESSION_ID"] = session
     while True:
-        ok, _ = acquire(d, entry="inplace-" + session[:8], inplace=True)
+        ok = not braked(d) and acquire(d, entry="inplace-" + session[:8], inplace=True)[0]
+        if braked(d):   # looked at again with the lock in hand: the brake may have come meanwhile
+            if ok:
+                release(d)
+            postpone(d, session)
+            print("not delivered: the developer stopped background work here. The changes stay in the "
+                  "checkout and are delivered when they resume it; do not resume it yourself")
+            return 1
         if ok:
             break
         if time.time() > end:
@@ -1909,7 +1943,7 @@ def _deliver_in_place(project, d, session, reg_path, auto, message):
             return inplace_fail(project, reg_path, e, "%s is %s-tier now: deliver it on a branch" % (f, tier),
                                 True)
     e.update(status="running", detail="", files=files)
-    save(e)
+    doing(e, "prepare")
 
     if has_remote:
         code, out = git("fetch", "-q", remote, base, cwd=project, timeout=300)
@@ -1956,6 +1990,7 @@ def _deliver_in_place(project, d, session, reg_path, auto, message):
             setup = setting(project, "worktree_setup", "")
             if setup:
                 subprocess.run(setup, shell=True, cwd=tmp, capture_output=True, timeout=GATE_TIMEOUT)
+            doing(e, "gate")
             code, log = run_gate(d, e, gate, tmp)
             if code != 0:
                 return inplace_fail(project, reg_path, e, "the gate `%s` exited %s. Log: %s\n%s"
@@ -1970,7 +2005,7 @@ def _deliver_in_place(project, d, session, reg_path, auto, message):
         record_gate_proof(d, e, project, gate, tree=tree)
 
     e.update(step="advancing", c=c, old=old)
-    save(e)
+    doing(e, "merge")
     code, out = git("update-ref", "refs/heads/" + base, c, old, cwd=project)
     if code != 0:
         return inplace_fail(project, reg_path, e, "%s moved while this was being gated: %s" % (base, out),
@@ -2037,6 +2072,7 @@ def hook_stop(payload):
         return
     main = lanes.main_checkout(cwd)
     if braked(qdir(main) or ""):
+        postpone(qdir(main), sid)
         return
     run = lanes.run_summary(main)
     if run and run.get("status") == "ACTIVE" and any(not t.get("done") for t in run.get("tasks", [])):

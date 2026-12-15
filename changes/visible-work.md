@@ -15,5 +15,9 @@ marked), and what finished in the last ten minutes.
 - The status line names the integration's step, how long it has been running, how long the gate
   usually takes and which branches wait; background jobs carry their age; and what landed or
   shipped stays visible for ten minutes instead of finishing in silence.
+- The queue now records the step in progress and whose process it is, so a resumed integration shows
+  the step it is in, and one whose runner died reads as interrupted instead of working.
+- Projects are remembered per machine at session start, so work in a project nobody has open is
+  listed, stopped and resumed like any other.
 - The tool is added to `.git/info/exclude` at session start, so no adopted project has to edit its
   `.gitignore`.
