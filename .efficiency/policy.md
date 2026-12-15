@@ -8,8 +8,12 @@ queue:
   # This gate exits 2 for "passed what could run" (skips it cannot run here,
   # such as the release tag in flight); integration accepts that, not a failure.
   queue_gate: "bash scripts/qa.sh; test $? -eq 0 -o $? -eq 2"
+  # The release is written here, under the lock, never on a branch: pending
+  # measurement sections get their numbers, release fragments (changes/*.md)
+  # become the version and the CHANGELOG section (CLAUDE.md rule 6).
+  queue_stamp: "python3 scripts/lib/new-sections.py apply && python3 scripts/lib/fragments.py apply"
 
-# What "delivered" means here. Integrating a branch that bumps VERSION releases
+# What "delivered" means here. An integration whose stamp bumps VERSION releases
 # it — tag, push, verify on origin (CLAUDE.md rule 6) — and then brings the
 # plugin installed on this machine up to it. Any other integration is a no-op
 # for both steps.
@@ -82,7 +86,10 @@ twice.
 - **Nothing a model can edit may extend a run.** Counters belong to the hook.
 - **Shipped documents are in English**, whatever language the conversation uses.
 - **Python only, standard library only.** No package to install.
-- **Version and changelog move in the same commit** as any change under
-  `hooks/`, `skills/`, `agents/`, `templates/`, or to `AUTONOMY-CHARTER.md`.
+- **A shipped change carries a release fragment, never a version.** A branch
+  that changes a path `scripts/lib/distribution.py` ships adds `changes/<name>.md` (`bump:` line, then `###`
+  entries) and never edits `VERSION`, the two manifests or a `## [` heading of
+  `CHANGELOG.md`; a new measurement is written as `changes/sections/NEW-<slug>.md`.
+  The queue's stamp numbers both. Repo-internal work may add a `bump: none` fragment.
 - **Prefer extending an existing file over adding a parallel one**, and match the
   comment density and idiom already in it.

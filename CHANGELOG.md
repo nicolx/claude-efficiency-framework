@@ -15,6 +15,18 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+### Changed — the queue cuts this repository's releases (G-RELEASE-AT-QUEUE-B2)
+
+- `.efficiency/policy.md` declares `queue.queue_stamp`: under the integration lock the queue numbers
+  pending measurement sections and folds release fragments (`changes/*.md`) into `VERSION`, both
+  manifests and a dated `CHANGELOG.md` section. A branch no longer edits those files, so parallel
+  sessions stop colliding on them. Measured on a scratch clone: a `minor` and a `patch` branch, made
+  in parallel and integrated in turn, rebased cleanly and became 0.49.0 and 0.49.1.
+- `scripts/qa.sh` runs `fragments.py check` and `new-sections.py check`: a branch that changes a
+  shipped path without a fragment, or edits a file the stamp owns, is red.
+- CLAUDE.md rule 6, the policy's declared default and the upgrade brief in
+  `scripts/lib/upgrade-watch.py` now say "write a fragment", not "bump the version".
+
 ## [0.48.1] — 2026-12-14
 
 ### Fixed

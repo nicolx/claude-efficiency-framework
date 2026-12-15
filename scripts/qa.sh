@@ -295,6 +295,22 @@ if command -v python3 >/dev/null 2>&1; then
         bad "new-sections selftest"
         printf '%s\n' "$out" | tail -20 | sed 's/^/        /'
     fi
+    # The live checks. The queue stamps the release (policy `queue.queue_stamp`),
+    # so a branch must carry a fragment for a shipped change and must not write
+    # the files the stamp owns; a pending `§ NEW-*` reference must resolve.
+    out=$(python3 scripts/lib/fragments.py check 2>&1); code=$?
+    case $code in
+        0) ok "this branch is the shape the stamp expects" ;;
+        3) skip "fragments check" "$(printf '%s' "$out" | tail -1)" ;;
+        *) bad "this branch is not the shape the queue's stamp expects"
+           printf '%s\n' "$out" | sed 's/^/        /' ;;
+    esac
+    if out=$(python3 scripts/lib/new-sections.py check 2>&1); then
+        ok "$(printf '%s' "$out" | tail -1)"
+    else
+        bad "pending measurement sections do not resolve"
+        printf '%s\n' "$out" | sed 's/^/        /'
+    fi
 else
     skip "release fragments" "python3 not found"
 fi

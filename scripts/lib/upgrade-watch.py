@@ -54,8 +54,8 @@ BRIEF = (
     "of what held. A section it reports CHANGED is the platform contradicting the document, and "
     "settling which of the two is wrong is the work: fix the section or the probe's `expect` line, "
     "record the date and method (CLAUDE.md rule 1), and file with /efficiency:backlog what you cannot "
-    "settle. Change nothing a consumer receives, so no VERSION bump; add a line under [Unreleased] in "
-    "CHANGELOG.md. Gate with `bash scripts/qa.sh`, commit, and deliver with "
+    "settle. Change nothing a consumer receives: describe the work in a release fragment "
+    "changes/<name>.md whose first line is `bump: none` (CLAUDE.md rule 6), never in CHANGELOG.md. Gate with `bash scripts/qa.sh`, commit, and deliver with "
     "`python3 .efficiency/lanes.py integrate --wait`."
 )
 
