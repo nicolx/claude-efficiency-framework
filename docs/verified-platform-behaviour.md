@@ -2306,7 +2306,7 @@ documentation does not say:
 detached, the hook adds a Python start and one `stat` to a turn with no registry, and never runs the
 gate itself.
 
-Verified: 2026-12-14 · Claude Code 2.1.346 · `scripts/probes/inplace-stop.sh`
+Verified: 2026-12-15 · Claude Code 2.1.347 · `scripts/probes/inplace-stop.sh`
 
 ## Re-running these measurements
 
