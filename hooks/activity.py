@@ -98,10 +98,11 @@ def queue_parts(project, now=None):
         usual = usual_gate(es) if step == "gate" else 0
         parts.append("integrating %s · %s %s%s" % (e.get("branch"), step, ago(now - since),
                                                   " (usually %s)" % ago(usual) if usual else ""))
-    queued = [e.get("branch") or "?" for e in es if e.get("status") in ("queued", "fixing")]
-    if queued:
-        parts.append("waiting: " + ", ".join(queued[:3])
-                     + (" +%d" % (len(queued) - 3) if len(queued) > 3 else ""))
+    for what, status in (("waiting", "queued"), ("a session is repairing", "fixing")):
+        names = [e.get("branch") or "?" for e in es if e.get("status") == status]
+        if names:
+            parts.append("%s: %s%s" % (what, ", ".join(names[:3]),
+                                       " +%d" % (len(names) - 3) if len(names) > 3 else ""))
     return parts
 
 

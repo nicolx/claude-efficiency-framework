@@ -3089,7 +3089,7 @@ def case_in_place_review_findings():
 
 def _sline(r):
     """The status line as a session sees it, from the project's own copy of the scripts."""
-    for name in ("statusline.py", "integrate.py", "lanes.py", "ship.py"):
+    for name in ("statusline.py", "integrate.py", "lanes.py", "ship.py", "activity.py"):
         shutil.copy(os.path.join(HERE, name), os.path.join(r.dir, ".efficiency", name))
     env = dict(r.env, CLAUDE_PROJECT_DIR=r.dir, NO_COLOR="1", COLUMNS="200")
     return subprocess.run([sys.executable, os.path.join(r.dir, ".efficiency", "statusline.py")],
@@ -3341,8 +3341,8 @@ def case_vanished_leaves_other_entries_alone():
     try:
         wt = _stopped(r, "l", lane_record={})
         e = r.entry("worktree-l")
-        check("control: a lane's conflict is being fixed, and counts as queued",
-              e.get("status") == "fixing" and "1 queued" in _sline(r), entry_detail(e))
+        check("control: a lane's conflict is being fixed, and the status line says so",
+              e.get("status") == "fixing" and "a session is repairing: worktree-l" in _sline(r), entry_detail(e))
         qd = os.path.join(r.dir, ".git", "efficiency", "queue")
         ghosts = (("ip", {"status": "waiting", "kind": "inplace"}), ("fr", {"status": "frozen"}),
                   ("qu", {"status": "queued"}), ("ru", {"status": "running"}))
@@ -3355,7 +3355,7 @@ def case_vanished_leaves_other_entries_alone():
         check("in-place, frozen, queued and running entries with nothing left are untouched",
               all(r.entry("ghost-" + n).get("status") == extra["status"] for n, extra in ghosts),
               str({n: r.entry("ghost-" + n).get("status") for n, _ in ghosts}))
-        check("a lane's fixing entry with both gone becomes vanished and leaves the queued count",
+        check("a lane's fixing entry with both gone becomes vanished and leaves the status line",
               r.entry("worktree-l").get("status") == "vanished" and "worktree-l" not in _sline(r), _sline(r))
         # The name is used again by a worktree whose work landed: the old entry does not keep it.
         os.remove(os.path.join(r.dir, ".git", "efficiency", "lanes", "l.json"))
