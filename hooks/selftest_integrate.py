@@ -3181,6 +3181,46 @@ def case_vanished_entry_that_did_not_land_is_said_once():
         r.done()
 
 
+def _prune_patched(r, patch):
+    """`prune` in a process of its own, with `patch` run on the module first: what git answers, or
+    what happens in the middle of the sweep."""
+    code = ("import json, os, subprocess, sys, time; sys.path.insert(0, %r); import integrate, ship\n"
+            "project, d = sys.argv[1], sys.argv[2]\n%s\nintegrate.prune(project, d)\n" % (HERE, patch))
+    qd = os.path.join(r.dir, ".git", "efficiency", "queue")
+    p = subprocess.run([sys.executable, "-c", code, r.dir, qd], env=r.env, capture_output=True, text=True)
+    check("(the patched sweep ran)", p.returncode == 0, p.stderr[-800:])
+
+
+def case_vanished_waits_for_git_to_answer():
+    """A git that fails says neither "landed" nor "lost", and `vanished` is never looked at again."""
+    r = Repo()
+    try:
+        wt = _stopped(r, "s")
+        r.git("reset", "-q", "--hard", "HEAD~1")
+        r.git("cherry-pick", "worktree-s")
+        _remove_both(r, wt, "s")
+        for verb in ("cherry", "rev-list"):
+            _prune_patched(r, "real = integrate.git\n"
+                              "integrate.git = lambda *a, **k: (1, 'timed out') if a[0] == %r else real(*a, **k)" % verb)
+            check("an entry is left as it is when `git %s` does not answer" % verb,
+                  r.entry("worktree-s").get("status") == "waiting", entry_detail(r.entry("worktree-s")))
+        prune_when_free(r)
+        check("…and the next sweep, with git answering, finds it landed",
+              r.entry("worktree-s").get("status") == "done", entry_detail(r.entry("worktree-s")))
+        # A commit git has collected is an answer: the entry settles, and offers no command that would fail.
+        qd = os.path.join(r.dir, ".git", "efficiency", "queue")
+        with open(os.path.join(qd, "entry-ghost.json"), "w") as fh:
+            json.dump({"branch": "ghost", "worktree": None, "base": "main", "submitted": 1, "status": "waiting",
+                       "branch_tip": "1" * 40, "detail": "x"}, fh)
+        prune_when_free(r)
+        text = "\n".join(_attention(r))
+        check("an entry whose commit was collected is vanished, and says so without a restore command",
+              r.entry("ghost").get("status") == "vanished" and "no longer in the repository" in text
+              and "git branch ghost" not in text, text)
+    finally:
+        r.done()
+
+
 def case_vanished_entry_ignores_an_earlier_landing():
     """The observed case: an earlier landing's `tip` is in the base, and must not prove that the work
     since then landed."""
@@ -3257,6 +3297,17 @@ def case_branch_tip_is_recorded_and_refreshed():
         check("a commit made while it was queued is the one recorded on failure",
               e.get("status") == "waiting" and e.get("branch_tip") == r.git("rev-parse", "worktree-h")
               != submitted, entry_detail(e))
+        # A worktree outside the project, already removed: its path no longer leads to the repository.
+        wt = os.path.join(r.root, "outside")
+        r.git("worktree", "add", "-q", wt, "-b", "outside")
+        r.git("commit", "-q", "--allow-empty", "-m", "c1", cwd=wt)
+        r.q("submit", "outside", "--no-run")
+        r.git("commit", "-q", "--allow-empty", "-m", "c2", cwd=wt)
+        r.git("worktree", "remove", "-f", wt)
+        r.q("run")
+        e = r.entry("outside")
+        check("…also when its worktree was outside the project and is gone",
+              e.get("status") == "waiting" and e.get("branch_tip") == r.git("rev-parse", "outside"), entry_detail(e))
     finally:
         r.done()
 
@@ -3293,16 +3344,24 @@ def case_vanished_leaves_other_entries_alone():
         check("control: a lane's conflict is being fixed, and counts as queued",
               e.get("status") == "fixing" and "1 queued" in _sline(r), entry_detail(e))
         qd = os.path.join(r.dir, ".git", "efficiency", "queue")
-        for n, extra in (("ip", {"status": "waiting", "kind": "inplace"}), ("fr", {"status": "frozen"})):
+        ghosts = (("ip", {"status": "waiting", "kind": "inplace"}), ("fr", {"status": "frozen"}),
+                  ("qu", {"status": "queued"}), ("ru", {"status": "running"}))
+        for n, extra in ghosts:
             with open(os.path.join(qd, "entry-ghost-%s.json" % n), "w") as fh:
                 json.dump(dict({"branch": "ghost-" + n, "worktree": None, "base": "main", "submitted": 1,
                                 "branch_tip": "0" * 40, "detail": "x"}, **extra), fh)
         _remove_both(r, wt, "l")
         prune_when_free(r)
-        check("an in-place entry and a frozen one with nothing left are untouched",
-              r.entry("ghost-ip").get("status") == "waiting" and r.entry("ghost-fr").get("status") == "frozen")
+        check("in-place, frozen, queued and running entries with nothing left are untouched",
+              all(r.entry("ghost-" + n).get("status") == extra["status"] for n, extra in ghosts),
+              str({n: r.entry("ghost-" + n).get("status") for n, _ in ghosts}))
         check("a lane's fixing entry with both gone becomes vanished and leaves the queued count",
               r.entry("worktree-l").get("status") == "vanished" and "worktree-l" not in _sline(r), _sline(r))
+        # The name is used again by a worktree whose work landed: the old entry does not keep it.
+        os.remove(os.path.join(r.dir, ".git", "efficiency", "lanes", "l.json"))
+        wt = _landed(r, "l")
+        prune_when_free(r)
+        check("…and does not keep a later, landed worktree of that name", not os.path.exists(wt))
     finally:
         r.done()
 
@@ -3312,22 +3371,28 @@ def case_vanished_loses_to_a_resubmission():
     try:
         wt = _stopped(r, "m")
         _remove_both(r, wt, "m")
-        # `submit` takes no queue lock: in the middle of the sweep the branch is back and queued again.
-        code = ("import json, os, subprocess, sys, time; sys.path.insert(0, %r); import integrate, ship\n"
-                "project, d = sys.argv[1], sys.argv[2]\n"
-                "real = integrate.landed_in\n"
-                "def racing(project, tip, base):\n"
-                "    out = real(project, tip, base)\n"
-                "    subprocess.run(['git', 'branch', 'worktree-m', tip], cwd=project)\n"
-                "    path = os.path.join(d, 'entry-worktree-m.json')\n"
-                "    e = ship.read(path); e.update(status='queued', resubmitted=time.time()); ship.write(path, e)\n"
-                "    return out\n"
-                "integrate.landed_in = racing\n"
-                "integrate.prune(project, d)\n" % HERE)
-        qd = os.path.join(r.dir, ".git", "efficiency", "queue")
-        subprocess.run([sys.executable, "-c", code, r.dir, qd], env=r.env, capture_output=True, text=True)
-        check("an entry resubmitted during the sweep stays as the resubmission made it",
-              r.entry("worktree-m").get("status") == "queued", entry_detail(r.entry("worktree-m")))
+        # `submit` takes no queue lock, so the sweep looks again before it writes. Each half of that
+        # look alone: the entry resubmitted (its branch not seen back yet), then only the branch back.
+        racing = ("real = integrate.landed_in\n"
+                  "def racing(project, tip, base):\n"
+                  "    out = real(project, tip, base)\n"
+                  "    path = os.path.join(d, 'entry-worktree-m.json')\n"
+                  "    %s\n"
+                  "    return out\n"
+                  "integrate.landed_in = racing")
+        path = os.path.join(r.dir, ".git", "efficiency", "queue", "entry-worktree-m.json")
+        before = r.entry("worktree-m")
+        for what, change in (("queued again", {"status": "queued"}), ("stopped again", {"resubmitted": 1})):
+            _prune_patched(r, racing % ("e = ship.read(path); e.update(%r); ship.write(path, e)" % change))
+            e = r.entry("worktree-m")
+            check("an entry %s during the sweep stays as the resubmission made it" % what,
+                  all(e.get(k) == v for k, v in change.items()) and e.get("status") != "vanished", entry_detail(e))
+            before.pop("_path", None)
+            with open(path, "w") as fh:
+                json.dump(before, fh)
+        _prune_patched(r, racing % "subprocess.run(['git', 'branch', 'worktree-m', tip], cwd=project)")
+        check("…and so does one whose branch is back", r.entry("worktree-m").get("status") == "waiting",
+              entry_detail(r.entry("worktree-m")))
         # Separately: a vanished entry whose branch is restored goes through the queue again.
         _stopped(r, "n")
         wt2 = os.path.join(r.dir, ".claude", "worktrees", "n")
@@ -3353,11 +3418,13 @@ def case_vanished_while_queued_ends_the_wait():
     try:
         wt = r.lane("q", {"q.txt": "q\n"})
         r.q("submit", "worktree-q", "--no-run")
+        sha = r.git("rev-parse", "worktree-q")
         _remove_both(r, wt, "q")
         r.q("run")
         e = r.entry("worktree-q")
-        check("a queued entry with both gone ends vanished in one run",
-              e.get("status") == "vanished", entry_detail(e))
+        check("a queued entry with both gone ends vanished in one run, still naming the submitted commit",
+              e.get("status") == "vanished" and e.get("branch_tip") == sha and sha in e.get("detail", ""),
+              entry_detail(e))
         sys.path.insert(0, HERE)
         import integrate
         import io
@@ -3367,7 +3434,8 @@ def case_vanished_while_queued_ends_the_wait():
             t0 = time.time()
             rc = integrate.wait_for(r.dir, os.path.join(r.dir, ".git", "efficiency", "queue"), "worktree-q")
         check("…and a wait on it returns 1 at once, printing why",
-              rc == 1 and time.time() - t0 < 5 and "closed without landing" in buf.getvalue(), buf.getvalue())
+              rc == 1 and time.time() - t0 < 5 and "closed without landing" in buf.getvalue()
+              and "not moving" not in buf.getvalue(), buf.getvalue())
     finally:
         r.done()
 
@@ -3424,6 +3492,7 @@ def run():
              case_orphan_stamp_checkout_is_swept,
              case_stamp_is_redone_across_a_remote_move,
              case_vanished_entry_that_landed_is_settled, case_vanished_entry_that_did_not_land_is_said_once,
+             case_vanished_waits_for_git_to_answer,
              case_vanished_entry_ignores_an_earlier_landing, case_branch_tip_is_recorded_and_refreshed,
              case_vanished_needs_both_gone, case_vanished_leaves_other_entries_alone,
              case_vanished_loses_to_a_resubmission, case_vanished_while_queued_ends_the_wait,

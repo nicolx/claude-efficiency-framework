@@ -840,6 +840,12 @@ def branch_gone(project, branch):
     return code == 0 and ref not in out.splitlines()
 
 
+def commit_present(project, sha):
+    """True or False when git answered, None when it could not: a commit it collected is an answer."""
+    code, out = git("rev-list", "--no-walk", "--ignore-missing", sha, cwd=project)
+    return None if code != 0 else sha in out.split()
+
+
 def settle_vanished(project, base, d):
     """Settle the entries that stopped (`waiting`, `fixing`) and whose branch and worktree were both removed.
 
@@ -859,7 +865,10 @@ def settle_vanished(project, base, d):
             continue
         into = e.get("base") or base
         sha = e.get("branch_tip") or ""
-        landed = bool(sha) and landed_in(project, sha, into)
+        present = commit_present(project, sha) if sha else False
+        landed = landed_in(project, sha, into) if present else False
+        if present is None or landed is None:
+            continue   # git did not answer: the next sweep asks again
         now = ship.read(e["_path"]) or {}
         if now.get("status") != e.get("status") or now.get("resubmitted") != e.get("resubmitted") \
                 or not branch_gone(project, br):
@@ -871,7 +880,7 @@ def settle_vanished(project, base, d):
             if not sha:
                 last = ("The queue recorded no commit for it (an entry written by an older version); "
                         "`git fsck --lost-found` lists unreachable commits if the work is needed.")
-            elif git("cat-file", "-e", sha + "^{commit}", cwd=project)[0] == 0:
+            elif present:
                 last = ("The last commit the queue saw is `%s`: if the work is still needed, `git branch %s %s` "
                         "brings it back until git collects it, then submit it again from a worktree."
                         % (sha, br, sha))
@@ -888,9 +897,10 @@ def settle_vanished(project, base, d):
 
 def landed_in(project, tip, base):
     """Every commit of `tip` is in `base`, as itself or as an equal patch — the queue rebases
-    before it merges, so the commits that landed are not the ones a job ran on."""
+    before it merges, so the commits that landed are not the ones a job ran on. None when git
+    could not answer, which is not evidence either way."""
     code, out = git("cherry", base, tip, cwd=project)
-    return code == 0 and not any(line.startswith("+") for line in out.splitlines())
+    return None if code != 0 else not any(line.startswith("+") for line in out.splitlines())
 
 
 def close_vanished(project, base, root, d):
@@ -1147,16 +1157,16 @@ def integrate(project, d, e):
 
     if "merge" not in done:
         if not wt or not os.path.isdir(wt):
-            return premerge(d, e, "rebase", "the branch's worktree %s is gone" % wt)
+            return premerge(project, d, e, "rebase", "the branch's worktree %s is gone" % wt)
         if lanes.uncommitted(wt):
-            return premerge(d, e, "rebase", "uncommitted changes in %s: %s"
+            return premerge(project, d, e, "rebase", "uncommitted changes in %s: %s"
                             % (wt, ", ".join(lanes.uncommitted(wt)[:5])))
         if git("merge-base", "--is-ancestor", base, branch, cwd=wt)[0] != 0:
             code, out = git("rebase", base, cwd=wt, timeout=300)
             if code != 0:
                 _, files = git("diff", "--name-only", "--diff-filter=U", cwd=wt)
                 git("rebase", "--abort", cwd=wt)
-                return premerge(d, e, "rebase", "rebasing %s onto %s conflicts in: %s\n%s"
+                return premerge(project, d, e, "rebase", "rebasing %s onto %s conflicts in: %s\n%s"
                                 % (branch, base, files.replace("\n", ", ") or "?", out))
         mark(e, "rebase", "ok")
 
@@ -1186,15 +1196,15 @@ def integrate(project, d, e):
                     drop_stamp_checkout(project, tmp)   # a killed runner's leftover
                     os.makedirs(os.path.dirname(tmp), exist_ok=True)
                 except Exception as exc:   # an unusable temp location must not wedge the queue head
-                    return premerge(d, e, "stamp", "the stamp checkout could not be prepared at %s: %s.%s"
+                    return premerge(project, d, e, "stamp", "the stamp checkout could not be prepared at %s: %s.%s"
                                     % (tmp or "<system temp>/efficiency-stamp", exc, QUEUE_FAULT), again=False)
                 code, out = git("worktree", "add", "-f", "--detach", tmp, tip, cwd=project)
                 if code != 0:
-                    return premerge(d, e, "stamp", "could not make the stamp checkout: %s.%s" % (out[-800:], QUEUE_FAULT),
+                    return premerge(project, d, e, "stamp", "could not make the stamp checkout: %s.%s" % (out[-800:], QUEUE_FAULT),
                                     again=False)
                 failure, sha = run_stamp(project, e, tmp)
                 if failure:
-                    return premerge(d, e, "stamp", failure, again=False)
+                    return premerge(project, d, e, "stamp", failure, again=False)
                 e["stamp_commit"] = sha
                 save(e)   # before the merge: a runner that dies after it can then tell it happened
                 mark(e, "stamp", "ok", e.get("stamp_subject") or "")
@@ -1218,10 +1228,10 @@ def integrate(project, d, e):
                         else:
                             why = ("the gate `%s` exited %s on the rebased %s. Log: %s"
                                    % (gate, code, branch, log))
-                        return premerge(d, e, "gate", why + "\n" + ship.log_tail({"log": log}, 25),
+                        return premerge(project, d, e, "gate", why + "\n" + ship.log_tail({"log": log}, 25),
                                         again=sha == tip)
                     if git("rev-parse", "HEAD", cwd=tmp)[1] != sha:
-                        return premerge(d, e, "gate", "The gate moved HEAD of the stamp checkout although it was "
+                        return premerge(project, d, e, "gate", "The gate moved HEAD of the stamp checkout although it was "
                                         "green: the gate command commits or checks out in its working tree. "
                                         "That is a defect of the gate or its script, not of the branch: do "
                                         "not change the branch, report it in your handback, and do not "
@@ -1231,7 +1241,7 @@ def integrate(project, d, e):
                     record_gate_proof(d, e, tmp, gate, tree=git("rev-parse", sha + "^{tree}", cwd=project)[1])
                 code, out = git("merge", "--ff-only", "-q", sha, cwd=project)
                 if code != 0:
-                    return premerge(d, e, "merge", "%s (stamped) does not fast-forward onto %s: %s"
+                    return premerge(project, d, e, "merge", "%s (stamped) does not fast-forward onto %s: %s"
                                     % (branch, base, out))
                 e["tip"] = tip   # what close needs once the branch is gone: the lane's own tip
                 mark(e, "merge", "ok")
@@ -1241,7 +1251,7 @@ def integrate(project, d, e):
                     e["tip"] = tip
                     mark(e, "merge", "ok", "landed; an error followed: %r" % (exc,))
                 else:
-                    return premerge(d, e, "stamp", "unexpected error in the stamped integration: %r.%s"
+                    return premerge(project, d, e, "stamp", "unexpected error in the stamped integration: %r.%s"
                                     % (exc, QUEUE_FAULT), again=False)
             finally:
                 if tmp:
@@ -1257,7 +1267,7 @@ def integrate(project, d, e):
                 code, log = run_gate(d, e, gate, wt)
                 # The autopilot's rule, one rule in one place: green is exit 0.
                 if code != 0:
-                    return premerge(d, e, "gate", "the gate `%s` exited %s on the rebased %s. Log: %s\n%s"
+                    return premerge(project, d, e, "gate", "the gate `%s` exited %s on the rebased %s. Log: %s\n%s"
                                     % (gate, code, branch, log, ship.log_tail({"log": log}, 25)))
             mark(e, "gate", "ok", waived)
             moved = git("rev-parse", branch, cwd=project)[1] != tip
@@ -1266,7 +1276,7 @@ def integrate(project, d, e):
 
             code, out = git("merge", "--ff-only", "-q", tip, cwd=project)
             if code != 0:
-                return premerge(d, e, "merge", "%s does not fast-forward onto %s: %s" % (branch, base, out))
+                return premerge(project, d, e, "merge", "%s does not fast-forward onto %s: %s" % (branch, base, out))
             # What close needs once the branch is gone (G-LANE-CLOSE-MERGED).
             e["tip"] = tip
             mark(e, "merge", "ok", "merged %s, the commit the gate ran on; %s has moved on since and "
@@ -1618,11 +1628,10 @@ def cmd_gate_proof(cwd, args):
     return 0
 
 
-def premerge(d, e, step, detail, again=True):
+def premerge(project, d, e, step, detail, again=True):
     """Only this lane is affected: record, start its fix, move on. `again=False` when the detail
     itself says not to submit again (a stamp failure, a red gate the stamp caused)."""
     mark(e, step, "failed", detail)
-    project = lanes.main_checkout(e.get("worktree") or os.getcwd())
     # The tip the entry is judged by if its branch and worktree are both removed (settle_vanished);
     # every way a branch entry becomes waiting or fixing passes here.
     e["branch_tip"] = branch_tip(project, e["branch"]) or e.get("branch_tip") or ""
