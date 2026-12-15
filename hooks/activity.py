@@ -178,7 +178,7 @@ def leftover_waits(table):
     if os.environ.get("EFFICIENCY_ACTIVITY_LEFTOVERS") == "off":   # a selftest must not touch the developer's
         return []
     started = [s.get("startedAt") for s in sessions() if s["pid"] in table]
-    if not all(isinstance(t, (int, float)) for t in started):
+    if not started or not all(isinstance(t, (int, float)) for t in started):
         return []
     found = []
     for p, (ppid, _, cmd) in table.items():
@@ -332,8 +332,9 @@ def stop_queue(root):
             send(pid, signal.SIGSTOP)
             e = entry_of(d, pid) if (ship.read(lock) or {}).get("pid") == pid else None
             step = step_now(e)[0] if e else ""
-            if step in KILLABLE:
-                children = below(processes(), pid)
+            table = processes()   # unreadable: the gate could not be ended with its runner
+            if step in KILLABLE and pid in table:
+                children = below(table, pid)
                 send(pid, signal.SIGKILL)
                 end_tree(children)
                 e.pop("doing", None)

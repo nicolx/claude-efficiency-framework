@@ -697,6 +697,8 @@ def cmd_run(cwd, args):
             print("took over a stale lock from pid %s (%s)" % (holder.get("pid"), holder.get("entry")))
         os.environ["EFFICIENCY_QUEUE_HOLDER"] = str(os.getpid())
         try:
+            if braked(d):   # again with the lock in hand: the brake may have come meanwhile
+                return 0
             try:
                 prune(project, d)
             except Exception:   # a sweep must never stop an integration
@@ -2017,6 +2019,7 @@ def _deliver_in_place(project, d, session, reg_path, auto, message):
 
 
 def _push_in_place(project, d, e, reg_path, remote, base, has_remote):
+    doing(e, "push")
     pushed, failure = push_step(project, e, remote, base, has_remote)
     if failure and not pushed:
         # Put the base back, only if it is still ours: the files are dirty again, nothing lost.

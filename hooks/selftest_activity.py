@@ -203,6 +203,8 @@ def case_leftover_waits():
               "under it, or one still computing", found == [10], found)
         activity.sessions = lambda: [{"pid": 5, "cwd": "/"}]
         check("…and when a session's age is unknown, nothing is", activity.leftover_waits(table) == [])
+        activity.sessions = lambda: []
+        check("…nor when no session can be seen at all", activity.leftover_waits(table) == [])
     finally:
         activity.sessions = real
     heredoc = "/bin/zsh -c source /x/.claude/shell-snapshots/s.sh && eval 'cat <<'\"'\"'E'\"'\"'\\012hi\\012E' && pwd -P"
@@ -342,7 +344,12 @@ def case_in_place_waits_for_the_resume():
         check("an in-place delivery does not push past the brake, and it costs no attempt",
               code == 1 and "developer stopped" in out and "src/a.txt" not in t.remote_files()
               and not t.registry("s1").get("attempts"), out)
+        t.r.policy('after:\n  - when: integrate\n    run: "sleep 4"\n')
+        r.git("commit", "-qam", "policy")
         act(r, "resume")
+        shown = []
+        until(lambda: shown.append(act(r)) or "inplace-s1 · push" in shown[-1], 20)
+        check("an in-place delivery shows its push as a push", "inplace-s1 · push" in shown[-1], shown[-1])
         check("…and resume delivers it, with no turn of its session needed",
               until(lambda: "src/a.txt" in t.remote_files(), 30))
         until(lambda: not os.path.exists(os.path.join(r.dir, ".git", "efficiency", "queue", "lock")), 10)
