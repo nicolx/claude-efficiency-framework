@@ -840,7 +840,8 @@ def isolation_refusal(payload, project):
     are refused: an edit tool writing a tracked or trackable file of the main
     checkout, and `git commit` run there. A file git ignores cannot mix into
     anyone's commit, except the run file, which must live with the session that
-    arms it. Paths outside the checkout, and worktrees under it, are not its
+    arms it, and the plan file a session in plan mode writes (`lanes.plan_granted`).
+    Paths outside the checkout, and worktrees under it, are not its
     business. Nothing is refused until the policy is committed: a project
     being adopted (/efficiency:init writing its files) is not yet governed."""
     tool = payload.get("tool_name")
@@ -864,7 +865,8 @@ def isolation_refusal(payload, project):
         sid = payload.get("session_id") or ""
         # The framework's own deployed copies change under every session alike, as in
         # lanes.uncommitted; an edit to them is still never granted (IN_PLACE_NEVER).
-        files = [f for f in changed_paths(main) or [] if f not in lanes.FRAMEWORK_FILES]
+        plans = lanes.plan_files(main)
+        files = [f for f in changed_paths(main) or [] if f not in lanes.FRAMEWORK_FILES and f not in plans]
         granted = in_place_granted(lanes, main, sid, files, action="commit")
         if granted[0]:
             return None
@@ -894,6 +896,9 @@ def isolation_refusal(payload, project):
             return ("Not written: %s is in the main checkout, and this session works in %s. "
                     "Edit %s instead." % (target, moved, os.path.join(moved, rel)))
         sid = payload.get("session_id") or ""
+        # Planning changes no code: the plan is written where the session is, and follows it.
+        if payload.get("permission_mode") == "plan" and lanes.plan_granted(main, sid, rel):
+            return None
         granted = in_place_granted(lanes, main, sid, [rel])
         if granted[0]:
             return None
@@ -976,12 +981,14 @@ def equip_subagent_worktree(payload, project):
             return
         lanes.remember_move(payload.get("session_id"), own, project)
         if os.path.exists(os.path.join(own, ".efficiency", "lanes.py")):
+            lanes.carry_plan(project, own, payload.get("session_id"))
             return
         if not os.path.exists(os.path.join(project, ".efficiency", "policy.md")):
             return
         sys.path.insert(0, HERE)
         import lanes
         lanes.catch_up(own, project)
+        lanes.carry_plan(project, own, payload.get("session_id"))   # after: it dirties the tree
         lanes.start_worktree_setup(own, os.path.join(HERE, "ship.py"))
         cwd = own
     marker = os.sep + os.path.join(".claude", "worktrees") + os.sep

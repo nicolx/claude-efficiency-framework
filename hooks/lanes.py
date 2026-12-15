@@ -148,6 +148,136 @@ def remember_move(session_id, wt, project):
         pass
 
 
+# ── the plan file of a session in the main checkout ──────────────────────────
+#
+# A project may keep its plans in the repository (`plansDirectory`), and plan mode
+# writes there before there is any work to isolate. The session plans where it is;
+# the file is recorded, so it pauses nobody's queue, and follows the session into
+# the worktree it implements in, where Claude Code looks for it under the same name
+# (§ NEW-plan-file).
+
+def plans_directory(main):
+    """`plansDirectory` relative to `main`, or "" when plans live outside the repository.
+    The nearest settings file that sets it wins, as in Claude Code."""
+    for f in (os.path.join(main, ".claude", "settings.local.json"),
+              os.path.join(main, ".claude", "settings.json"),
+              os.path.expanduser("~/.claude/settings.json")):
+        v = (read(f) or {}).get("plansDirectory")
+        if v and isinstance(v, str):
+            path = os.path.realpath(os.path.join(main, os.path.expanduser(v)))
+            return os.path.relpath(path, main) if path.startswith(main + os.sep) else ""
+    return ""
+
+
+def plan_registry(cwd, session):
+    common = common_dir(cwd)
+    if not common or not session:
+        return None
+    return os.path.join(common, "efficiency", "plans", re.sub(r"[^A-Za-z0-9_-]", "_", session) + ".json")
+
+
+def plan_records(cwd):
+    """[(path, record)] for every session that wrote a plan in the main checkout."""
+    common = common_dir(cwd)
+    d = os.path.join(common, "efficiency", "plans") if common else ""
+    try:
+        names = os.listdir(d) if d else []
+    except OSError:
+        return []
+    found = [(os.path.join(d, n), read(os.path.join(d, n))) for n in names if n.endswith(".json")]
+    return [(p, r) for p, r in found if r]
+
+
+def plan_files(cwd):
+    """Every recorded plan file, relative to the main checkout."""
+    return {f for _, r in plan_records(cwd) for f in r.get("files", [])}
+
+
+def session_process(session):
+    """`<pid> <start>` of the process running `session`, or "". `/clear`, which approving a
+    plan may do, gives the same process a new session id (§ NEW-plan-file)."""
+    d = os.environ.get("EFFICIENCY_SESSIONS_DIR") or os.path.expanduser("~/.claude/sessions")
+    try:
+        names = os.listdir(d)
+    except OSError:
+        return ""
+    for n in names:
+        s = read(os.path.join(d, n)) if n.endswith(".json") else None
+        if s and s.get("sessionId") == session:
+            return "%s %s" % (s.get("pid"), s.get("procStart") or "")
+    return ""
+
+
+def plan_granted(main, session, rel):
+    """May a session in plan mode write `rel` in the main checkout? Records it when so.
+
+    Only a Markdown file directly in `plansDirectory`, and only one git does not track, so a
+    `plansDirectory` that also holds documents opens none of them; a plan this session wrote
+    stays its own after it has landed. The policy's own directory is never granted (rule 3)."""
+    where = plans_directory(main)
+    if not where or os.path.dirname(rel) != where or not rel.endswith(".md") \
+            or rel.split(os.sep)[0] == ".efficiency":
+        return False
+    path = plan_registry(main, session)
+    if not path:
+        return False
+    rec = read(path) or {"session": session, "files": []}
+    if rel in rec["files"]:
+        return True
+    if git("ls-files", "--error-unmatch", "--", rel, cwd=main)[0] == 0:
+        return False
+    rec["files"].append(rel)
+    rec["process"] = session_process(session)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        write(path, rec)
+    except OSError:
+        return False   # unrecorded, it would pause the queue
+    return True
+
+
+def carry_plan(main, wt, session):
+    """`_carry_plan`, which must never stop the tool call it runs before (rule 2)."""
+    try:
+        _carry_plan(main, wt, session)
+    except Exception:
+        pass   # the plan is still in the main checkout, still recorded
+
+
+def _carry_plan(main, wt, session):
+    """Move this session's plan from the main checkout into the worktree it works in.
+
+    The copy is written before the original goes. A plan that has already landed is put back
+    as committed rather than deleted."""
+    mine = plan_registry(main, session)
+    recs = plan_records(main) if mine else []
+    if not recs:
+        return
+    process = session_process(session) if any(p != mine for p, _ in recs) else ""
+    dirty = None
+    for path, rec in recs:
+        if path != mine and not (process and rec.get("process") == process):
+            continue
+        for rel in rec.get("files", []):
+            src, dst = os.path.join(main, rel), os.path.join(wt, rel)
+            if not os.path.isfile(src):
+                continue
+            if dirty is None:
+                dirty = dirty_paths(main) or []
+            if rel not in dirty:
+                continue
+            try:
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                with open(src, "rb") as a, open(dst, "wb") as b:
+                    b.write(a.read())
+                if git("ls-files", "--error-unmatch", "--", rel, cwd=main)[0] == 0:
+                    git("checkout", "-q", "--", rel, cwd=main)
+                else:
+                    os.remove(src)
+            except OSError:
+                continue   # still in the main checkout, still recorded
+
+
 def is_lane_worktree(wt, project):
     """A lane's worktree is governed by the lane (CLAUDE_PROJECT_DIR is set to
     it, § 26), never by a session that happens to have a cwd there."""
@@ -258,7 +388,7 @@ def isolation_text(project):
     """What a session in the main checkout is told, at start and on refusal."""
     return ("This session is in the repository's main checkout, which every session the developer "
             "opens here shares, and where the integration queue merges. Work in a worktree of your "
-            "own instead:\n"
+            "own instead (plan mode needs none: the plan file is written here and follows you):\n"
             "1. Call the EnterWorktree tool with a short lowercase name about the work "
             "(e.g. `auth-refresh`). Its branch is brought up to the local `%s` on your next tool "
             "call.\n"
@@ -765,9 +895,18 @@ FRAMEWORK_FILES = {".efficiency/run.md", ".efficiency/autopilot.json", ".efficie
 
 
 def uncommitted(wt):
-    _, out = git("status", "--porcelain", "--untracked-files=all", cwd=wt)
-    paths = [line[3:].strip() for line in out.splitlines() if line.strip()]
-    return [p for p in paths if p not in FRAMEWORK_FILES]
+    """The changes that make a checkout dirty, for a decision to wait and for messages.
+
+    In the main checkout a session's plan file is not one (`plan_granted`): it waits there
+    for the session to move, and pausing everyone's queue on it would be the isolation
+    defeating itself. In a worktree it is work like any other, to be committed."""
+    paths = dirty_paths(wt)
+    if paths is None:
+        return ["git status failed"]
+    plans = plan_files(wt) if paths else set()
+    if plans and in_main_checkout(wt):
+        paths = [p for p in paths if p not in plans]
+    return paths
 
 
 def last_lane_hint(cwd, rec):
@@ -1528,7 +1667,8 @@ def _in_place_verdict(main, session, files, action, registries, dirty):
             return True, "alone in this checkout", "alone"
     if dirty is None:
         return False, "cannot read this checkout's status" + then, ""
-    others = [p for p in dirty if p not in mine and p not in files]
+    plans = plan_files(main)
+    others = [p for p in dirty if p not in mine and p not in files and p not in plans]
     if others:
         return False, "other changes are in this checkout (%s)%s" % (", ".join(others[:3]), then), ""
     if files and integrate.waived_files(main, files):
@@ -1567,7 +1707,10 @@ def in_place_allowed(main, session, files, action="edit"):
                         r["files"].pop(f, None)
                     write(inplace_registry(main, sid), r)
         rec = regs.get(session) or {"session": session, "created": now, "files": {}, "attempts": 0}
-        for f in files:
+        # Work that stays in place is delivered from here, and its plan with it.
+        reg = plan_registry(main, session)
+        plans = [f for f in (read(reg) or {}).get("files", []) if not path_tier(main, f)] if reg else []
+        for f in files + plans:
             rec["files"].setdefault(f, {"since": now, "by": how})
         rec["updated"] = now
         write(inplace_registry(main, session), rec)

@@ -177,7 +177,7 @@ lanes:
   # of its own, one terminal per directory, as separate developers work — stays
   # there for any change outside the critical and sensitive tiers, as long as
   # no lane is open and the queue is idle. This file and .claude/ are never
-  # edited in place. Anything else is refused towards a worktree, as with on.
+  # edited in place, plan mode's own plan file aside. Anything else is refused towards a worktree, as with on.
   isolate_sessions: on
   # A lane runs unattended, so a permission prompt is dead time nobody sees
   # until the status line says "waiting for you". auto lets Claude Code's

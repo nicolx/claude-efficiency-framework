@@ -709,10 +709,10 @@ STOP = os.path.join(HERE, "autopilot-stop.py")
 INTEGRATE = os.path.join(HERE, "integrate.py")
 
 
-def pretool(r, tool, tool_input, cwd=None, env=None, session="S"):
+def pretool(r, tool, tool_input, cwd=None, env=None, session="S", mode="default"):
     payload = {"hook_event_name": "PreToolUse", "session_id": session, "tool_name": tool,
                "tool_input": tool_input, "cwd": cwd or r.dir,
-               "transcript_path": os.path.join(r.root, "t.jsonl"), "permission_mode": "default"}
+               "transcript_path": os.path.join(r.root, "t.jsonl"), "permission_mode": mode}
     p = subprocess.run([sys.executable, PRETOOL], input=json.dumps(payload), capture_output=True,
                        text=True, env=env or r.env, timeout=30)
     try:
@@ -1125,6 +1125,122 @@ def case_in_place_reason_replaces_the_worktree_steps():
           and Stub.calls == ["commit"], Stub.calls)
 
 
+def case_plan_is_written_in_the_main_checkout():
+    """Plan mode writes its file where the session is; nothing else is let through with it."""
+    for mode in ("on", "auto"):
+        r = Repo(policy_extra="  isolate_sessions: %s\n" % mode)
+        plans = os.path.join(r.dir, ".claude", "plans")
+        os.makedirs(plans)
+        json.dump({"plansDirectory": ".claude/plans"}, open(os.path.join(r.dir, ".claude", "settings.json"), "w"))
+        open(os.path.join(plans, "tracked.md"), "w").write("landed\n")
+        commit_all(r, "adopt")
+        plan = os.path.join(plans, "mine.md")
+        deny, out = pretool(r, "Write", {"file_path": plan})
+        check("%s: outside plan mode a file in the plans directory is refused" % mode, deny == "deny", out)
+        deny, out = pretool(r, "Write", {"file_path": plan}, mode="plan")
+        check("%s: the plan file is written in the main checkout in plan mode" % mode, deny != "deny", out)
+        for f in (".claude/settings.json", ".claude/plans/tracked.md", ".claude/plans/x.py",
+                  ".claude/plans/sub/x.md", ".efficiency/policy.md"):
+            deny, out = pretool(r, "Write", {"file_path": os.path.join(r.dir, f)}, mode="plan")
+            check("%s: plan mode opens nothing but the plan: %s refused" % (mode, f), deny == "deny", out)
+        r.done()
+    r = Repo()
+    os.makedirs(os.path.join(r.dir, ".claude"))
+    json.dump({"plansDirectory": ".efficiency"}, open(os.path.join(r.dir, ".claude", "settings.json"), "w"))
+    commit_all(r, "adopt")
+    deny, out = pretool(r, "Write", {"file_path": os.path.join(r.dir, ".efficiency", "run.md")}, mode="plan")
+    check("a plansDirectory on the policy's own directory grants nothing (rule 3)", deny == "deny", out)
+    r.done()
+
+
+def case_plan_follows_the_session_into_its_worktree():
+    import lanes as m
+    r = Repo()
+    plans = os.path.join(r.dir, ".claude", "plans")
+    os.makedirs(plans)
+    sessions = os.path.join(r.root, "sessions")
+    os.makedirs(sessions)
+    r.env["EFFICIENCY_SESSIONS_DIR"] = sessions
+    json.dump({"plansDirectory": ".claude/plans"}, open(os.path.join(r.dir, ".claude", "settings.json"), "w"))
+    commit_all(r, "adopt")
+
+    def process(sid, pid):
+        json.dump({"pid": pid, "procStart": "T", "sessionId": sid, "cwd": r.dir, "kind": "interactive"},
+                  open(os.path.join(sessions, "%s.json" % pid), "w"))
+
+    def write_plan(name, sid, text):
+        path = os.path.join(plans, name)
+        deny, out = pretool(r, "Write", {"file_path": path}, session=sid, mode="plan")
+        if deny != "deny":
+            open(path, "w").write(text)
+        return deny != "deny"
+    process("A", 11)
+    process("B", 22)
+    write_plan("a.md", "A", "plan a\n")
+    write_plan("b.md", "B", "plan b\n")
+    check("recorded plans do not make the main checkout dirty", m.uncommitted(r.dir) == [], m.uncommitted(r.dir))
+    open(os.path.join(plans, "stray.md"), "w").write("x\n")
+    check("a file in the plans directory nobody recorded still does",
+          m.uncommitted(r.dir) == [".claude/plans/stray.md"], m.uncommitted(r.dir))
+    os.remove(os.path.join(plans, "stray.md"))
+    wt = os.path.join(r.dir, ".claude", "worktrees", "feat")
+    r.git("worktree", "add", "-q", wt, "-b", "worktree-feat")
+    process("A2", 11)   # /clear: the same process, a new session id
+    pretool(r, "Bash", {"command": "ls"}, cwd=wt, session="A2")
+    moved = os.path.join(wt, ".claude", "plans", "a.md")
+    check("the plan follows the session into its worktree, across a /clear",
+          os.path.isfile(moved) and open(moved).read() == "plan a\n"
+          and not os.path.exists(os.path.join(plans, "a.md")))
+    check("another session's plan stays where it is",
+          os.path.exists(os.path.join(plans, "b.md")) and not os.path.exists(
+              os.path.join(wt, ".claude", "plans", "b.md")))
+    check("in the worktree the plan is work to commit", m.uncommitted(wt) == [".claude/plans/a.md"], m.uncommitted(wt))
+    commit_all(r, "plan and work", cwd=wt)
+    code = r.git("merge", "--ff-only", "-q", "worktree-feat").returncode
+    check("the branch carrying the plan lands on the main checkout", code == 0)
+
+    # Planning again after landing: the same file name, now tracked (§ NEW-plan-file).
+    process("A", 11)
+    check("a session revises its own landed plan in the main checkout", write_plan("a.md", "A", "plan a, second\n"))
+    check("…and that modification pauses nobody", m.uncommitted(r.dir) == [], m.uncommitted(r.dir))
+    wt2 = os.path.join(r.dir, ".claude", "worktrees", "more")
+    r.git("worktree", "add", "-q", wt2, "-b", "worktree-more")
+    pretool(r, "Bash", {"command": "ls"}, cwd=wt2, session="A")
+    check("…it moves too, and the main checkout is back to the landed one",
+          open(os.path.join(wt2, ".claude", "plans", "a.md")).read() == "plan a, second\n"
+          and open(os.path.join(plans, "a.md")).read() == "plan a\n")
+    r.done()
+
+
+def case_plan_of_in_place_work_is_delivered_with_it():
+    import lanes as m
+    r = Repo(policy_extra="  isolate_sessions: auto\n")
+    sessions = os.path.join(r.root, "sessions")
+    os.makedirs(sessions)
+    r.env["EFFICIENCY_SESSIONS_DIR"] = sessions
+    os.makedirs(os.path.join(r.dir, ".claude", "plans"))
+    json.dump({"plansDirectory": ".claude/plans"}, open(os.path.join(r.dir, ".claude", "settings.json"), "w"))
+    open(os.path.join(r.dir, "app.py"), "w").write("x = 1\n")
+    commit_all(r, "adopt")
+    plan = os.path.join(r.dir, ".claude", "plans", "p.md")
+    pretool(r, "Write", {"file_path": plan}, mode="plan")
+    open(plan, "w").write("plan\n")
+    check("a plan alone is not in-place work: nothing to deliver yet", m.inplace_files(r.dir, "S") == [])
+    deny, out = pretool(r, "Edit", {"file_path": os.path.join(r.dir, "app.py")})
+    check("a lone session that stays in place delivers its plan with its work",
+          deny != "deny" and m.inplace_files(r.dir, "S") == [".claude/plans/p.md", "app.py"],
+          "%s %s" % (m.inplace_files(r.dir, "S"), out))
+    r.done()
+
+
+def case_uncommitted_names_the_first_path_whole():
+    import lanes as m
+    r = Repo()
+    open(os.path.join(r.dir, ".gitignore"), "a").write("x\n")
+    check("the first changed path keeps its first character", m.uncommitted(r.dir) == [".gitignore"], m.uncommitted(r.dir))
+    r.done()
+
+
 def case_catch_up_leaves_a_dirty_tree_alone():
     r = Repo()
     open(os.path.join(r.dir, "a.txt"), "w").write("a\n")
@@ -1283,7 +1399,10 @@ CASES = [case_open, case_waiting_and_status_line, case_close, case_close_after_t
          case_moved_session_is_equipped_and_caught_up, case_moved_session_runs_its_own_gate,
          case_moved_session_integrates_its_branch, case_queue_hands_a_session_branch_back,
          case_status_line_marks_a_shared_dirty_checkout, case_review_findings_stay_fixed,
-         case_isolation_waits_for_a_committed_policy, case_auto_isolation_lets_a_lone_session_stay, case_in_place_reason_replaces_the_worktree_steps, case_catch_up_leaves_a_dirty_tree_alone,
+         case_isolation_waits_for_a_committed_policy, case_auto_isolation_lets_a_lone_session_stay, case_in_place_reason_replaces_the_worktree_steps,
+         case_plan_is_written_in_the_main_checkout, case_plan_follows_the_session_into_its_worktree,
+         case_plan_of_in_place_work_is_delivered_with_it, case_uncommitted_names_the_first_path_whole,
+         case_catch_up_leaves_a_dirty_tree_alone,
          case_status_line_red_only_when_it_should, case_critical_edit_waits_for_the_architect,
          case_parallel_setups_start_once, case_bash_waits_for_a_running_setup]
 

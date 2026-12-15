@@ -412,6 +412,8 @@ environment rather than written by the model; a person's commits are left alone.
 a worktree of its own before its first change, and hands its branch to the integration queue below
 when it is done. Several sessions in one checkout no longer mix each other's work into their
 commits; the status line turns red if the main checkout changes while another session is in it.
+Planning needs no worktree: plan mode writes its file where the session is, and the plan follows
+the session when it starts to implement.
 `lanes.isolate_sessions: off` in the policy turns it off; `auto` lets the first change decide, so
 a terminal alone in a clone of its own works there, the way separate developers each work in their
 own directory and push to one remote.

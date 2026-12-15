@@ -489,6 +489,18 @@ def case_dirty_main_checkout_pauses():
         os.remove(os.path.join(r.dir, "scratch.txt"))
         r.q("run")
         check("…and resumes once it is clean", r.entry("worktree-w").get("status") == "done")
+        r.lane("v", {"v.txt": "v\n"})
+        r.write(".claude/plans/p.md", "a plan\n")
+        common = r.git("rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
+        os.makedirs(os.path.join(common, "efficiency", "plans"))
+        with open(os.path.join(common, "efficiency", "plans", "S.json"), "w") as fh:
+            json.dump({"session": "S", "files": [".claude/plans/p.md"]}, fh)
+        r.q("submit", "worktree-v", "--no-run")
+        r.q("run")
+        check("a session's recorded plan file in the main checkout does not pause the queue",
+              r.entry("worktree-v").get("status") == "done"
+              and os.path.exists(os.path.join(r.dir, ".claude", "plans", "p.md")),
+              json.dumps(r.entry("worktree-v"))[:300])
     finally:
         r.done()
 
