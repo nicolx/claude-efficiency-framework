@@ -277,15 +277,16 @@ def cmd_submit(cwd, args):
         "stamp_commit": None, "stamp_tip": None,
         "branch_tip": branch_tip(cwd, branch),   # what a vanished entry is judged by; empty overwrites an old one
     })
-    critical = ((rec or {}).get("tier") == "critical" if rec else
-                lanes.branch_tier(cwd, branch, e["base"], project) == "critical")
+    # What a lane was opened as can be raised by what it turned out to touch, never lowered.
+    critical = ((rec or {}).get("tier") == "critical"
+                or lanes.branch_tier(cwd, branch, e["base"], project) == "critical")
     proof = None
     if critical:
         tip = git("rev-parse", branch, cwd=cwd)[1]
         proof = review_proof(d, tip, e["base"], cwd)
         if not proof:
             return fail("%s is critical-tier work (a lane opened --critical, or it touches a path the "
-                        "policy declares critical), so it integrates only after its own review, and "
+                        "policy declares critical, or changes more lines than its large_lines), so it integrates only after its own review, and "
                         "the queue takes the reviewer's word, not yours: no efficiency:reviewer PASS "
                         "is recorded for its current tip %s%s. Delegate to the efficiency:reviewer "
                         "agent, from this branch's worktree, with `git diff %s...%s` and the task's "
@@ -639,7 +640,7 @@ def wait_for(project, d, branch):
         head = git("rev-parse", "--short", e.get("base") or "HEAD", cwd=project)[1]
         print("%s is integrated into %s at %s, and pushed." % (branch, e.get("base"), head))
         gate = (e.get("steps", {}).get("gate") or {}).get("detail", "")
-        if gate.startswith("skipped"):
+        if gate:
             print("  gate: " + gate)
         for r in after:
             print("  after: %s — %s%s" % (r.get("label"), r.get("status"),
@@ -1241,11 +1242,9 @@ def integrate(project, d, e):
                 e["stamp_commit"] = sha
                 save(e)   # before the merge: a runner that dies after it can then tell it happened
                 mark(e, "stamp", "ok", e.get("stamp_subject") or "")
-                waived = gate and gate_waived(project, base, sha)   # the stamp's own files included
-                if waived:
-                    gate = ""
+                gate, waived = gate_for(project, gate, base, sha)
                 if gate:
-                    doing(e, "gate")
+                    doing(e, "quick gate" if waived else "gate")
                     code, log = run_gate(d, e, gate, tmp)
                     if code != 0:
                         if sha != tip:
@@ -1271,7 +1270,7 @@ def integrate(project, d, e):
                                         "not change the branch, report it in your handback, and do not "
                                         "resubmit.", again=False)
                 mark(e, "gate", "ok", waived)
-                if gate:
+                if gate and not waived:   # a quick gate proves nothing to a release
                     record_gate_proof(d, e, tmp, gate, tree=git("rev-parse", sha + "^{tree}", cwd=project)[1])
                 doing(e, "merge")
                 code, out = git("merge", "--ff-only", "-q", sha, cwd=project)
@@ -1295,11 +1294,9 @@ def integrate(project, d, e):
             mark(e, "stamp", "ok", "")
             # The sha the gate judges, fixed before it runs: a commit the lane makes while the
             # gate runs was never gated, so it is not what lands (G-UNSTAMPED-LATE-COMMIT).
-            waived = gate and gate_waived(project, base, tip)
-            if waived:
-                gate = ""
+            gate, waived = gate_for(project, gate, base, tip)
             if gate:
-                doing(e, "gate")
+                doing(e, "quick gate" if waived else "gate")
                 code, log = run_gate(d, e, gate, wt)
                 # The autopilot's rule, one rule in one place: green is exit 0.
                 if code != 0:
@@ -1308,7 +1305,7 @@ def integrate(project, d, e):
             mark(e, "gate", "ok", waived)
             moved = git("rev-parse", branch, cwd=project)[1] != tip
             # The proof names the gated tree, not whatever the worktree holds by now.
-            record_gate_proof(d, e, wt, gate, tree=git("rev-parse", tip + "^{tree}", cwd=project)[1])
+            record_gate_proof(d, e, wt, "" if waived else gate, tree=git("rev-parse", tip + "^{tree}", cwd=project)[1])
 
             doing(e, "merge")
             code, out = git("merge", "--ff-only", "-q", tip, cwd=project)
@@ -1511,6 +1508,26 @@ def gate_waived(project, base, ref):
         return ""
     code, out = git("diff", "--name-only", "--no-renames", base, ref, cwd=project)
     return waived_files(project, out.splitlines() if code == 0 else [])
+
+
+def gate_for(project, gate, base, ref):
+    """(the command to run on `ref`, what to say when it is not the full gate).
+
+    Proportional to the change (`lanes.level`): none for files the gate does not read, the policy's
+    `quick_gate` for a small one, the full gate for everything else and whenever no quick one is
+    declared. Judged on the diff that lands, the stamp's own files included."""
+    if not gate:
+        return "", ""
+    waived = gate_waived(project, base, ref)
+    if waived:
+        return "", waived
+    quick = setting(project, "quick_gate", "")
+    if quick:
+        files, exact = lanes.changed(project, base, ref)
+        name, why = lanes.level(project, files, exact)
+        if name == "small":
+            return quick, "quick: %s, so `%s` ran instead of the full gate" % (why, quick)
+    return gate, ""
 
 
 def waived_files(project, files):
@@ -1977,8 +1994,8 @@ def _deliver_in_place(project, d, session, reg_path, auto, message):
         return inplace_fail(project, reg_path, e, "could not commit: " + p.stderr[-600:], True, tree)
 
     gate = queue_gate(project)
-    waived = gate and gate_waived(project, old, c)
-    if gate and not waived:
+    gate, waived = gate_for(project, gate, old, c)
+    if gate:
         tmp = stamp_checkout_path(project, e["branch"])
         e["stamp_checkout"] = tmp
         save(e)
@@ -1992,7 +2009,7 @@ def _deliver_in_place(project, d, session, reg_path, auto, message):
             setup = setting(project, "worktree_setup", "")
             if setup:
                 subprocess.run(setup, shell=True, cwd=tmp, capture_output=True, timeout=GATE_TIMEOUT)
-            doing(e, "gate")
+            doing(e, "quick gate" if waived else "gate")
             code, log = run_gate(d, e, gate, tmp)
             if code != 0:
                 return inplace_fail(project, reg_path, e, "the gate `%s` exited %s. Log: %s\n%s"

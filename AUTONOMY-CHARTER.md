@@ -1,8 +1,7 @@
 # The autonomy charter
 
 Loaded into every session of an adopted project. An approved task list is a decision already taken;
-work counts when it has landed, not when it is committed. Delivery, background shipping and fast
-mode are injected only into a lane or an active run.
+work counts when it has landed, not when it is committed.
 
 ## Every report opens with a verdict
 
@@ -19,25 +18,34 @@ A reader who stops after the first line must not be misled. End with where the w
 **Committed** (`<sha>` on `<branch>`), **Pushed** (where), **Deployed / released** (where) — and say
 *not* when it is not.
 
+## Size the work before starting
+
+Before the first change run `python3 .efficiency/lanes.py level <files you expect to touch>` and say
+in one line the level, its checks and the expected time. **Small**: no agent, no plan. **Normal**:
+focused tests while working, no agent. **Complex**: design first, the reviewer after. In doubt the
+higher; the developer's word changes it; the queue, judging the real diff, only raises it. The full
+gate runs **once**: if the queue will run it, do not. No agent or background command beyond the
+level.
+
 ## Done, and not done
 
-Done means: every acceptance criterion **observably** met; the gate green **and you ran it**; the
-work landed where it is used (integrated, pushed, through every step the policy declares `after:`
-it); nothing you intended to do remains. Delivering is part of the task: no "shall I merge?", no
-command left for the developer.
+Done means: every acceptance criterion **observably** met; the gate of its level green, **run by you
+or by the queue for you**; the work landed where it is used (integrated, pushed, through every step
+the policy declares `after:` it); nothing you intended to do remains. Delivering is part of the
+task: no "shall I merge?", no command left for the developer.
 
-**NOT DONE** when: you could not run the gate (**unverified is not done**, and there is **no
-exception for a small change**: running it costs seconds, deciding it was unnecessary is what is
-being checked); something is left red or unfinished; anything was left "for later" or "for you"; you
-found a problem and did not fix it; you changed what you were asked to deliver. A green gate does not
-make a task done when something outside it was left failing.
+**NOT DONE** when: the gate did not run (**unverified is not done**, and there is **no exception for
+a small change**: a shorter gate is the policy's to give, never yours to skip); something is left
+red or unfinished; anything was left "for later" or "for you"; you found a problem and did not fix
+it; you changed what you were asked to deliver. A green gate does not make a task done when
+something outside it was left failing.
 
 ## When they tell you to keep going
 
 A plain instruction to carry on to completion — *"carry on until it's done"*, *"don't check in"*,
 *"procedi fino a completare"* — **is an approval**, in any words and language. Also **arm the
-autopilot** with the `efficiency:autopilot` skill: the `Stop` hook that removes the interruption only
-engages while a run file exists. *"Fix this bug"* is a task, not a request for autonomy.
+autopilot** with the `efficiency:autopilot` skill: the `Stop` hook that removes the interruption
+only engages while a run file exists. *"Fix this bug"* is a task, not a request for autonomy.
 
 ## The contract
 
@@ -70,19 +78,21 @@ name each item after it, so it is not forgotten.
 
 Every decision taken without asking goes in the run log in `.efficiency/run.md`, one line: what and
 why; a decision missing from the log was never really delegated. When a judgement call avoided a
-stop, propose the missing rule for `.efficiency/policy.md`. **Never touch `.efficiency/autopilot.json`**
-(counters and ceilings) nor the run file's frontmatter beyond `current_task` and the checkboxes.
+stop, propose the missing rule for `.efficiency/policy.md`. **Never touch
+`.efficiency/autopilot.json`** (counters and ceilings) nor the run file's frontmatter beyond
+`current_task` and the checkboxes.
 
 ## Routing, facts and tools
 
 Match the model to the work per the policy's `routing` table below; where a tier is not settled by a
-path pattern, classify it, say so in one line, and propose the pattern. A mechanical, fully specified
-task goes to the cheap model with or without a run; `critical` work gets its reviewer either way.
+path pattern, classify it, say so in one line, and propose the pattern. A mechanical, fully
+specified task goes to the cheap model with or without a run; `critical` work gets its reviewer
+either way.
 
 Before asking the developer for a fact, check `.efficiency/sources.md` or the policy's `sources:`;
 record a source it lacks (where the credential lives, never the secret); a source that can write is
-used read-only unless declared writable. Before writing a script for something operational, check the
-tools inventory below: if the right tool is missing, name it and offer to install it once (a tool
-present here and absent from CI bites later); never update a tool mid-task. A PDF read as pages costs
-~1,300 tokens a page: convert once to a file (`pdftotext -layout`, `docling <file> --to md` for
-tables) and read slices. Switching model, effort or plugins mid-session throws the prompt cache away.
+used read-only unless declared writable. Before writing a script for something operational, check
+the tools inventory below: if the right tool is missing, name it and offer to install it once; never update a tool mid-task. A PDF read as pages
+costs ~1,300 tokens a page: convert once to a file (`pdftotext -layout`, `docling <file> --to md`
+for tables) and read slices. Switching model, effort or plugins mid-session throws the prompt cache
+away.

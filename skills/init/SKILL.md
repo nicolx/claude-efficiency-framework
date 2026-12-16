@@ -67,6 +67,12 @@ yourself:
   the CI treats specially. These become the `critical` patterns.
 - **What has a contract.** Public API surfaces, repositories, published
   interfaces, serialisation formats. These become `sensitive`.
+- **The quick gate.** The part of the gate that tells in seconds whether a small change broke
+  something: lint and types on the changed files, the tests beside them. Use a mode the gate
+  already has (`--quick`, `lint`, `test:unit`) and time it; when nothing shorter than the gate
+  exists, leave it empty, and a small change gets the full one.
+- **What the gate never reads.** Notes, memory, prose nothing checks: the `queue.gate_skip`
+  patterns. A path a test or a linter opens does not qualify.
 - **Defaults the code already reveals.** Read a few recent, non-trivial commits
   and a couple of representative modules. Where the codebase consistently does
   something one way, that consistency is a default worth declaring — it is a
@@ -219,6 +225,8 @@ Show the developer, compactly:
 
 - the gate command you propose, and why that one
 - the `critical` and `sensitive` patterns, each with the reason it qualifies
+- the `levels:`: the quick gate with its measured time beside the full gate's, and the paths that
+  need no gate
 - the `standards:` the review will apply, each with where you found it, or `none`
 - five to ten **declared defaults**, each actionable without context. These are
   the single biggest lever in the whole framework — most questions a developer
@@ -287,10 +295,18 @@ tiers:                       # only the exceptions; everything else is "standard
   critical: []               # being wrong here is expensive and slow to discover
   sensitive: []              # has a contract someone else depends on
 
+levels:                      # how much checking a change gets, judged again on the real diff
+  quick_gate: ""             # small changes run this; empty: they get the full gate
+  small_lines: 50            # outside the tiers above
+  large_lines: 800           # more than this is complex: design, full gate, reviewer
+
+queue:
+  gate_skip: []              # paths no check reads: they land with no gate
+
 routing:
   mechanical: { implement: haiku,  review: none, ask: never }
   standard:   { implement: sonnet, review: none, ask: never }
-  sensitive:  { implement: sonnet, review: opus, ask: on_review_blocked }
+  sensitive:  { implement: sonnet, review: none, ask: never }
   critical:   { design: opus, implement: sonnet, review: opus, ask: on_review_blocked }
 
 stop_for:                    # the ONLY legitimate interruptions

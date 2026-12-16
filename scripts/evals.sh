@@ -52,6 +52,11 @@ print("  suite $%.3f in %ds, tag %s" % (d.get("costUsd", 0), d.get("durationSeco
 PY
 # No result file means the runner never got to run a case (login rejected, no network): a skip.
 [ -s "$OUT/result.json" ] || { echo "  the suite did not run"; tail -3 "$OUT/log.txt" | sed 's/^/  /'; exit 2; }
+# Nor did a suite where the server was never reached: no session answered, so none disobeyed. Only
+# when every failed run failed that way; one real failure beside them is still a failure.
+if [ "$RC" -ne 0 ] && python3 scripts/lib/check-evals.py --offline "$OUT/result.json"; then
+    echo "  the suite did not run: the API could not be reached"; exit 2
+fi
 [ "$RC" -ne 0 ] && { tail -3 "$OUT/log.txt" | sed 's/^/  /'; }
 echo "  details: $OUT"
 [ "$TAG" = gap ] && exit 0

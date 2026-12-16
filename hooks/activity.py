@@ -42,7 +42,7 @@ import integrate   # noqa: E402
 RECENT = 600        # how long a landed branch stays on the status line
 SETTLE = 60         # how long `stop` waits for a step it may not interrupt to end
 GRACE = 10          # between asking a gate to stop and making it: its own cleanup runs here
-KILLABLE = ("stamp", "gate")
+KILLABLE = ("stamp", "gate", "quick gate")
 # A Bash tool command carries its shell snapshot on the command line (§ 25).
 SNAPSHOT_MARK = "shell-snapshots"
 
@@ -79,7 +79,7 @@ def usual_gate(es):
         gate = steps.get("gate") or {}
         before = max([(steps.get(s) or {}).get("at") or 0 for s in ("rebase", "stamp")])
         if (e.get("status") == "done" and before and gate.get("at", 0) > before
-                and not (gate.get("detail") or "").startswith("skipped")):
+                and not gate.get("detail")):   # skipped, or the quick one
             took.append(gate["at"] - before)
         if len(took) == 9:
             break

@@ -487,8 +487,112 @@ def designs_dir(cwd):
     return os.path.join(common, "efficiency", "designs") if common else None
 
 
+# ── the level of a piece of work ─────────────────────────────────────────────
+#
+# How much checking a change gets, decided from what it touches and how much of it there is:
+#
+#   small     only files the gate does not read, or at most `levels.small_lines` lines outside the
+#             declared paths: the quick gate, when the policy names one, and no agent
+#   complex   a critical path, or more than `levels.large_lines` lines: the review, the full gate
+#   normal    everything else: the full gate, once
+#
+# A session asks before it starts, with the files it expects to touch. The queue asks again about
+# the diff it was given, and its answer is the one that counts: a wrong guess, or a small change
+# that grew, can only be checked more than was announced, never less.
+
+SMALL_LINES = 50
+
+
+def number(project, key, default):
+    try:
+        return int(policy_value(project, key) or default)
+    except ValueError:
+        return default
+
+
+def changed(cwd, *revs):
+    """({path: lines added and removed}, exact) of a git diff, or (None, False). Both sides of a
+    rename are counted; a binary file has no line count, so the total is then not exact."""
+    code, out = git("-c", "core.quotePath=false", "diff", "--numstat", "--no-renames", *revs, cwd=cwd)
+    if code != 0:
+        return None, False
+    files, exact = {}, True
+    for line in out.splitlines():
+        parts = line.split("\t", 2)
+        if len(parts) != 3:
+            continue
+        if parts[0].strip().isdigit() and parts[1].isdigit():
+            files[parts[2]] = int(parts[0]) + int(parts[1])
+        else:
+            files[parts[2]], exact = 0, False
+    return files, exact
+
+
+def level(project, files, exact=True):
+    """(`small` | `normal` | `complex`, why) for `files`: {path: changed lines}."""
+    import integrate   # beside this file
+    if not files:
+        return "normal", "what it touches is not known"
+    for f in sorted(files):
+        if path_tier(project, f) == "critical":
+            return "complex", "%s is a path the policy declares critical" % f
+    if integrate.waived_files(project, sorted(files)):
+        return "small", "only files the gate does not read"
+    lines = sum(n for f, n in files.items() if not integrate.waived_files(project, [f]))
+    size = "%d line(s) in %d file(s)" % (lines, len(files))
+    large = number(project, "large_lines", 0)
+    if large and lines > large:
+        return "complex", "%s, more than levels.large_lines (%d)" % (size, large)
+    for f in sorted(files):
+        if path_tier(project, f):
+            return "normal", "%s is a path the policy declares sensitive" % f
+    if exact and lines <= number(project, "small_lines", SMALL_LINES):
+        return "small", size + ", outside the declared paths"
+    return "normal", size + ("" if exact else ", one of them binary")
+
+
+def cmd_level(cwd, args):
+    """`lanes.py level [path...]` — before the work, with the files it is expected to touch; or
+    with none, of what this branch and its uncommitted changes hold so far."""
+    import activity
+    import integrate
+    project = main_checkout(cwd)
+    if args:
+        files, exact = {a: 0 for a in args}, True
+    else:
+        base = git("merge-base", integrate.setting(project, "queue_base", "main"), "HEAD", cwd=cwd)[1]
+        files, exact = changed(cwd, base)
+        for p in git("ls-files", "--others", "--exclude-standard", cwd=cwd)[1].splitlines():
+            if p in FRAMEWORK_FILES or files is None:
+                continue
+            try:
+                with open(os.path.join(toplevel(cwd) or cwd, p), "rb") as fh:
+                    files[p] = fh.read().count(b"\n")
+            except OSError:
+                exact = False
+    name, why = level(project, files, exact)
+    gate, quick = integrate.queue_gate(project), policy_value(project, "quick_gate")
+    if args:
+        why = why.replace("0 line(s) in ", "") + (
+            "; it stays small up to %d changed lines" % number(project, "small_lines", SMALL_LINES)
+            if name == "small" and not integrate.waived_files(project, sorted(files)) else "")
+    if name == "small" and integrate.waived_files(project, sorted(files or {})):
+        checks = "none: the gate does not read these files"
+    elif name == "small" and quick:
+        checks = "the quick gate, once, at delivery: `%s`" % quick
+    else:
+        usual = activity.usual_gate(integrate.entries(integrate.qdir(project) or ""))
+        checks = "the full gate, once, at delivery: `%s`%s" % (
+            gate or "none declared", " (usually %s)" % activity.ago(usual) if usual else "")
+    print("level: %s — %s\nchecks: %s\nagents: %s" % (
+        name, why, checks, "efficiency:architect before, if the policy names a `design:`; "
+        "efficiency:reviewer after" if name == "complex" else "none"))
+    return 0
+
+
 def branch_tier(cwd, branch, base, project):
-    """`critical` when the branch changes a file the policy declares critical.
+    """`critical` when the branch changes a file the policy declares critical, or more lines than
+    its `levels.large_lines`: complex work, which is integrated after its review.
 
     A lane carries its tier from the plan that opened it; a session the
     developer opened by hand has no plan, so its branch is classified by what
@@ -497,8 +601,13 @@ def branch_tier(cwd, branch, base, project):
     errs towards critical."""
     import fnmatch
     patterns = tier_patterns(project, "critical")
-    if not patterns:
+    large = number(project, "large_lines", 0)
+    if not patterns and not large:
         return ""
+    if large:
+        files, exact = changed(cwd, "%s...%s" % (base, branch))
+        if files is None or (files and level(project, files, exact)[0] == "complex"):
+            return "critical"
     code, out = git("diff", "--name-only", "%s...%s" % (base, branch), cwd=cwd)
     if code != 0:
         return "critical"   # cannot tell what it touches: the safe answer
@@ -1797,7 +1906,7 @@ def main(argv):
         import selftest_lanes
         return selftest_lanes.run()
     commands = {"open": cmd_open, "status": cmd_status, "watch": cmd_watch, "resume": cmd_resume,
-                "close": cmd_close, "integrate": cmd_integrate, "report": cmd_report,
+                "close": cmd_close, "integrate": cmd_integrate, "report": cmd_report, "level": cmd_level,
                 "install-git-hook": cmd_install_git_hook}
     if len(argv) < 2 or argv[1] not in commands:
         print(__doc__.split("\n\n")[1], file=sys.stderr)

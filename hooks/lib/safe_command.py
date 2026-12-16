@@ -208,6 +208,8 @@ def _segment(words, globbed):
             return "lanes.py status only reads"
         if args[1:2] == ["resume"] and len(args) == 3:
             return "lanes.py resume only prints a command"
+        if args[1:2] == ["level"] and not any(a.startswith("-") for a in args[2:]):
+            return "lanes.py level only reads"
         # A lane, or a session in its own worktree, handing its finished branch
         # to the queue: delivering the work is part of the work.
         flags = ("--wait", "--no-run", "--reviewed")

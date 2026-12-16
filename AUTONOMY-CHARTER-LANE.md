@@ -2,8 +2,8 @@
 
 ## Deliver it: work in a worktree ends integrated
 
-When your work is committed and the gate is green, deliver it in the same turn, with no message in
-between: `python3 .efficiency/lanes.py integrate --wait`. It rebases, gates the rebased tree,
+When your work is committed and its focused tests are green, deliver it in the same turn, with no
+message in between: `python3 .efficiency/lanes.py integrate --wait`. It rebases, gates the rebased tree,
 merges, pushes, runs the policy's `after:` steps and prints where the work landed. It can outlast a
 Bash call's ten minutes: run it with `run_in_background` and report when it returns. A `critical`
 branch is refused until the `efficiency:reviewer` agent has passed the diff: review, fix, add

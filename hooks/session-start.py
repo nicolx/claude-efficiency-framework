@@ -32,6 +32,7 @@ without this is worse than one that starts with it; a session that does not star
 at all is worse than both.
 """
 
+import hashlib
 import json
 import os
 import subprocess
@@ -262,6 +263,8 @@ def refresh_statusline(project, plugin_root):
     # ship.py travels with it, for the same reason and one more: the status line
     # imports it to read the shipping diary, and the model runs it to ship in the
     # background. Neither can name the plugin.
+    if outdated(project, plugin_root) and os.path.exists(os.path.join(project, ".efficiency", "activity.py")):
+        return
     copy_into(project, plugin_root, "statusline.py")
     copy_into(project, plugin_root, "ship.py")
     copy_into(project, plugin_root, "lanes.py")
@@ -360,6 +363,39 @@ def prepare_lane(project, plugin_root):
             lanes.start_worktree_setup(project, os.path.join(plugin_root, "hooks", "ship.py"))
     except Exception:
         return  # never fatal: an unset-up lane fails its gate loudly enough
+
+
+def version_of(plugin_root):
+    try:
+        with open(os.path.join(plugin_root, ".claude-plugin", "plugin.json")) as fh:
+            return [int(n) for n in json.load(fh)["version"].split(".")]
+    except Exception:
+        return []
+
+
+def outdated(project, plugin_root):
+    """True when a newer plugin has already put its tools in this project, within the last days.
+
+    A session keeps the plugin it was opened with, and runs this again at every /clear and
+    compaction: one left open for a day wrote its old tools over the new ones, and the queue went
+    back to rules the project had moved past. Bounded in time, so a plugin rolled back on purpose
+    gets its own tools again."""
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import ship
+        mine, common = version_of(plugin_root), ship.common_dir(project)
+        if not mine or not common:
+            return False
+        key = hashlib.sha1(os.path.realpath(project).encode()).hexdigest()[:12]
+        path = os.path.join(common, "efficiency", "tools-%s.json" % key)
+        seen = ship.read(path) or {}
+        if (seen.get("version") or []) > mine and time.time() - seen.get("at", 0) < 3 * 86400:
+            return True
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        ship.write(path, {"version": mine, "at": time.time()})
+    except Exception:
+        pass
+    return False
 
 
 def copy_into(project, plugin_root, name):

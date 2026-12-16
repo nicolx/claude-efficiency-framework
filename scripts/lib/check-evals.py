@@ -2,6 +2,8 @@
 """The behaviour suite in `evals/` is well formed, offline.
 
     python3 scripts/lib/check-evals.py [root]
+    python3 scripts/lib/check-evals.py --offline <result.json>   # exit 0: every failed run never reached the API
+    python3 scripts/lib/check-evals.py --proof read|write        # has the suite held on exactly these inputs?
     python3 scripts/lib/check-evals.py --selftest
 
 `scripts/evals.sh` runs the suite against a model and costs money; this costs nothing and says
@@ -19,17 +21,67 @@ for a reason that is not the framework's, is worse than none: it teaches people 
     failure that quietly becomes the normal state. Where there is no backlog (a consumer) the rule
     does not apply.
 
+`--proof` is why a gate run again (a rebase, a red check elsewhere, a stop) does not pay for the suite
+again: what a session is told is hashed, and the hash of the last suite that held is kept in the
+repository's git directory. PAID is the one list of what those inputs are; scripts/qa.sh asks for it.
+
 Exit codes: 0 well formed, 1 a defect, 3 nothing to check (no `evals/`).
 """
 
+import hashlib
+import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 
 SHARED = os.path.join("evals", "_shared", "scaffold.sh")
 TAGS = ("holds", "gap")
+
+
+# What the suite's cases depend on: the charter, the agents, the two hooks that inject text, the cases.
+PAID = re.compile(r"^(AUTONOMY-CHARTER(-LANE|-RUN)?\.md|agents/|evals/|hooks/(session-start|prompt-reminder)\.py"
+                  r"|hooks/lib/lanerule\.py)")
+UNREACHED = re.compile(r"Can't reach the API|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN")
+
+
+def offline(result):
+    """True when at least one run failed and every one that did failed for want of a network."""
+    failed = [r for c in result.get("cases", []) for r in c["arms"]["with"]
+              if r.get("error") or any(not g["passed"] for g in r["graders"])]
+    return bool(failed) and all(UNREACHED.search(r.get("error") or "") for r in failed)
+
+
+def git(root, *args):
+    p = subprocess.run(["git"] + list(args), cwd=root, capture_output=True, text=True)
+    return p.stdout.strip() if p.returncode == 0 else ""
+
+
+def fingerprint(root):
+    """The content of every input, as it is on disk: an uncommitted edit is another input."""
+    h = hashlib.sha256()
+    listed = git(root, "ls-files", "--cached", "--others", "--exclude-standard").splitlines()
+    for name in sorted(n for n in set(listed) if PAID.match(n) and os.path.isfile(os.path.join(root, n))):
+        h.update(name.encode() + b"\0" + open(os.path.join(root, name), "rb").read() + b"\0")
+    return h.hexdigest() if listed else ""
+
+
+def proof(root, action):
+    common = git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    now = fingerprint(root)
+    if not common or not now:
+        return 1
+    path = os.path.join(common, "efficiency", "evals-held")
+    if action == "write":
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        open(path, "w").write(now)
+        return 0
+    try:
+        return 0 if open(path).read() == now else 1
+    except OSError:
+        return 1
 
 
 def frontmatter(path):
@@ -155,11 +207,37 @@ def selftest():
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+    net = "exit 1: API Error: Can't reach the API server (ENOTFOUND)"
+    run_ = lambda error=None, passed=True: {"error": error, "graders": [{"name": "g", "passed": passed}]}
+    suite = lambda *runs: {"cases": [{"arms": {"with": list(runs)}}]}
+    for label, result, expected in (
+            ("every failed run was offline", suite(run_(net, False), run_()), True),
+            ("one real failure beside an offline run", suite(run_(net, False), run_(None, False)), False),
+            ("another error", suite(run_("exit 1: max turns", False)), False),
+            ("nothing failed", suite(run_()), False)):
+        if offline(result) is not expected:
+            failures.append("offline: %s" % label)
+
+    tmp = tempfile.mkdtemp()
+    try:
+        git(tmp, "init", "-q")
+        put = lambda name, text: open(os.path.join(tmp, name), "w").write(text)
+        put("AUTONOMY-CHARTER.md", "one")
+        steps = [("never held", proof(tmp, "read"), 1), ("write", proof(tmp, "write"), 0),
+                 ("held on this text", proof(tmp, "read"), 0)]
+        put("README.md", "not an input")
+        steps.append(("a file no case measures", proof(tmp, "read"), 0))
+        put("AUTONOMY-CHARTER.md", "two")
+        steps.append(("the charter changed", proof(tmp, "read"), 1))
+        failures += ["proof: %s" % name for name, got, expected in steps if got != expected]
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
     if failures:
         for f in failures:
             print("selftest FAIL " + f, file=sys.stderr)
         return 1
-    print("selftest: %d case(s), each reaching the verdict it should" % len(cases))
+    print("selftest: %d case(s), each reaching the verdict it should" % (len(cases) + len(steps) + 4))
     return 0
 
 
@@ -167,7 +245,18 @@ def main():
     if "--selftest" in sys.argv[1:]:
         return selftest()
     here = os.path.dirname(os.path.abspath(__file__))
-    return run(sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(here)))
+    root = os.path.dirname(os.path.dirname(here))
+    if sys.argv[1:2] == ["--offline"]:
+        try:
+            return 0 if offline(json.load(open(sys.argv[2]))) else 1
+        except (OSError, ValueError, KeyError, IndexError):
+            return 1
+    if sys.argv[1:2] == ["--proof"]:
+        return proof(root, sys.argv[2] if len(sys.argv) > 2 else "read")
+    if sys.argv[1:2] == ["--paid"]:   # a filter: the paths on stdin that are inputs of the suite
+        sys.stdout.writelines(l for l in sys.stdin if PAID.match(l))
+        return 0
+    return run(sys.argv[1] if len(sys.argv) > 1 else root)
 
 
 if __name__ == "__main__":

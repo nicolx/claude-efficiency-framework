@@ -559,7 +559,7 @@ fi
 # evals/ reads behaviour: a throwaway project the real hooks adopt, a task, and assertions on the
 # reply and the tool calls. The structure is checked on every run, for nothing. The suite itself
 # costs about a dollar and two minutes, so it runs when this branch changed something a session is
-# told or does (the charter, a skill, an agent, the injection hooks, the suite), or when EVALS=1;
+# told that a case measures (PAID in scripts/lib/check-evals.py), or when EVALS=1;
 # EVALS=0 turns it off for a quick local loop. A run that could not happen is a skip, never a pass.
 section "behaviour evals"
 if command -v python3 >/dev/null 2>&1; then
@@ -578,13 +578,15 @@ if command -v python3 >/dev/null 2>&1; then
 
     BASE=$(git merge-base HEAD main 2>/dev/null || true)
     CHANGED=$( { [ -n "$BASE" ] && git diff --name-only "$BASE"; git status --porcelain | cut -c4-; } 2>/dev/null )
-    TOUCHED=$(printf '%s\n' "$CHANGED" | grep -E '^(AUTONOMY-CHARTER(-LANE|-RUN)?\.md|agents/|skills/|output-styles/|evals/|hooks/(session-start|prompt-reminder|autopilot-pretool|lanes)\.py|templates/efficiency\.md)' | head -3)
+    TOUCHED=$(printf '%s\n' "$CHANGED" | python3 scripts/lib/check-evals.py --paid | head -3)
     if [ "${EVALS:-}" = 0 ]; then
         skip "behaviour suite" "EVALS=0"
+    elif [ "${EVALS:-}" != 1 ] && [ -n "$TOUCHED" ] && python3 scripts/lib/check-evals.py --proof read; then
+        ok "behaviour suite: already held on exactly these inputs, not paid for again"
     elif [ "${EVALS:-}" = 1 ] || [ -n "$TOUCHED" ]; then
         out=$(bash scripts/evals.sh 2>&1); rc=$?
         case "$rc" in
-            0) ok "behaviour suite held"; printf '%s\n' "$out" | sed 's/^/        /' ;;
+            0) ok "behaviour suite held"; python3 scripts/lib/check-evals.py --proof write; printf '%s\n' "$out" | sed 's/^/        /' ;;
             2) skip "behaviour suite" "could not run here"; printf '%s\n' "$out" | sed 's/^/        /' ;;
             *) bad "the behaviour suite failed: a session no longer does what its charter says"
                printf '%s\n' "$out" | sed 's/^/        /' ;;

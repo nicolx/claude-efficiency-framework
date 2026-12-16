@@ -1478,6 +1478,64 @@ def case_gate_skip():
         r.done()
 
 
+def case_gate_is_proportional():
+    """Which gate ran is read from the files each one leaves, not from what the queue says."""
+    side = tempfile.mkdtemp(prefix="level-selftest-")
+    extra = ('levels:\n  quick_gate: "echo q >> %s/quick"\n  small_lines: 5\n  large_lines: 40\n'
+             'tiers:\n  critical:\n    - "core/**"\n  sensitive:\n    - "api/**"\n' % side)
+    r = Repo(policy_extra=extra, gate="echo f >> %s/full" % side)
+
+    def ran():
+        out = tuple(len(open(p).read().split()) if os.path.exists(p) else 0
+                    for p in (os.path.join(side, "quick"), os.path.join(side, "full")))
+        for n in os.listdir(side):
+            os.remove(os.path.join(side, n))
+        return out
+
+    def land(name, files, *args):
+        r.lane(name, files)
+        code, out = r.q("submit", "worktree-" + name, "--wait", *args)
+        return code, out, ran()
+    try:
+        proof = os.path.join(r.dir, ".git", "efficiency", "queue", "gate-proof.json")
+        code, out, got = land("s", {"a.txt": "1\n2\n"})
+        check("a small change lands on the quick gate alone, and says so",
+              code == 0 and got == (1, 0) and "quick: 2 line(s)" in out, "%r %s" % (got, out))
+        check("…and leaves no proof a release could take for the full gate", not os.path.exists(proof))
+        code, out, got = land("n", {"b.txt": "x\n" * 6})
+        check("one line over small_lines gets the full gate", code == 0 and got == (0, 1), "%r %s" % (got, out))
+        code, out, got = land("p", {"api/x.txt": "1\n"})
+        check("a single line in a sensitive path gets the full gate, and no reviewer",
+              code == 0 and got == (0, 1), "%r %s" % (got, out))
+        code, out, got = land("b", {"logo.bin": "\0\1\2"})
+        check("a binary file has no size, so it is not small", code == 0 and got == (0, 1), "%r %s" % (got, out))
+        code, out, got = land("c", {"core/x.txt": "1\n"}, "--reviewed")
+        check("a critical path is refused without its review, however small", code == 1 and got == (0, 0)
+              and "critical-tier" in out, out)
+        code, out, got = land("l", {"big.txt": "x\n" * 41})
+        check("more than large_lines is complex: refused without its review", code == 1 and got == (0, 0)
+              and "large_lines" in out, out)
+        r.lane("k", {"core/y.txt": "1\n"}, lane_record={"tier": "standard"})
+        code, out = r.q("submit", "worktree-k", "--lane", "k", "--no-run")
+        check("a lane opened as standard that touched a critical path is raised", code == 1
+              and "critical-tier" in out, out)
+
+        def told(*args, cwd=None):
+            return subprocess.run([sys.executable, os.path.join(HERE, "lanes.py"), "level"] + list(args),
+                                  cwd=cwd or r.dir, env=r.env, capture_output=True, text=True).stdout
+        check("before the work, `level` says what the named files will get",
+              "level: small" in told("a.txt") and "quick gate" in told("a.txt")
+              and "level: normal" in told("api/x.txt") and "level: complex" in told("a.txt", "core/z"),
+              told("a.txt") + told("api/x.txt") + told("a.txt", "core/z"))
+        wt = r.lane("u", {"u.txt": "1\n"})
+        r.write("more.txt", "x\n" * 9, cwd=wt)
+        check("…and during it, what the branch and its uncommitted files hold so far",
+              "level: normal — 10 line(s) in 2 file(s)" in told(cwd=wt), told(cwd=wt))
+    finally:
+        r.done()
+        shutil.rmtree(side, ignore_errors=True)
+
+
 def case_stamp_fails():
     r = stamp_repo(stamp="echo x >> STAMPED; echo y >> app.txt; echo boom >&2; exit 1")
     try:
@@ -3473,7 +3531,7 @@ def run():
              case_prune_ignores_caffeinate,
              case_session_is_told_to_leave_a_landed_worktree, case_diverged_base_recovers,
              case_local_commits_are_not_the_queues_to_rebase,
-             case_no_stamp_declared, case_stamp_commits_once, case_gate_skip, case_stamp_fails, case_gate_red_after_stamp,
+             case_no_stamp_declared, case_stamp_commits_once, case_gate_skip, case_gate_is_proportional, case_stamp_fails, case_gate_red_after_stamp,
              case_stamp_without_changes, case_resubmit_with_no_new_work_is_a_noop, case_stamp_base_moved_during_resume,
              case_two_stamped_lanes_either_order, case_review_survives_a_clean_rebase,
              case_review_refused_when_the_patch_changed,

@@ -376,7 +376,34 @@ def case_exclude_keeps_the_last_rule():
         r.done()
 
 
-CASES = [case_exclude_keeps_the_last_rule, case_in_place_waits_for_the_resume, case_everywhere_both_ways,
+def case_an_old_session_does_not_downgrade_the_tools():
+    r = Repo()
+    old = os.path.join(r.root, "old-plugin")
+    try:
+        shutil.copytree(os.path.dirname(HERE), old, ignore=lambda d, names: [
+            n for n in names if n.startswith(".") and n != ".claude-plugin" or n == "docs"])
+        manifest = os.path.join(old, ".claude-plugin", "plugin.json")
+        data = json.load(open(manifest))
+        data["version"] = "0.0.1"
+        json.dump(data, open(manifest, "w"))
+        with open(os.path.join(old, "hooks", "ship.py"), "a") as fh:
+            fh.write("# old\n")
+        tool = os.path.join(r.dir, ".efficiency", "ship.py")
+
+        def session(plugin):
+            subprocess.run([sys.executable, os.path.join(plugin, "hooks", "session-start.py")], cwd=r.dir,
+                           env=dict(r.env, CLAUDE_PROJECT_DIR=r.dir, CLAUDE_PLUGIN_ROOT=plugin),
+                           input=json.dumps({"cwd": r.dir, "session_id": "s", "source": "clear"}),
+                           capture_output=True, text=True, timeout=60)
+            return open(tool).read().endswith("# old\n")
+        check("an older plugin alone puts its own tools in", session(old))
+        check("…a newer one replaces them", not session(os.path.dirname(HERE)))
+        check("…and a session still open on the old one does not put them back", not session(old))
+    finally:
+        r.done()
+
+
+CASES = [case_an_old_session_does_not_downgrade_the_tools, case_exclude_keeps_the_last_rule, case_in_place_waits_for_the_resume, case_everywhere_both_ways,
          case_stop_spares_a_deploy_beside_a_dead_runners_entry, case_second_stop_spares_the_rebase,
          case_small_readers, case_leftover_waits, case_stop_during_the_gate,
          case_stop_leaves_a_delivery_to_finish]

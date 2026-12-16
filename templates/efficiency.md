@@ -109,13 +109,30 @@ tiers:
     #   - "**/api/**"
     #   - "**/*Repository*"
 
+# ── Levels ───────────────────────────────────────────────────────────────────
+# How much checking a change gets, in proportion. Said in one line before the
+# work starts (`lanes.py level <files>`), judged again by the queue on the real
+# diff, which can only raise it:
+#   small    only files in queue.gate_skip (no gate), or at most small_lines
+#            changed lines outside the tiers above: the quick gate, no agent
+#   complex  a critical path, or more than large_lines changed lines: design,
+#            full gate, and the reviewer's PASS before it integrates
+#   normal   everything else: the full gate, once, no agent
+levels:
+  # The fast checks: what catches a broken small change in seconds (lint, types,
+  # the tests beside the files). Empty: a small change gets the full gate.
+  quick_gate: ""
+  small_lines: 50
+  # 0: size alone never makes a change complex.
+  large_lines: 800
+
 # ── Routing ──────────────────────────────────────────────────────────────────
 # Match the model to the task, and put the expensive model where judgement is
 # needed rather than where typing is.
 routing:
   mechanical: { implement: haiku,  review: none, ask: never }
   standard:   { implement: sonnet, review: none, ask: never }
-  sensitive:  { implement: sonnet, review: opus, ask: on_review_blocked }
+  sensitive:  { implement: sonnet, review: none, ask: never }
   critical:   { design: opus, implement: sonnet, review: opus, ask: on_review_blocked }
 
 # ── Parallelism ──────────────────────────────────────────────────────────────

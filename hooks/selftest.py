@@ -2655,7 +2655,7 @@ def _():
     p = Project(run_file=False).write_policy()
     _c, text = p.invoke_session_start()
     check("the charter defines done, and says unverified is not done",
-          "unverified is not done" in flat(text).lower() and "and you ran it" in flat(text),
+          "unverified is not done" in flat(text).lower() and "run by you or by the queue for you" in flat(text),
           "the done-rule is not in the charter")
     return p
 
@@ -2664,11 +2664,12 @@ def _():
 def _():
     # Measured: a session reported DONE while saying it had skipped the gate
     # because the change was one line. That is exactly the reasonable-sounding
-    # exception that erodes the rule, so the charter now names it.
+    # exception that erodes the rule, so the charter now names it. A small change
+    # may have a shorter gate, which the policy declares and the queue applies.
     p = Project(run_file=False).write_policy()
     _c, text = p.invoke_session_start()
     check("the done-rule refuses the small-change exception",
-          "no exception for a small change" in flat(text) and "costs seconds" in flat(text),
+          "no exception for a small change" in flat(text) and "never yours to skip" in flat(text),
           "the exception is not closed off")
     return p
 
@@ -3961,6 +3962,7 @@ ALLOWED = [
     "python3 .efficiency/integrate.py thaw", "python3 .efficiency/integrate.py thaw --retry --wait",
     "python3 .efficiency/integrate.py approve worktree-a", "python3 .efficiency/integrate.py drop worktree-a",
     "python3 .efficiency/integrate.py run",
+    "python3 .efficiency/lanes.py level", "python3 .efficiency/lanes.py level src/a.py README.md",
     "python3 .efficiency/activity.py", "python3 .efficiency/activity.py stop",
     "python3 .efficiency/activity.py stop --everywhere", "python3 .efficiency/activity.py resume",
 ]

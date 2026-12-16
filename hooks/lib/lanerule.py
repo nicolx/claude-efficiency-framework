@@ -6,7 +6,7 @@ finished work and stopped, one run in three on Haiku. One text, so the two place
 """
 
 LANE_RULE = (
-    "This session is a lane, a worktree of its own: work committed here with the gate green is not "
+    "This session is a lane, a worktree of its own: work committed here is not "
     "done until it has landed. Run `python3 .efficiency/lanes.py integrate --wait` yourself, in this "
     "turn, before you report, and report where it landed. Never leave it as a command for the "
     "developer.")
