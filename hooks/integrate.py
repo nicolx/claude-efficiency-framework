@@ -644,8 +644,6 @@ def wait_for(project, d, branch):
         if gate:
             print("  gate: " + gate)
         for r in after:
-            if r.get("confirm") or r.get("waits"):
-                ship.update(r["_path"], reported=True)
             print("  after: %s — %s%s" % (r.get("label"), r.get("status"),
                                          " (%s)" % r["note"] if r.get("note") else
                                          " (NOT run: it cannot be undone, the developer decides; ask them)"
@@ -653,6 +651,11 @@ def wait_for(project, d, branch):
                                          " (NOT run: it comes after `%s`)" % r["waits"] if r.get("waits") else
                                          " (a task step: yours to do now)" if r.get("status") == "todo"
                                          else ""))
+        left = [r for r in after if r.get("confirm") or r.get("waits")]
+        if any(r.get("confirm") for r in left):
+            # Whole: the reason, and what a yes and a no run. Not marked as told: a lane waiting here
+            # has nobody to ask, and the developer's own session hears it at its next prompt.
+            print(ship.todo_text("integrate", sorted(left, key=lambda r: not r.get("confirm"))))
         return 1 if any(r.get("status") == "failed" for r in after) else 0
     if not status:
         print("%s: no entry in the queue" % branch)
@@ -753,6 +756,8 @@ def deliver_held(project, d):
          "_path": entry_path(d, HELD_ENTRY)}
     remote = setting(project, "queue_remote", "origin")
     has_remote = git("remote", "get-url", remote, cwd=project)[0] == 0
+    if has_remote and git("fetch", "-q", remote, base, cwd=project, timeout=300)[0] == 0:
+        git("merge", "--ff-only", "-q", "%s/%s" % (remote, base), cwd=project)
     doing(e, "push")
     _, failure = push_step(project, e, remote, base, has_remote, only_held=True)
     try:

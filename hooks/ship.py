@@ -566,8 +566,12 @@ def ask(command, cwd, env):
     try:
         out = p.communicate(timeout=limit)[0].decode("utf-8", "replace").strip()
     except subprocess.TimeoutExpired:
-        os.killpg(p.pid, signal.SIGKILL)
-        p.communicate()
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            pass   # it has gone, and something it left behind still holds its output
+        p.stdout.close()
+        p.wait()
         return False, "`%s` did not answer in %ds" % (command, limit)
     return p.returncode == 0, out or "`%s` exited %d" % (command, p.returncode)
 
@@ -677,7 +681,8 @@ def follow(parent, label, command):
         except OSError:
             pass
         handed.append(record)
-    settle_held(cwd)
+    if os.environ.get("EFFICIENCY_QUEUE_ENTRY"):   # what the queue put off, only the queue settles
+        settle_held(cwd)
     todo = [r for r in handed if r]
     if todo:
         lines.append(todo_text(label, todo))

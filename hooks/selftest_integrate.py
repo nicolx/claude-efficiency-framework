@@ -587,6 +587,12 @@ def case_steps_put_off_are_never_lost():
         os.remove(os.path.join(r.dir, ".git", "efficiency", "queue", "paused.json"))
         r.q("drop", "worktree-a")
         sh.write(held(r), {"from": "deploy", "at": time.time()})
+        r.policy("after:\n" + deploy % ("echo x >> " + live) + '  - when: push\n    run: "true"\n')
+        r.git("commit", "-qam", "policy")
+        other = dict(r.env)
+        subprocess.run([sys.executable, os.path.join(HERE, "ship.py"), "--label", "push", "--", "true"],
+                       cwd=r.dir, env=other, capture_output=True)
+        check("another session's push, with steps of its own, leaves what the queue owes", os.path.exists(held(r)))
         call("import integrate; integrate.kick('.')")
         end = time.time() + 30
         while os.path.exists(held(r)) and time.time() < end:
@@ -605,6 +611,23 @@ def case_steps_put_off_are_never_lost():
         code, out = r.q("thaw", "--retry", "--wait")
         check("a put-off step that fails freezes the queue, and `thaw --retry` runs it again",
               frozen_ and code == 0 and not r.frozen(), out)
+    finally:
+        r.done()
+
+
+def case_the_question_survives_the_wait():
+    r = Repo(policy_extra='after:\n  - when: integrate\n    label: deploy\n    run: "true"\n'
+                          '    safe_if: "echo it drops the orders table; false"\n')
+    try:
+        r.lane("s", {"s.txt": "s"})
+        _, out = r.q("submit", "worktree-s", "--wait")
+        check("whoever waits for a refused step gets the reason and the command for a yes and for a no",
+              "drops the orders table" in out and "--step" in out and "--dismiss" in out, out)
+        said = subprocess.run([sys.executable, os.path.join(HERE, "prompt-reminder.py")], cwd=r.dir,
+                              env=dict(r.env, CLAUDE_PROJECT_DIR=r.dir), capture_output=True, text=True,
+                              input=json.dumps({"prompt": "hello", "cwd": r.dir, "session_id": "x"})).stdout
+        check("…and the developer's own session still hears it, when a lane was the one waiting",
+              "drops the orders table" in said, said)
     finally:
         r.done()
 
@@ -3728,7 +3751,7 @@ def run():
              case_prune_ignores_caffeinate,
              case_session_is_told_to_leave_a_landed_worktree, case_diverged_base_recovers,
              case_local_commits_are_not_the_queues_to_rebase,
-             case_no_stamp_declared, case_stamp_commits_once, case_gate_skip, case_gate_is_proportional, case_one_deploy_for_the_whole_queue, case_steps_put_off_are_never_lost, case_a_rolled_back_deploy_freezes, case_quick_gate_on_the_other_two_paths, case_stamp_fails, case_gate_red_after_stamp,
+             case_no_stamp_declared, case_stamp_commits_once, case_gate_skip, case_gate_is_proportional, case_one_deploy_for_the_whole_queue, case_the_question_survives_the_wait, case_steps_put_off_are_never_lost, case_a_rolled_back_deploy_freezes, case_quick_gate_on_the_other_two_paths, case_stamp_fails, case_gate_red_after_stamp,
              case_stamp_without_changes, case_resubmit_with_no_new_work_is_a_noop, case_stamp_base_moved_during_resume,
              case_two_stamped_lanes_either_order, case_review_survives_a_clean_rebase,
              case_review_refused_when_the_patch_changed,
