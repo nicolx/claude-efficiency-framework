@@ -44,6 +44,7 @@ The exit code is the command's own. A defect of the diary never changes it: a
 broken record costs a report, a changed exit code would lie about the push.
 """
 
+import contextlib
 import fnmatch
 import json
 import os
@@ -53,6 +54,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 
 MARKER = "efficiency-ship"
@@ -310,6 +312,61 @@ def prune(d):
                 os.remove(p)
     except OSError:
         pass
+
+
+# ── one full gate at a time on this machine ─────────────────────────────────
+
+def machine_dir():
+    """What every project on this machine shares: the list of them, and the turn for a full gate."""
+    return os.environ.get("EFFICIENCY_ACTIVITY_DIR") or os.path.join(
+        os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude"),
+        "efficiency-activity")
+
+
+@contextlib.contextmanager
+def gate_turn(project, wait, told=None):
+    """Hold this machine's turn for a full gate, waiting for whoever has it up to `wait` seconds.
+
+    Two suites side by side take longer than one after the other, and leave the developer no machine
+    to work on. It can only ever delay: past `wait`, or when the turn cannot be taken at all, the gate
+    runs anyway. The lock is the kernel's (flock), so a holder that dies, however it dies, frees it.
+    `told(name)` is called once, when there is someone to wait for. Yields the environment for the
+    gate: one that starts gates of its own (this plugin's does) must not wait for itself."""
+    env = dict(os.environ, EFFICIENCY_GATE_TURN="held")
+    # A throwaway project (a selftest, an eval) never queues with the developer's real ones.
+    throwaway = os.path.realpath(project).startswith(os.path.realpath(tempfile.gettempdir()) + os.sep)
+    fd = None
+    if wait > 0 and not os.environ.get("EFFICIENCY_GATE_TURN") \
+            and (os.environ.get("EFFICIENCY_ACTIVITY_DIR") or not throwaway):
+        try:
+            import fcntl
+            os.makedirs(machine_dir(), exist_ok=True)
+            fd = os.open(os.path.join(machine_dir(), "gate.lock"), os.O_RDWR | os.O_CREAT, 0o644)
+            end, said = time.time() + wait, False
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    os.ftruncate(fd, 0)
+                    os.pwrite(fd, json.dumps({"project": os.path.basename(project), "at": time.time(),
+                                              "pid": os.getpid()}).encode(), 0)
+                    break
+                except BlockingIOError:
+                    if time.time() > end:
+                        break
+                if told and not said:
+                    said = True
+                    try:
+                        told(json.loads(os.pread(fd, 4096, 0)).get("project") or "another project")
+                    except ValueError:
+                        told("another project")
+                time.sleep(1)
+        except (ImportError, OSError):
+            pass
+    try:
+        yield env
+    finally:
+        if fd is not None:
+            os.close(fd)   # and with it the lock, when it was ours
 
 
 # ── the steps declared after a job ───────────────────────────────────────────

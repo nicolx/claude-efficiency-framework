@@ -628,6 +628,8 @@ def wait_for(project, d, branch):
         # No live runner for a few seconds — a dirty main checkout paused it, or
         # an entry ahead did: waiting longer changes nothing.
         idle = 0 if held_by_other(project) else idle + 1
+        if str((e.get("doing") or {}).get("step")).startswith(WAITS_FOR_GATE):
+            start += 1   # another project's gate is not this integration taking long
         if idle >= 5:
             ahead = [x for x in entries(d) if x.get("status") == "queued" and x.get("detail")]
             stalled = (e.get("detail") or (ahead[0].get("detail") if ahead else "")
@@ -655,7 +657,7 @@ def wait_for(project, d, branch):
         if any(r.get("confirm") for r in left):
             # Whole: the reason, and what a yes and a no run. Not marked as told: a lane waiting here
             # has nobody to ask, and the developer's own session hears it at its next prompt.
-            print(ship.todo_text("integrate", sorted(left, key=lambda r: not r.get("confirm"))))
+            print(ship.todo_text("integrate", sorted(left, key=lambda r: r.get("started", 0))))
         return 1 if any(r.get("status") == "failed" for r in after) else 0
     if not status:
         print("%s: no entry in the queue" % branch)
@@ -1291,8 +1293,7 @@ def integrate(project, d, e):
                 mark(e, "stamp", "ok", e.get("stamp_subject") or "")
                 gate, waived = gate_for(project, gate, base, sha, e.get("complex"))
                 if gate:
-                    doing(e, "quick gate" if waived else "gate")
-                    code, log = run_gate(d, e, gate, tmp)
+                    code, log = run_gate(d, e, gate, tmp, project, quick=bool(waived))
                     if code != 0:
                         if sha != tip:
                             _, changed = git("diff", "--name-only", tip, sha, cwd=project)
@@ -1343,8 +1344,7 @@ def integrate(project, d, e):
             # gate runs was never gated, so it is not what lands (G-UNSTAMPED-LATE-COMMIT).
             gate, waived = gate_for(project, gate, base, tip, e.get("complex"))
             if gate:
-                doing(e, "quick gate" if waived else "gate")
-                code, log = run_gate(d, e, gate, wt)
+                code, log = run_gate(d, e, gate, wt, project, quick=bool(waived))
                 # The autopilot's rule, one rule in one place: green is exit 0.
                 if code != 0:
                     return premerge(project, d, e, "gate", "the gate `%s` exited %s on the rebased %s. Log: %s\n%s"
@@ -1587,12 +1587,22 @@ def waived_files(project, files):
     return "skipped: all %d changed file(s) match queue.gate_skip" % len(files)
 
 
-def run_gate(d, e, gate, cwd):
-    """(exit code, log path) of the gate run in `cwd`."""
+WAITS_FOR_GATE = "waiting for the gate of "
+
+
+def run_gate(d, e, gate, cwd, project, quick=False):
+    """(exit code, log path) of the gate run in `cwd`. A full one waits for the turn of this machine
+    (ship.gate_turn), for as long as `queue.gate_wait` says; a quick one never does."""
     log = os.path.join(d, "gate-%s.log" % e["branch"].replace("/", "__"))
     try:
-        with open(log, "w") as fh:
-            p = subprocess.run(gate, shell=True, cwd=cwd, stdout=fh, stderr=subprocess.STDOUT,
+        wait = 0 if quick else int(setting(project, "gate_wait", "1800") or 0)
+    except ValueError:
+        wait = 1800
+    try:
+        with open(log, "w") as fh, ship.gate_turn(project, wait, lambda who: doing(e, WAITS_FOR_GATE + who)) as env:
+            e["gate_began"] = time.time()
+            doing(e, "quick gate" if quick else "gate")
+            p = subprocess.run(gate, shell=True, cwd=cwd, env=env, stdout=fh, stderr=subprocess.STDOUT,
                                timeout=GATE_TIMEOUT)
         code = p.returncode
     except subprocess.TimeoutExpired:
@@ -1671,7 +1681,7 @@ def rebase_onto_remote(project, d, e, remote, base, why):
                 % (base, remote, base, base, files.replace("\n", ", ") or "?", out[-800:]))
     gate = queue_gate(project)
     if gate:
-        code, log = run_gate(d, e, gate, project)
+        code, log = run_gate(d, e, gate, project, project)
         if code != 0:
             git("reset", "--hard", "-q", before, cwd=project)   # the base as it was: nothing half-done
             return ("%s and %s/%s had diverged; %s rebased onto the remote, but the gate `%s` exited %s "
@@ -2069,8 +2079,7 @@ def _deliver_in_place(project, d, session, reg_path, auto, message):
             setup = setting(project, "worktree_setup", "")
             if setup:
                 subprocess.run(setup, shell=True, cwd=tmp, capture_output=True, timeout=GATE_TIMEOUT)
-            doing(e, "quick gate" if waived else "gate")
-            code, log = run_gate(d, e, gate, tmp)
+            code, log = run_gate(d, e, gate, tmp, project, quick=bool(waived))
             if code != 0:
                 return inplace_fail(project, reg_path, e, "the gate `%s` exited %s. Log: %s\n%s"
                                     % (gate, code, log, ship.log_tail({"log": log}, 25)), True, tree)

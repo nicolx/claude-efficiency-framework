@@ -57,6 +57,7 @@ written by this script. A model that could edit them could grant itself an
 unbounded run.
 """
 
+import contextlib
 import hashlib
 import json
 import math
@@ -989,11 +990,21 @@ def measure_spend(transcript, since, by_model=False):
         return None
 
 
+GATE_TURN_WAIT = 240   # with GATE_TIMEOUT it stays inside this hook's own timeout (hooks.json)
+
+
 def run_gate(command, cwd):
     """(ok, output). `ok` is None when the gate itself could not be run."""
     try:
-        done = subprocess.run(command, shell=True, cwd=cwd,
-                              capture_output=True, text=True, timeout=GATE_TIMEOUT)
+        sys.path.insert(0, HERE)
+        import ship
+        turn = ship.gate_turn(cwd, GATE_TURN_WAIT)
+    except Exception:   # rule 2: no turn to wait for is no reason not to run the gate
+        turn = contextlib.nullcontext(None)
+    try:
+        with turn as env:
+            done = subprocess.run(command, shell=True, cwd=cwd, env=env,
+                                  capture_output=True, text=True, timeout=GATE_TIMEOUT)
     except subprocess.TimeoutExpired:
         return False, "the gate did not finish within %ds" % GATE_TIMEOUT
     except (OSError, subprocess.SubprocessError) as exc:

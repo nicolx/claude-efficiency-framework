@@ -77,7 +77,9 @@ def usual_gate(es):
     for e in sorted(es, key=lambda e: e.get("done") or 0, reverse=True):
         steps = e.get("steps") or {}
         gate = steps.get("gate") or {}
-        before = max([(steps.get(s) or {}).get("at") or 0 for s in ("rebase", "stamp")])
+        # Not the wait for another project's gate: how long this one takes is what is asked.
+        before = max([(steps.get(s) or {}).get("at") or 0 for s in ("rebase", "stamp")]
+                     + [e.get("gate_began") or 0])
         if (e.get("status") == "done" and before and gate.get("at", 0) > before
                 and not gate.get("detail")):   # skipped, or the quick one
             took.append(gate["at"] - before)
@@ -203,10 +205,7 @@ def registry():
     """Where this machine's adopting projects are remembered: work outlives its session, so a
     project with a deploy running and nobody in it must still be found, and so must one that was
     stopped and is to be resumed."""
-    d = os.environ.get("EFFICIENCY_ACTIVITY_DIR") or os.path.join(
-        os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude"),
-        "efficiency-activity")
-    return os.path.join(d, "projects.json")
+    return os.path.join(ship.machine_dir(), "projects.json")
 
 
 def known():
@@ -334,7 +333,7 @@ def stop_queue(root):
             e = entry_of(d, pid) if (ship.read(lock) or {}).get("pid") == pid else None
             step = step_now(e)[0] if e else ""
             table = processes()   # unreadable: the gate could not be ended with its runner
-            if step in KILLABLE and pid in table:
+            if (step in KILLABLE or step.startswith(integrate.WAITS_FOR_GATE)) and pid in table:
                 children = below(table, pid)
                 send(pid, signal.SIGKILL)
                 end_tree(children)

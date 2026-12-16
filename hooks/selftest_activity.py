@@ -213,6 +213,90 @@ def case_leftover_waits():
           activity.said(heredoc))
 
 
+def case_one_full_gate_on_the_machine():
+    side = tempfile.mkdtemp(prefix="turn-selftest-")
+    log = os.path.join(side, "log")
+    slow = "echo in-$NAME >> %s; sleep 3; echo out-$NAME >> %s" % (log, log)
+    took = lambda: open(log).read().split() if os.path.exists(log) else []
+    a = Repo(gate=slow)
+    b = Repo(gate=slow, policy_extra='levels:\n  quick_gate: "echo quick-$NAME >> %s"\n  small_lines: 3\n' % log)
+    for r, name in ((a, "a"), (b, "b")):
+        r.env.update(NAME=name, EFFICIENCY_ACTIVITY_DIR=os.path.join(side, "machine"))
+        r.env.pop("EFFICIENCY_GATE_TURN", None)   # this suite runs inside a gate that holds the real one
+
+    def until(what, seconds=60):
+        end = time.time() + seconds
+        while not what() and time.time() < end:
+            time.sleep(0.05)
+        return what()
+    try:
+        a.lane("x", {"x.txt": "x\n" * 9})
+        b.lane("y", {"y.txt": "y\n" * 9})
+        a.q("submit", "worktree-x", "--no-run")
+        b.q("submit", "worktree-y", "--no-run")
+        pa = a.runner()
+        until(lambda: "in-a" in took())
+        pb = b.runner()
+        name = os.path.basename(a.dir)
+        check("a second project's full gate waits, and says for whom",
+              until(lambda: "waiting for the gate of " + name in b.act("show"), 10), b.act("show"))
+        pa.wait(timeout=60), pb.wait(timeout=60)
+        check("…then runs, one after the other", took() == ["in-a", "out-a", "in-b", "out-b"], took())
+        e = b.entry("worktree-y")
+        check("…and the wait is not counted in how long its gate takes", 0 < activity.usual_gate([e]) < 5,
+              activity.usual_gate([e]))
+
+        os.remove(log)
+        a.lane("x2", {"x2.txt": "x\n" * 9})
+        b.lane("y2", {"y2.txt": "y\n"})
+        a.q("submit", "worktree-x2", "--no-run")
+        pa = a.runner()
+        until(lambda: "in-a" in took())
+        b.q("submit", "worktree-y2", "--wait")
+        check("a quick gate does not wait", took()[:2] == ["in-a", "quick-b"], took())
+        pa.wait(timeout=60)
+
+        os.remove(log)
+        a.lane("x3", {"x3.txt": "x\n" * 9})
+        b.lane("y3", {"y3.txt": "y\n" * 9})
+        a.q("submit", "worktree-x3", "--no-run")
+        b.q("submit", "worktree-y3", "--no-run")
+        pa = a.runner()
+        until(lambda: "in-a" in took())
+        pb = b.runner()
+        until(lambda: "waiting for the gate" in b.act("show"), 10)
+        b.act("stop")
+        pb.wait(timeout=60)
+        check("one that waits can be stopped like one that runs",
+              b.entry("worktree-y3").get("status") == "queued" and "in-b" not in took(), b.entry("worktree-y3"))
+        os.killpg(pa.pid, signal.SIGKILL)
+        pa.wait()
+        start = time.time()
+        b.act("resume")
+        check("a holder killed outright frees the turn at once",
+              until(lambda: "in-b" in took(), 20) and time.time() - start < 10, took())
+        until(lambda: b.entry("worktree-y3").get("status") == "done")
+
+        import ship
+        os.environ["EFFICIENCY_ACTIVITY_DIR"], held = os.path.join(side, "machine"), os.environ.pop(
+            "EFFICIENCY_GATE_TURN", None)
+        try:
+            with ship.gate_turn("/p/one", 5) as env:
+                check("a gate that starts gates of its own does not wait for itself",
+                      env.get("EFFICIENCY_GATE_TURN") == "held")
+                start = time.time()
+                with ship.gate_turn("/p/two", 1):
+                    check("past the wait it runs anyway", 1 <= time.time() - start < 5, time.time() - start)
+        finally:
+            os.environ.pop("EFFICIENCY_ACTIVITY_DIR")
+            if held:
+                os.environ["EFFICIENCY_GATE_TURN"] = held
+    finally:
+        a.done()
+        b.done()
+        shutil.rmtree(side, ignore_errors=True)
+
+
 def case_small_readers():
     check("elapsed times are read as ps writes them",
           [activity.seconds(x) for x in ("00:07", "02:03:04", "04-02:25:07")] == [7, 7384, 354307])
@@ -407,7 +491,7 @@ def case_an_old_session_does_not_downgrade_the_tools():
         r.done()
 
 
-CASES = [case_an_old_session_does_not_downgrade_the_tools, case_exclude_keeps_the_last_rule, case_in_place_waits_for_the_resume, case_everywhere_both_ways,
+CASES = [case_one_full_gate_on_the_machine, case_an_old_session_does_not_downgrade_the_tools, case_exclude_keeps_the_last_rule, case_in_place_waits_for_the_resume, case_everywhere_both_ways,
          case_stop_spares_a_deploy_beside_a_dead_runners_entry, case_second_stop_spares_the_rebase,
          case_small_readers, case_leftover_waits, case_stop_during_the_gate,
          case_stop_leaves_a_delivery_to_finish]

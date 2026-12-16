@@ -1940,6 +1940,7 @@ def case_unusable_temp_location_fails_the_step():
         with open(os.path.join(td, "efficiency-stamp"), "w") as fh:
             fh.write("not a directory")
         r.env["TMPDIR"] = td
+        r.env["EFFICIENCY_GATE_TURN"] = "held"   # no longer recognised as throwaway: keep off the real turn
         wt = os.path.join(r.dir, ".claude", "worktrees", "a")
         dep(r, wt)
         snap = lane_snapshot(r, wt, "worktree-a")

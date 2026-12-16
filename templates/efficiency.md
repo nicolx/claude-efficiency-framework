@@ -236,6 +236,9 @@ queue:
   # outside, or a stamp that writes outside, and it runs. `*` stays in one directory, `**`
   # crosses them; both sides of a rename count. Declare only what your gate truly ignores.
   gate_skip: []
+  # One full gate at a time on this machine, across every project: how long one waits for
+  # another's, in seconds, before running anyway. 0: never wait. A quick gate never does.
+  gate_wait: 1800
   fix_retries: 2
   # How long a release or deploy run through `integrate.py exclusive` waits
   # for a running integration, in seconds, before giving up.
