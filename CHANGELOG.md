@@ -15,6 +15,19 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.54.1] — 2026-12-16
+
+### Fixed — a lane whose branch and worktree are both gone can be closed
+
+`lanes.py close <name> --abandon` refused a lane whose branch had been removed by hand without
+landing ("no branch left to check"), so its record stayed open, and counted as an open lane, for
+good. It now closes it when git says the branch is not there and the worktree does not exist; a
+plain `close` says to use `--abandon`.
+
+Two selftest checks no longer fail by timing: one told "went ahead" from "waited" by a margin a
+loaded machine could use up, the other went on at the push, while the delivery was still dropping
+its registry.
+
 ## [0.54.0] — 2026-12-16
 
 ### Changed — the reviewer starts by itself only on critical paths
