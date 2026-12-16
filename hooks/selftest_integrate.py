@@ -3776,6 +3776,235 @@ def case_remove_and_session_end_settle_a_vanished_entry():
         r.done()
 
 
+def read_by(r, cwd, *rounds, at=None):
+    """A reviewer's transcript (§ NEW-reviewer-transcript): per round, its Bash commands then its
+    handback, all PASS; then the copies of the first round's calls the platform appends."""
+    from datetime import datetime, timezone
+    path = os.path.join(r.root, "reviewer.jsonl")
+    ts = datetime.fromtimestamp(at or time.time(), timezone.utc).isoformat().replace("+00:00", "Z")
+
+    def call(name, value, **row):
+        return json.dumps(dict(row, message={"content": [{"type": "tool_use", "name": name, "input": value}]})) + "\n"
+
+    with open(path, "w") as fh:
+        for commands in rounds:
+            for c in commands:
+                fh.write(call("Bash", {"command": c}, type="assistant", cwd=cwd, timestamp=ts))
+            fh.write(call("SubagentHandback", {"message": "Verdict: PASS"}, type="assistant", cwd=cwd, timestamp=ts))
+        for c in rounds[0]:
+            fh.write(call("Bash", {"command": c}, type="api-request-blob"))
+    return path
+
+
+def verdicts(r):
+    d = os.path.join(r.dir, ".git", "efficiency", "queue", "reviews")
+    out = set()
+    for n in os.listdir(d) if os.path.isdir(d) else []:
+        if n.endswith(".json"):
+            with open(os.path.join(d, n)) as fh:
+                rec = json.load(fh)
+            if rec["sha"] + ".json" != n:
+                out.add("misfiled " + n)
+            out.add((rec["branch"][len("worktree-"):], rec["verdict"]))
+    return out
+
+
+def case_verdict_goes_where_the_branch_lives():
+    """G-REVIEW-OTHER-REPO: the session sits in A, the branch it had reviewed may not."""
+    a, b = Repo(), Repo()
+    try:
+        x, _ = review_lane(a, "x")
+        y, _ = review_lane(a, "y", {"y.py": "1\n"})
+        z, _ = review_lane(b, "z", {"z.py": "1\n"})
+        w, _ = review_lane(b, "w", {"w.py": "1\n"})
+
+        def judge(cwd, *rounds, at=None):
+            """(verdicts in A, verdicts in B) of one review, from a clean slate."""
+            for r in (a, b):
+                shutil.rmtree(os.path.join(r.dir, ".git", "efficiency", "queue", "reviews"), ignore_errors=True)
+            code = a.review(cwd, text="", transcript=read_by(a, cwd, *rounds, at=at))
+            return (verdicts(a), verdicts(b)) if code == 0 else "exit %s" % code
+
+        ok = lambda name: {(name, "PASS")}
+        got = judge(x, ["cd %s && git diff main...worktree-z 2>/dev/null | head" % z, "cd /tmp; ls"])
+        check("a branch of another repository: its verdict is recorded there, not on the session's commit",
+              got == (set(), ok("z")), got)
+        code, out = submit_critical(a, "x")
+        check("…the session's own branch is refused, and told what was read instead",
+              code != 0 and "worktree-z of" in out and "old hook" not in out, out)
+        code, out = submit_critical(b, "z")
+        check("…and the reviewed branch is accepted by its queue", code == 0, out)
+        b.q("drop", "worktree-z")
+
+        got = judge(x, ["git -C '%s' diff --stat main...HEAD" % z])
+        check("git -C and HEAD name the branch checked out there", got == (set(), ok("z")), got)
+        got = judge(x, ["W=%s; cd \"$W\"\ngit diff main...HEAD -- z.py" % z])
+        check("…so does a directory held in a variable", got == (set(), ok("z")), got)
+        got = judge(x, ["git diff main...worktree-y"])
+        check("another branch of the same repository gets the verdict, not the session's",
+              got == (ok("y"), set()), got)
+        got = judge(a.dir, ["git diff main...HEAD", "git diff main...worktree-x"])
+        check("a session on the base records on the branch it had reviewed", got == (ok("x"), set()), got)
+        got = judge(x, ["git diff main...HEAD"], ["cd %s && git diff main...HEAD" % z])
+        check("a later round on another branch counts for that one, whatever the replayed rows say",
+              got == (set(), ok("z")), got)
+
+        got = judge(x, ["git diff main...HEAD", "cd %s && git diff main...HEAD" % z])
+        check("the session's branch among those read keeps the verdict", got == (ok("x"), set()), got)
+        got = judge(x, ["(cd %s && git log -1); git diff main...HEAD" % z])
+        check("…a subshell's cd does not outlive it", got == (ok("x"), set()), got)
+        got = judge(x, ["ls", "git diff --stat"])
+        check("…and so does a review with no range at all", got == (ok("x"), set()), got)
+        clone = os.path.join(a.root, "clone")
+        subprocess.run(["git", "clone", "-q", "-b", "worktree-x", a.dir, clone], check=True)
+        got = judge(x, ["cd %s && git diff origin/main...HEAD" % clone])
+        check("a scratch clone of the session's work does not take the verdict", got == (ok("x"), set()), got)
+        tried = os.path.join(a.root, "tried")
+        subprocess.run(["git", "init", "-q", tried], check=True)
+        a.git("commit", "-q", "--allow-empty", "-m", "t", cwd=tried)
+        got = judge(x, ["cd %s && git log" % tried])
+        check("…nor does a repository made in a temporary directory", got == (ok("x"), set()), got)
+        import integrate
+        temp, integrate.in_temp = integrate.in_temp, lambda path: False
+        try:
+            e = integrate.reviewed_elsewhere(read_by(a, x, ["cd %s && git log" % tried]), x, "worktree-x")
+        finally:
+            integrate.in_temp = temp
+        check("…but one anywhere else is evidence the session's commit was not what was read",
+              e and not e.get("branch") and tried in e["why"], e)
+
+        got = judge(x, ["cd %s && git diff main...HEAD" % z, "cd %s && git diff main...HEAD" % w])
+        check("two branches, neither the session's: recorded on none", got == (set(), set()), got)
+        for r, name in ((a, "x"), (b, "z")):
+            code, out = submit_critical(r, name)
+            check("…and the refusal of %s says so" % name,
+                  code != 0 and "worktree-w of" in out and "diffs end in this branch only" in out, out)
+        got = judge(x, ["cd %s && git show %s" % (z, b.git("rev-parse", "worktree-z"))])
+        check("another repository read by commit id only: recorded on none", got == (set(), set()), got)
+
+        got = judge(x, ["cd %s && git diff main...HEAD" % z], at=time.time() - 3600)
+        check("a branch that moved after it was read has no PASS",
+              got == (set(), {("z", "PASS-ON-AN-EARLIER-COMMIT")}) and submit_critical(b, "z")[0] != 0, got)
+        b.write("stray.py", "s\n", cwd=z)
+        got = judge(x, ["cd %s && git diff main...HEAD" % z])
+        check("…nor has one whose own worktree holds uncommitted changes",
+              got == (set(), {("z", "PASS-WITH-UNCOMMITTED-CHANGES")}) and submit_critical(b, "z")[0] != 0, got)
+        b.git("worktree", "remove", "--force", z)
+        b.write("stray.txt", "s\n")
+        got = judge(x, ["cd %s && git diff main...worktree-z" % b.dir])
+        check("a branch with no worktree is not held to what the main checkout holds",
+              got == (set(), ok("z")), got)
+
+        bad = os.path.join(a.root, "bad.jsonl")
+        with open(bad, "w") as fh:
+            fh.write('{"tool_use"\n["tool_use"]\n{"type":"assistant","message":{"content":[{"type":"tool_use",'
+                     '"name":"Bash","input":{}}, 7]}}\n{"type":"assistant","cwd":3,"message":{"content":['
+                     '{"type":"tool_use","name":"Bash","input":{"command":"git diff a..b"}}]}}\n')
+        for path in (bad, os.path.join(a.root, "missing.jsonl")):
+            shutil.rmtree(os.path.join(a.dir, ".git", "efficiency", "queue", "reviews"), ignore_errors=True)
+            code = a.review(x, transcript=path)
+            check("%s: recorded on the session's commit, as ever" % os.path.basename(path),
+                  code == 0 and verdicts(a) == ok("x"), verdicts(a))
+    finally:
+        a.done()
+        b.done()
+
+
+def case_in_place_grant_during_delivery():
+    """G-INPLACE-PRUNE-RACE: a grant comes before its edit, so it must outlive a delivery that
+    finds the file clean."""
+    t = InPlace()
+    try:
+        r = t.r
+        r.gate = "sh %s/grant.sh" % r.root
+        r.policy(SKIP_POLICY)
+        r.git("commit", "-qam", "gate")
+        r.git("push", "-q", "origin", "main")
+        with open(os.path.join(r.root, "grant.sh"), "w") as fh:
+            fh.write("%s -c \"import sys; sys.path.insert(0, '%s'); import lanes\n"
+                     "for f in ('notes/g.md', 'src/x.txt'): print(lanes.in_place_allowed('%s', 's1', [f]))\" > %s/said 2>&1\n"
+                     % (sys.executable, HERE, r.dir, r.root))
+        t.session("s1")
+        t.alone(True)
+        t.allow("s1", ["src/x.txt", "notes/never-edited.md"])
+        t.edit("src/x.txt", "x\n")
+        # The subprocess decides for itself: both are granted as its own or as gate_skip's.
+        code, out = t.deliver("s1")
+        said = open(os.path.join(r.root, "said")).read()
+        check("in place: the delivery lands while two files are granted under it",
+              code == 0 and "src/x.txt" in t.remote_files() and said.count("(True") == 2, out + said)
+        check("…both stay registered, the delivered one too; a clean file granted before it goes",
+              sorted(t.registry("s1").get("files", {})) == ["notes/g.md", "src/x.txt"], t.registry("s1"))
+    finally:
+        t.done()
+
+    t = InPlace()
+    try:
+        import integrate
+        r, lanes = t.r, t.lanes
+        path = lanes.inplace_registry(r.dir, "s1")
+        t.session("s1")
+        t.alone(True)
+        t.allow("s1", ["notes/a.md"])
+        real = {n: getattr(lanes, n) for n in ("dirty_paths", "read", "_claim")}
+        started = time.time()
+
+        def status_then_grant(wt):
+            out = real["dirty_paths"](wt)
+            lanes.dirty_paths = real["dirty_paths"]
+            t.allow("s1", ["notes/b.md"])
+            return out
+        lanes.dirty_paths = status_then_grant
+        try:
+            integrate.inplace_prune(r.dir, path, started)
+        finally:
+            lanes.dirty_paths = real["dirty_paths"]
+        check("a file granted after the status was read survives the prune",
+              sorted(t.registry("s1").get("files", {})) == ["notes/b.md"], t.registry("s1"))
+
+        import threading
+        import contextlib
+        import io
+        threads = []
+
+        def read_and_grant(p):
+            out = real["read"](p)
+            if p == path and not threads:
+                threads.append(threading.Thread(target=t.allow, args=("s1", ["notes/c.md"])))
+                threads[0].start()
+                threads[0].join(1)   # without the claim it is done by now, and then overwritten
+            return out
+
+        def failed():
+            with contextlib.redirect_stdout(io.StringIO()):
+                integrate.inplace_fail(r.dir, path, integrate.inplace_entry(integrate.qdir(r.dir), "s1", "main"),
+                                       "why", True, "t")
+        os.makedirs(integrate.qdir(r.dir), exist_ok=True)
+        lanes.read = read_and_grant
+        try:
+            failed()
+        finally:
+            lanes.read = real["read"]
+        threads[0].join(20)
+        reg = t.registry("s1")
+        check("a file granted while a failure is written down stays, and the failure is counted",
+              "notes/c.md" in reg.get("files", {}) and reg.get("attempts") == 1, reg)
+
+        before = open(path).read()
+        lanes._claim = lambda d: None
+        try:
+            integrate.inplace_prune(r.dir, path, time.time() + 60)
+            failed()
+        finally:
+            lanes._claim = real["_claim"]
+        check("with no claim to be had the registry is left as it was", open(path).read() == before)
+        integrate.inplace_prune(r.dir, path, time.time() + 60)
+        check("…and with it, clean files granted before the delivery go, and the registry with them",
+              not os.path.exists(path) and not os.path.exists(os.path.join(os.path.dirname(path), ".claim")))
+    finally:
+        t.done()
+
+
 def run():
     cases = [case_two_lanes_integrate_in_order, case_lock, case_conflict_starts_a_fix_and_moves_on,
              case_red_gate, case_freeze_and_thaw, case_after_step_failure_freezes, case_notifications_on_landing_and_on_freeze, case_wait_reports_a_stop,
@@ -3813,7 +4042,8 @@ def run():
              case_vanished_entry_ignores_an_earlier_landing, case_branch_tip_is_recorded_and_refreshed,
              case_vanished_needs_both_gone, case_vanished_leaves_other_entries_alone,
              case_vanished_loses_to_a_resubmission, case_vanished_while_queued_ends_the_wait,
-             case_remove_and_session_end_settle_a_vanished_entry]
+             case_remove_and_session_end_settle_a_vanished_entry,
+             case_verdict_goes_where_the_branch_lives, case_in_place_grant_during_delivery]
     for c in cases:
         CASE[0] = c.__name__
         try:

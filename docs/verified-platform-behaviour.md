@@ -2418,6 +2418,7 @@ bash scripts/probes/session-messaging-projects.sh  # the same across two project
 bash scripts/probes/stop-systemmessage.sh       # a Stop hook's systemMessage with no decision: shown, model not woken
 bash scripts/probes/worktree-liveness.sh        # a live session is a process with its cwd in the worktree; a finished one leaves none
 bash scripts/probes/subagent-stop.sh           # SubagentStop for efficiency:reviewer: agent_type, last_assistant_message, cwd (a few cents of Opus)
+bash scripts/probes/reviewer-transcript.sh     # which branch each reviewer read, from the transcripts already here (free)
 bash scripts/probes/plugin-eval.sh                # what the eval runner gives a suite, and what a session is told
 bash scripts/probes/injection-limit.sh            # how much of a SessionStart injection reaches the model
 bash scripts/probes/parallel-lanes.sh forkbg     # --bg --resume --fork-session from a lane's worktree: context, new id, same folder

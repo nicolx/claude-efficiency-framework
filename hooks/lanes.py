@@ -1837,7 +1837,7 @@ def in_place_allowed(main, session, files, action="edit"):
         plans = [f for _, r in session_plans(main, session) for f in r.get("files", [])
                  if untracked_in(main, f) and not path_tier(main, f)]
         for f in files + plans:
-            rec["files"].setdefault(f, {"since": now, "by": how})
+            rec["files"].setdefault(f, {"since": now, "by": how})["granted"] = now   # the latest grant
         rec["updated"] = now
         write(inplace_registry(main, session), rec)
         return True, why

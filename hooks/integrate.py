@@ -69,13 +69,16 @@ The proof is keyed on the branch's own patch as well as on its tip: a clean
 rebase gives the same changes a new sha, and the queue must not ask for the same
 review again. A PASS recorded for a patch (`git patch-id --verbatim` of
 base...tip, same base) holds for any tip carrying that patch; a changed hunk, an
-added commit or a whitespace-only edit is another patch and has no proof.
+added commit or a whitespace-only edit is another patch and has no proof. The
+proof is kept in the repository of the branch the reviewer's diffs end in, which
+is not always the one its session was in.
 """
 
 import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -379,6 +382,10 @@ def review_diagnosis(d, branch, tip, base):
                 else:
                     other = row
         if not last:
+            if other and other.get("elsewhere"):
+                return (" The reviewer's last run read %s, so its verdict was not recorded on %s: run "
+                        "a new one whose diffs end in this branch only."
+                        % (other["elsewhere"], branch))
             if other:   # the current hook runs, just not from this branch
                 return (" The reviewer's last run was recorded on %s, not on %s: run it from this "
                         "branch's worktree." % (other.get("branch") if other.get("branch") not in ("", "HEAD")
@@ -542,14 +549,173 @@ def note_design(payload):
         fh.write(json.dumps({"at": time.time(), "agent_id": payload.get("agent_id") or ""}) + "\n")
 
 
+# ── which branch a reviewer read ─────────────────────────────────────────────
+
+SHELL_VAR = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
+SHELL_LEAD = ("if", "then", "else", "do", "while", "{", "!", "time")
+
+
+def git_reads(command, cwd):
+    """[(directory, args)] for each `git diff|log|show` a shell command runs; `args` starts
+    with the subcommand. Follows cd, `git -C`, NAME=value and ( ); a directory it cannot
+    work out is None, never a guess."""
+    out, env, stack, words = [], {}, [], []
+    here = cwd
+
+    def moved(base, to):
+        to = os.path.expanduser(to)
+        if "$" in to or "`" in to or to == "-" or not (base or os.path.isabs(to)):
+            return None
+        return os.path.normpath(os.path.join(base or "/", to))
+
+    for line in command.replace("\\\n", " ").splitlines():
+        lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        try:
+            tokens = list(lexer)
+        except ValueError:   # a quote left open: part of a longer string, not a command
+            continue
+        for token in tokens + [";"]:
+            if not token or set(token) - set("();<>|&"):
+                words.append(token)
+                continue
+            w = [SHELL_VAR.sub(lambda m: env.get(m.group(1) or m.group(2), m.group(0)), x) for x in words]
+            words = []
+            while w and (w[0] in SHELL_LEAD or re.match(r"\w+=", w[0])):
+                name, eq, value = w.pop(0).partition("=")
+                if eq:
+                    env[name] = value
+            if w and w[0] in ("cd", "pushd"):
+                here = moved(here, w[1] if len(w) > 1 else "~")
+            elif w and w[0] == "git":
+                at, i = here, 1
+                while i < len(w) and w[i].startswith("-"):
+                    if w[i] == "-C" and i + 1 < len(w):
+                        at = moved(at, w[i + 1])
+                    i += 2 if w[i] in ("-C", "-c") else 1
+                if w[i:i + 1] and w[i] in ("diff", "log", "show"):
+                    out.append((at, w[i:]))
+            for c in token:
+                if c == "(":
+                    stack.append(here)
+                elif c == ")" and stack:
+                    here = stack.pop()
+    return out
+
+
+def diff_end(args):
+    """What a `git diff` compares up to: the right side of `A..B` or `A...B` (HEAD when empty),
+    or the second of two revisions. "" for a diff of the working tree."""
+    revs = [a for a in (args[:args.index("--")] if "--" in args else args)[1:] if not a.startswith("-")]
+    for a in revs:
+        if ".." in a and not a.startswith((".", "/")):
+            return a.rpartition("..")[2] or "HEAD"
+    return revs[1] if len(revs) > 1 else ""
+
+
+def in_temp(path):
+    return any(os.path.realpath(path).startswith(os.path.realpath(t) + os.sep)
+               for t in (tempfile.gettempdir(), "/tmp"))
+
+
+def reviewed_elsewhere(transcript, cwd, branch):
+    """What the reviewer read, when that is evidently not the session's branch; None when it
+    is, or when nothing says otherwise.
+
+    {"common", "branch", "seen"}: the one branch its diffs end in, and when it last read that
+    repository. {"why", "repos"}: not the session's, and not one branch either. The fact is the
+    reviewer's own commands (§ NEW-reviewer-transcript), never what it or its caller says."""
+    mine, named, homes, seen, ended = ship.common_dir(cwd), {}, {}, {}, False
+    marked = lambda c: c == mine or os.path.isdir(os.path.join(c, "efficiency"))   # noqa: E731
+    ends = {}
+
+    def end_branch(common, at, end):
+        """The local branch `end` names, or "": a commit id names none, the base is not reviewed."""
+        if end == "HEAD":
+            code, name = git("symbolic-ref", "-q", "--short", "HEAD", cwd=at)
+            name = name if code == 0 else ""
+        else:
+            name = end if branch_tip(at, end) else ""
+        return "" if name == base_for(os.path.dirname(common), None) else name
+
+    try:
+        fh = open(transcript or "", errors="replace")
+    except OSError:
+        return None
+    with fh:
+        for line in fh:
+            if '"tool_use"' not in line:
+                continue
+            try:
+                row = json.loads(line)
+                if row["type"] != "assistant":   # a copy of an earlier request, not a call
+                    continue
+                for c in row["message"]["content"]:
+                    if c["type"] != "tool_use":
+                        continue
+                    if c["name"] == "SubagentHandback":
+                        ended = True   # what follows is another round, perhaps on another branch
+                    if c["name"] != "Bash":
+                        continue
+                    for at, args in git_reads(c["input"]["command"], row["cwd"]):
+                        common = ship.common_dir(at) if at and os.path.isdir(at) else None
+                        if not common:
+                            continue
+                        homes.setdefault(common, at)
+                        seen[common] = lanes.parse_iso(row.get("timestamp")) or 0
+                        end = diff_end(args) if args[0] == "diff" and marked(common) else ""
+                        if not end:
+                            continue
+                        if (at, end) not in ends:
+                            ends[(at, end)] = end_branch(common, at, end)
+                        if ends[(at, end)]:
+                            if ended:
+                                named, ended = {}, False
+                            named[(common, ends[(at, end)])] = True
+            except (ValueError, LookupError, TypeError, AttributeError):
+                continue
+    if (mine, branch) in named or (not named and (not homes or mine in homes)):
+        return None
+    if len(named) == 1:
+        common, name = next(iter(named))
+        return {"common": common, "branch": name, "seen": seen[common]}
+    if named:
+        return {"why": ", ".join("%s of %s" % (b, os.path.dirname(c)) for c, b in sorted(named)),
+                "repos": {c for c, _ in named}}
+    # Only commit ids, in other repositories. Neither a clone of the session's own work nor a
+    # repository made in a temporary directory to try something out is one.
+    other = {c for c, at in homes.items() if marked(c) or not in_temp(c) and
+             git("cat-file", "-e", git("rev-parse", "HEAD", cwd=at)[1] + "^{commit}", cwd=cwd)[0] != 0}
+    if not other:
+        return None
+    return {"why": "commits of %s, by no branch name" % ", ".join(sorted(os.path.dirname(c) for c in other)),
+            "repos": {c for c in other if marked(c)}}
+
+
+def moved_since(project, branch, seen):
+    """True unless the branch's reflog shows it has not moved after `seen`."""
+    _, out = git("log", "-g", "-1", "--date=unix", "--format=%gd", "refs/heads/" + branch, "--", cwd=project)
+    m = re.search(r"@\{(\d+)\}", out)
+    return not m or int(m.group(1)) > seen
+
+
+def log_review(d, row):
+    os.makedirs(reviews_dir(d), exist_ok=True)
+    with open(os.path.join(reviews_dir(d), "hook.log"), "a") as fh:
+        fh.write(json.dumps(row) + "\n")
+
+
 def hook_subagent_stop(payload):
     """`SubagentStop`: when the reviewer agent finishes, write down its verdict and the
-    commit the session was on (G-REVIEWED-PROOF; the payload is § 36).
+    commit it is about (G-REVIEWED-PROOF; the payload is § 36): the session's HEAD, unless
+    the reviewer's own commands read another branch, whose repository then gets the record
+    (reviewed_elsewhere). When they read several others, or none by name, nobody does.
 
     Never fatal: a hook that cannot record leaves the branch unreviewed, which
     the queue then refuses and says why. A PASS given while the worktree has
     uncommitted changes is not recorded — the reviewer read a diff that does not
-    match any commit the queue could be shown."""
+    match any commit the queue could be shown. Nor is one given on another branch that has
+    moved since the reviewer last read its repository."""
     if payload.get("hook_event_name") == "SubagentStop" and payload.get("agent_type") in ARCHITECTS:
         note_design(payload)
         return
@@ -571,18 +737,33 @@ def hook_subagent_stop(payload):
         branch = git("rev-parse", "--abbrev-ref", "HEAD", cwd=cwd)[1] if tip else ""
     except Exception:   # never fatal: the log line below must still be written
         tip, branch = "", ""
+    try:
+        other = reviewed_elsewhere(payload.get("agent_transcript_path"), cwd, branch)
+    except Exception:   # never fatal, and no looser than before this existed: the session's HEAD
+        other = None
     # Every firing is logged, verdict or not: whether this hook runs at all for a
     # given kind of subagent is the platform fact the proof rests on (§ 40). The
     # branch and commit let a refusal say which of its causes it was (review_diagnosis).
-    os.makedirs(reviews_dir(d), exist_ok=True)
-    with open(os.path.join(reviews_dir(d), "hook.log"), "a") as fh:
-        fh.write(json.dumps({"at": time.time(), "agent_id": payload.get("agent_id") or "",
-                             "verdict": verdict or "", "from": "message" if verdict_of(report) else
-                             ("handback" if verdict else "none"),
-                             "branch": branch, "sha": tip}) + "\n")
+    row = {"at": time.time(), "agent_id": payload.get("agent_id") or "", "verdict": verdict or "",
+           "from": "message" if verdict_of(report) else ("handback" if verdict else "none")}
+    tree, late = cwd, False   # the working tree whose uncommitted changes the reviewer may have read
+    if other and not other.get("branch"):
+        for q in {d} | {qdir(os.path.dirname(c)) for c in other["repos"]}:
+            log_review(q, dict(row, branch="", sha="", elsewhere=other["why"]))
+        return
+    if other:
+        cwd, branch = os.path.dirname(other["common"]), other["branch"]
+        tip, tree = branch_tip(cwd, branch), branch_worktree(cwd, branch)
+        late = moved_since(cwd, branch, other["seen"])
+        if qdir(cwd) != d:
+            log_review(d, dict(row, branch="", sha="", elsewhere="%s of %s" % (branch, cwd)))
+            d = qdir(cwd)
+    log_review(d, dict(row, branch=branch, sha=tip))
     if not verdict or not tip:
         return
-    if verdict == "PASS" and lanes.uncommitted(cwd):
+    if verdict == "PASS" and late:
+        verdict = "PASS-ON-AN-EARLIER-COMMIT"
+    elif verdict == "PASS" and tree and lanes.uncommitted(tree):
         verdict = "PASS-WITH-UNCOMMITTED-CHANGES"
     project = lanes.main_checkout(cwd)
     rec = next((r for r in lanes.records(project) if r.get("branch") == branch and r.get("status") == "open"),
@@ -591,7 +772,7 @@ def hook_subagent_stop(payload):
     record = {"sha": tip, "verdict": verdict, "branch": branch,
               "agent": payload.get("agent_type"), "session": payload.get("session_id") or "",
               "at": time.time(), "base": base}
-    if verdict != "PASS-WITH-UNCOMMITTED-CHANGES":   # the diff read is no commit's: no patch to key on
+    if not verdict.startswith("PASS-"):   # the diff read is no commit's: no patch to key on
         pid = patch_id(cwd, base, tip)
         if pid:
             record["patch_id"] = pid
@@ -1929,16 +2110,42 @@ def inplace_entry(d, session, base):
     return e
 
 
+def inplace_update(reg_path, change):
+    """Apply `change` to a session's registry, under the claim `lanes.in_place_allowed` grants
+    under, so a file granted meanwhile is not lost. False, and nothing written, when the claim
+    cannot be had: a registration kept too long is dropped next time, a lost one never lands."""
+    d = os.path.dirname(reg_path)
+    # Each try waits about 5 s: three outlast lanes.INPLACE_CLAIM_STALE, so a dead holder's goes.
+    claim = lanes._claim(d) or lanes._claim(d) or lanes._claim(d)
+    if not claim:
+        return False
+    try:
+        reg = lanes.read(reg_path)
+        if reg:
+            change(reg)
+            if reg.get("files"):
+                lanes.write(reg_path, reg)
+            else:
+                os.remove(reg_path)
+        return True
+    except OSError:
+        return False
+    finally:
+        try:
+            os.remove(claim)
+        except OSError:
+            pass
+
+
 def inplace_fail(project, reg_path, e, why, counted, tree=""):
     """Write down why delivery stopped. A counted failure raises the registry's
     attempts (read and written here only), and remembers what it failed on."""
-    reg = lanes.read(reg_path) or {}
-    if counted:
-        reg["attempts"] = reg.get("attempts", 0) + 1
-        reg["failed_hash"] = tree
-    reg["last_failure"] = why
-    if reg.get("session"):
-        lanes.write(reg_path, reg)
+    def note(reg):
+        if counted:
+            reg.update(attempts=reg.get("attempts", 0) + 1, failed_hash=tree)
+        reg["last_failure"] = why
+
+    inplace_update(reg_path, note)
     e.update(status="waiting", detail=why, reported=False)
     save(e)
     print("not delivered: " + why)
@@ -1974,6 +2181,7 @@ def deliver_in_place(project, session, auto=False, message=""):
     `auto` (the Stop hook) gives up at once when attempts have reached
     queue.fix_retries + 1, or when the files are exactly what failed last time: a
     red gate is not run again on every turn end. Run by hand it always tries once."""
+    started = time.time()   # before the wait for the lock: see inplace_prune
     project = lanes.main_checkout(project)
     reg_path = lanes.inplace_registry(project, session)
     reg = lanes.read(reg_path) if reg_path else None
@@ -2004,13 +2212,13 @@ def deliver_in_place(project, session, auto=False, message=""):
         time.sleep(2)
     os.environ["EFFICIENCY_QUEUE_HOLDER"] = str(os.getpid())
     try:
-        return _deliver_in_place(project, d, session, reg_path, auto, message)
+        return _deliver_in_place(project, d, session, reg_path, auto, message, started)
     finally:
         release(d)
         kick(project)
 
 
-def _deliver_in_place(project, d, session, reg_path, auto, message):
+def _deliver_in_place(project, d, session, reg_path, auto, message, started):
     base = setting(project, "queue_base", "main")
     remote = setting(project, "queue_remote", "origin")
     has_remote = git("remote", "get-url", remote, cwd=project)[0] == 0
@@ -2020,7 +2228,7 @@ def _deliver_in_place(project, d, session, reg_path, auto, message):
     # A delivery killed between moving the base and levelling the index: finish it.
     if e.get("step") == "advancing" and e.get("c") and git("rev-parse", base, cwd=project)[1] == e["c"]:
         git("--literal-pathspecs", "reset", "-q", "--", *e.get("files", []), cwd=project)
-        return _push_in_place(project, d, e, reg_path, remote, base, has_remote)
+        return _push_in_place(project, d, e, reg_path, remote, base, has_remote, started)
 
     code, head = git("rev-parse", "--abbrev-ref", "HEAD", cwd=project)
     if head != base:
@@ -2032,7 +2240,7 @@ def _deliver_in_place(project, d, session, reg_path, auto, message):
         return inplace_fail(project, reg_path, e, "cannot read the checkout's status", False)
     files = sorted(set(reg.get("files", {})) & set(dirty))
     if not files:
-        inplace_prune(project, reg_path)
+        inplace_prune(project, reg_path, started)
         return 0
     for f in files:
         tier = lanes.path_tier(project, f)
@@ -2114,10 +2322,10 @@ def _deliver_in_place(project, d, session, reg_path, auto, message):
     # The index level with C, for these files only; a name is a name, never a glob pattern.
     git("--literal-pathspecs", "reset", "-q", "--", *files, cwd=project)
     mark(e, "merge", "ok")
-    return _push_in_place(project, d, e, reg_path, remote, base, has_remote)
+    return _push_in_place(project, d, e, reg_path, remote, base, has_remote, started)
 
 
-def _push_in_place(project, d, e, reg_path, remote, base, has_remote):
+def _push_in_place(project, d, e, reg_path, remote, base, has_remote, started):
     doing(e, "push")
     pushed, failure = push_step(project, e, remote, base, has_remote)
     if failure and not pushed:
@@ -2127,7 +2335,7 @@ def _push_in_place(project, d, e, reg_path, remote, base, has_remote):
             git("--literal-pathspecs", "reset", "-q", "--", *e.get("files", []), cwd=project)
         e.update(step="push")
         return inplace_fail(project, reg_path, e, "the push of %s was refused: %s" % (base, failure), True)
-    inplace_prune(project, reg_path)
+    inplace_prune(project, reg_path, started)
     if failure:
         freeze(d, e, "push", failure)
         print("delivered, but " + failure)
@@ -2141,23 +2349,23 @@ def _push_in_place(project, d, e, reg_path, remote, base, has_remote):
     return 0
 
 
-def inplace_prune(project, reg_path):
+def inplace_prune(project, reg_path, started):
     """Drop from the registry every file that is no longer dirty; the registry itself once
-    empty. A file edited again during delivery stays, and goes next time."""
-    reg = lanes.read(reg_path)
-    if not reg:
-        return
+    empty. A file edited again during delivery stays, and goes next time.
+
+    A grant comes before its edit, so a clean file granted since the delivery `started` is
+    one about to be edited, and stays. That also makes the status safe to read before the
+    claim, which a slow git must not hold."""
     dirty = lanes.dirty_paths(project)
-    dirty = set(reg.get("files", {}) if dirty is None else dirty)   # unreadable: keep everything
-    reg["files"] = {f: v for f, v in reg.get("files", {}).items() if f in dirty}
-    if reg["files"]:
+    if dirty is None:   # unreadable: keep everything
+        return
+
+    def drop(reg):
+        reg["files"] = {f: v for f, v in reg.get("files", {}).items()
+                        if f in dirty or (v.get("granted") or v.get("since") or 0) >= started}
         reg.update(attempts=0, failed_hash="", last_failure="")
-        lanes.write(reg_path, reg)
-    else:
-        try:
-            os.remove(reg_path)
-        except OSError:
-            pass
+
+    inplace_update(reg_path, drop)
 
 
 def hook_stop(payload):

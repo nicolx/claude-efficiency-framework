@@ -45,6 +45,11 @@ If a criterion can only be judged by running something, say which and what. Stop
 once the four questions below are answered; do not widen the review because the
 diff is there.
 
+**Diff the branch by its name.** Your verdict is recorded on the branch your `git diff`
+ranges end in. When that is not the branch checked out where you are, run
+`cd <its worktree> && git diff <base>...<branch>`, and give no range that ends in any
+other branch: a verdict that could be about two branches is recorded on neither.
+
 ## The four questions, in order
 
 1. **Does it satisfy every acceptance criterion?** Name the criterion each part
