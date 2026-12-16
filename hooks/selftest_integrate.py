@@ -3232,8 +3232,10 @@ def case_in_place_stop_hook_and_integrate():
         t.edit("notes/s.md", "s\n")
         p = stop(json.dumps({"session_id": "s1", "cwd": r.dir}))
         landed = False
-        for _ in range(60):
-            if "notes/s.md" in t.remote_files():
+        # Landed is the push seen AND the registry settled: the delivery drops it after the push, and
+        # the next `allow` written in between went with it (the case then failed once in a while).
+        for _ in range(240):
+            if "notes/s.md" in t.remote_files() and not t.registry("s1"):
                 landed = True
                 break
             time.sleep(0.5)

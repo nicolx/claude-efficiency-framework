@@ -950,7 +950,15 @@ def cmd_close(cwd, args):
         queued = integrated_tip(cwd, r)
         tip = queued or ""
     if not tip:
-        return fail("lane %s has no branch %s left to check" % (r["name"], r["branch"]))
+        # Branch and worktree both removed by something else, nothing landed: no work is left for
+        # --abandon to throw away, and refusing kept the record open for good. Only when git said
+        # the branch is not there, and with no worktree: one still there may hold its commits.
+        code, refs = git("for-each-ref", "--format=%(refname)", "refs/heads/" + r["branch"], cwd=cwd)
+        if code != 0 or refs or os.path.lexists(r.get("worktree") or ""):
+            return fail("lane %s has no branch %s left to check" % (r["name"], r["branch"]))
+        if not abandon:
+            return fail("lane %s: its branch %s and its worktree are gone and nothing says it landed in %s. "
+                        "Close it with --abandon." % (r["name"], r["branch"], r["base"]))
     merged = bool(queued) or git("merge-base", "--is-ancestor", tip, r["base"], cwd=cwd)[0] == 0
     if not merged and not abandon:
         return fail("lane %s: %s is not merged into %s yet. Merge it first — integration is "
@@ -963,7 +971,7 @@ def cmd_close(cwd, args):
     if wt and os.path.isdir(wt) and uncommitted(wt):
         return fail("lane %s: its worktree %s has uncommitted changes (%s); nothing removed"
                     % (r["name"], wt, ", ".join(uncommitted(wt)[:5])))
-    _, handoff = git("log", "-1", "--format=%B", tip, cwd=cwd)
+    handoff = git("log", "-1", "--format=%B", tip, cwd=cwd)[1] if tip else ""
     # What the observer shows of a lane after its worktree is gone: how many tasks it had.
     run = run_summary(wt) if wt else None
     if run and run["tasks"]:
@@ -992,6 +1000,9 @@ def cmd_close(cwd, args):
     if merged:
         print("lane %s closed — %s is in %s. Resume its context with: claude --resume %s --fork-session"
               % (r["name"], tip[:8], r["base"], r["session"]))
+    elif not tip:
+        print("lane %s abandoned — its branch and worktree were already gone. Its context: "
+              "claude --resume %s --fork-session" % (r["name"], r["session"]))
     else:
         print("lane %s abandoned — its work is not in %s. Until git collects it, `git branch %s %s` "
               "brings it back; its context: claude --resume %s --fork-session"

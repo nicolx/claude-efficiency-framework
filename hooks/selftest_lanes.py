@@ -576,6 +576,21 @@ def case_abandon():
     check("--abandon closes an unmerged lane, keeps its tip and says how to get it back",
           code == 0 and rec["status"] == "abandoned" and rec["tip"] == tip and tip in out
           and not os.path.isdir(wt), out)
+
+    # Branch and worktree both removed by hand, nothing landed (G-VANISHED-LANE-RECORD).
+    r.open_lane("gamma")
+    wt = os.path.join(r.dir, ".claude", "worktrees", "gamma")
+    r.git("checkout", "-q", "--detach", cwd=wt)
+    r.git("branch", "-D", "worktree-gamma")
+    code, out = r.lanes("close", "gamma", "--abandon")
+    check("a lane whose branch is gone but whose worktree is still there is not abandoned",
+          code != 0 and os.path.isdir(wt) and r.record("gamma")["status"] == "open", out)
+    r.git("worktree", "remove", "-f", "-f", wt)
+    code, out = r.lanes("close", "gamma")
+    check("…and with both gone, a plain close refuses and names --abandon",
+          code != 0 and "--abandon" in out and r.record("gamma")["status"] == "open", out)
+    code, out = r.lanes("close", "gamma", "--abandon")
+    check("…which closes the record", code == 0 and r.record("gamma")["status"] == "abandoned", out)
     r.done()
 
 
@@ -1424,13 +1439,20 @@ def case_bash_waits_for_a_running_setup():
     pretool(r, "Bash", {"command": "ls"}, cwd=wt, env=env)
     check("…and once it has, the next call is not held", time.time() - t0 < 1.5)
 
+    r.done()
+
+    # A setup far longer than the budget: on a loaded machine the hook's own start takes seconds,
+    # and with a 2s setup "went ahead" and "waited for the end" could not be told apart.
+    r = Repo(policy_extra="  worktree_setup: \"sleep 12 && echo done > setup-done.txt\"\n")
+    commit_all(r, "init")
+    env = dict(r.env, EFFICIENCY_SHIP_DIR=os.path.join(r.root, "jobs"))
     wt2 = os.path.join(r.dir, ".claude", "worktrees", "slower")
     r.git("worktree", "add", "-q", wt2, "-b", "worktree-slower")
     t0 = time.time()
     pretool(r, "Bash", {"command": "ls"}, cwd=wt2, env=dict(env, EFFICIENCY_SETUP_WAIT="0.5"))
     held = time.time() - t0
     check("the wait is bounded: past its budget the call goes ahead",
-          held < 1.8 and not os.path.exists(os.path.join(wt2, "setup-done.txt")), "held=%.1fs" % held)
+          held < 10 and not os.path.exists(os.path.join(wt2, "setup-done.txt")), "held=%.1fs" % held)
     r.done()
 
 
