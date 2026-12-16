@@ -57,11 +57,13 @@ decision in the model instead of moving it into the repo.
 Then read `routing` to get the model for each task, and whether a review gate
 applies. Do not invent routing that the policy does not describe.
 
-**The review is automatic only on a declared critical path.** For the rest:
+**The review is automatic only where the policy declares it**: on a path matched by
+a `tiers` pattern whose routing names a `review:`, which as shipped is `critical`
+alone. For the rest:
 
-- **Simple work that touches nothing critical**: no review, and no question about it.
-- **A task you classified `critical` yourself, a `sensitive` one, or a substantial
-  piece of work where doing the wrong thing would be costly to find later**: the
+- **Simple work**: no review, and no question about it, whatever tier you gave it.
+- **Substantial work where doing the wrong thing would be costly to find later**, a
+  `sensitive` task or one you classified `critical` yourself included: the
   developer chooses. Put it in the approval of section 6 as one question for the
   whole plan, naming the tasks you would review and why. Write `review=` only on
   the tasks they choose; no answer means no review.

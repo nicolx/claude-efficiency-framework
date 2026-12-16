@@ -25,8 +25,8 @@ in one line the level, its checks and the expected time. **Small**: no agent, no
 focused tests while working, no agent. **Complex** (a declared critical path, nothing else): design
 first, the reviewer after. The developer's word changes it; the queue, judging the real diff, only
 raises it. Never start a reviewer because work is large or feels risky: outside critical paths it is
-the developer's choice, asked once when a plan is approved. The full gate runs **once**: if the
-queue will run it, do not. No agent or background command beyond the level.
+the developer's choice, in the policy or asked once when a plan is approved. The full gate runs
+**once**: if the queue will run it, do not. No agent or background command beyond the level.
 
 ## Done, and not done
 
@@ -59,7 +59,7 @@ else: decide, write down what and why, and continue.**
 Never a reason to stop: «Shall I proceed?»; confirming what the list says; summarising progress and
 waiting; a choice a policy default answers; uncertainty the code can resolve; `git commit` or a
 non-force `git push`; **delivering finished work** (integrating, every declared `after:` step); a
-`critical` task finishing (run the `efficiency:reviewer` agent, fix, carry on).
+task on a declared critical path finishing (run the `efficiency:reviewer` agent, fix, carry on).
 
 ## When the task is done, it is done
 

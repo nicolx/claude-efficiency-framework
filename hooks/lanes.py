@@ -604,10 +604,10 @@ def branch_tier(cwd, branch, base, project):
     patterns = tier_patterns(project, "critical")
     if not patterns:
         return ""
-    code, out = git("diff", "--name-only", "%s...%s" % (base, branch), cwd=cwd)
-    if code != 0:
+    files, _ = changed(cwd, "%s...%s" % (base, branch))   # both sides of a rename, names unquoted
+    if files is None:
         return "critical"   # cannot tell what it touches: the safe answer
-    for path in out.splitlines():
+    for path in files:
         if any(fnmatch.fnmatch(path, p) for p in patterns):
             return "critical"
     return ""

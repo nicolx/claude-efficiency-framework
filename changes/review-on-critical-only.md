@@ -13,3 +13,8 @@ Opus review was spent on simple work.
   asked about, and no answer means no review.
 - The reviewer is told to read and not to run: no tests, no builds, no mutation testing. It answers
   whether the diff does what the task said, and stops.
+
+### Fixed — a file moved out of a critical path needs its review
+
+Without `large_lines`, the queue read only the new name of a renamed file, and a quoted form of a name
+with accents, so either could leave a critical path unreviewed. It now reads both sides, unquoted.

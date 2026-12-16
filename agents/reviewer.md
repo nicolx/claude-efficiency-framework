@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: Reviews a diff against the acceptance criteria of the task that produced it. Read-only — it reports, it never edits. Use it for a change that touches a path the project's policy declares critical, for a task whose plan carries `review=`, and when the developer asks. Not for anything else, however large.
+description: Reviews a diff against the acceptance criteria of the task that produced it. Read-only — it reports, it never edits. Use it for a change that touches a path the project's policy declares critical (or in a tier whose routing names a `review:`), for a task whose plan carries `review=`, and when the developer asks. Not for anything else, however large.
 tools: Read, Grep, Glob, Bash(git diff:*), Bash(git log:*), Bash(git show:*), Bash(git status:*)
 model: opus
 ---
