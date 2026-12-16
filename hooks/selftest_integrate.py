@@ -475,6 +475,50 @@ def case_after_step_failure_freezes():
         r.done()
 
 
+def case_one_deploy_for_the_whole_queue():
+    side = tempfile.mkdtemp(prefix="deploy-selftest-")
+    live = os.path.join(side, "live")
+    r = Repo(policy_extra='after:\n  - when: integrate\n    label: deploy\n    batch: on\n'
+                          '    run: "echo $EFFICIENCY_FROM..$EFFICIENCY_TO >> %s"\n' % live)
+    took = lambda: open(live).read().split() if os.path.exists(live) else []
+    try:
+        first = r.git("rev-parse", "main")
+        for n in "abc":
+            r.lane(n, {n + ".txt": n})
+            r.q("submit", "worktree-" + n, "--no-run")
+        _, out = r.q("run")
+        check("three queued branches land with one deploy, of everything since the first",
+              took() == ["%s..%s" % (first, r.git("rev-parse", "main"))] and r.remote_has("work of c"),
+              "%s %s" % (took(), out))
+        os.remove(live)
+        before = r.git("rev-parse", "main")
+        r.lane("d", {"d.txt": "d"})
+        r.lane("e", {"red.txt": "e"})   # the gate refuses it
+        for n in "de":
+            r.q("submit", "worktree-" + n, "--no-run")
+        _, out = r.q("run")
+        check("…and when the last of them does not land, what landed before it is deployed all the same",
+              took() == ["%s..%s" % (before, r.git("rev-parse", "main"))] and not r.remote_has("work of e")
+              and r.entry("worktree-d").get("status") == "done", "%s %s" % (took(), out))
+        check("…and nothing stays put off", not os.path.exists(
+            os.path.join(r.dir, ".git", "efficiency", "queue", "held-steps.json")))
+    finally:
+        r.done()
+        shutil.rmtree(side, ignore_errors=True)
+
+
+def case_a_rolled_back_deploy_freezes():
+    r = Repo(policy_extra='after:\n  - when: integrate\n    label: deploy\n    run: "true"\n'
+                          '    verify: "test ! -e live-is-bad"\n    rollback: "true"\n')
+    try:
+        wt = r.lane("s", {"live-is-bad": "s\n"})
+        code, out = r.q("submit", "worktree-s", "--wait")
+        check("a deploy its `verify` refuses freezes the queue, so no later one lands on top, and says what is live",
+              r.frozen() and "BROKEN" in r.entry("worktree-s").get("detail", "") and wt, out)
+    finally:
+        r.done()
+
+
 def case_dirty_main_checkout_pauses():
     r = Repo()
     try:
@@ -3582,7 +3626,7 @@ def run():
              case_prune_ignores_caffeinate,
              case_session_is_told_to_leave_a_landed_worktree, case_diverged_base_recovers,
              case_local_commits_are_not_the_queues_to_rebase,
-             case_no_stamp_declared, case_stamp_commits_once, case_gate_skip, case_gate_is_proportional, case_quick_gate_on_the_other_two_paths, case_stamp_fails, case_gate_red_after_stamp,
+             case_no_stamp_declared, case_stamp_commits_once, case_gate_skip, case_gate_is_proportional, case_one_deploy_for_the_whole_queue, case_a_rolled_back_deploy_freezes, case_quick_gate_on_the_other_two_paths, case_stamp_fails, case_gate_red_after_stamp,
              case_stamp_without_changes, case_resubmit_with_no_new_work_is_a_noop, case_stamp_base_moved_during_resume,
              case_two_stamped_lanes_either_order, case_review_survives_a_clean_rebase,
              case_review_refused_when_the_patch_changed,

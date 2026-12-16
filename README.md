@@ -439,6 +439,11 @@ first `task:`, leaves the rest to Claude, and the status line shows them until t
 step is its own record, linked to the job that triggered it, so a release queue can resume from the
 step that stopped.
 
+A step that deploys can declare what makes it safe with nobody watching: `paths` (only when what it
+delivers changed), `batch` (once for the whole queue), `verify` and `rollback` (check what is live,
+and go back by itself), and `safe_if`, the one that stops: what cannot be undone, such as a
+migration that deletes data, is not run until you say yes. `templates/efficiency.md` documents each.
+
 ## Using it
 
 | Step | Command | How often |

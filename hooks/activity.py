@@ -113,7 +113,7 @@ def recent(project, now=None):
     done = [(e.get("done") or 0, "%s landed" % e.get("branch"))
             for e in (integrate.entries(d) if d else []) if e.get("status") == "done"]
     for r in ship.jobs(project):
-        if ship.state(r) == "ok" and r.get("cmd") and r.get("label") != "integrate":
+        if ship.state(r) == "ok" and r.get("cmd") and r.get("label") != "integrate" and " · " not in r.get("label", ""):
             done.append((r.get("ended") or 0, r.get("label") or "job"))
     done = sorted((x for x in done if 0 <= now - x[0] < RECENT), reverse=True)
     return ["%s %s ago" % (name, ago(now - at)) for at, name in done]

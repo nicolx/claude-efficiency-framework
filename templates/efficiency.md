@@ -256,6 +256,22 @@ after: []
 #    run: "make tidy"
 #  - when: deploy
 #    task: "Remove the feature flags this deploy released"
+# A `run:` step that reaches production can also declare what makes it safe with
+# nobody watching. Each is optional; leaving one out only loses what it gives.
+# Every command finds the commits being delivered in EFFICIENCY_FROM (empty when
+# unknown: then assume everything is new) and EFFICIENCY_TO.
+#  - when: integrate
+#    label: deploy
+#    run: "bin/deploy"
+#    paths: "src/** config/** migrations/**"  # skip it when nothing here changed since
+#                                             # it last succeeded; `*` crosses `/`
+#    batch: on                # one deploy after the last queued branch, not one each
+#    safe_if: "bin/reversible"  # exit 0: deploy. Anything else: not run, and you are
+#                             # asked, with what it printed. For a migration that
+#                             # deletes or transforms data; the only confirmation
+#    verify: "bin/smoke"      # is what is live working? Red: the deploy failed
+#    rollback: "bin/rollback" # run when `verify` is red, then `verify` again. A failed
+#                             # deploy freezes the queue: no later one lands on top
 
 # ── Permission prompts ───────────────────────────────────────────────────────
 # The plugin's PreToolUse hook answers "allow" for Bash commands that cannot

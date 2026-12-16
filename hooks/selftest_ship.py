@@ -620,7 +620,114 @@ def case_detach_reparents_the_child():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-CASES = [case_direct_push_is_routed_to_ship, case_deny_beats_auto_allow,
+def world(extra="", **kw):
+    """A repo whose `deploy` step appends to live.txt, with what each case declares on top."""
+    r = Repo(after='after:\n  - when: integrate\n    label: deploy\n    run: "echo $EFFICIENCY_FROM..$EFFICIENCY_TO '
+                   '>> $LIVE"\n' + "".join("    %s: %s\n" % kv for kv in kw.items()) + extra)
+    r.live = r.env["LIVE"] = os.path.join(r.root, "live.txt")
+    return r
+
+
+def lines_of(path):
+    return open(path).read().split() if os.path.exists(path) else []
+
+
+def commit(r, name, text="x\n"):
+    os.makedirs(os.path.dirname(os.path.join(r.dir, name)), exist_ok=True)
+    with open(os.path.join(r.dir, name), "w") as fh:
+        fh.write(text)
+    r.git("add", "-A")
+    r.git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", name)
+    return r.git("rev-parse", "HEAD").stdout.strip()
+
+
+def last(r, label):
+    return max((x for x in r.records() if x.get("label") == label), key=lambda x: x["started"])
+
+
+def case_step_paths_and_span():
+    r = world(paths='"src/** Makefile"')
+    a = commit(r, "src/a.txt")
+    r.ship("true", label="integrate")
+    check("with nothing delivered yet the step runs, and is told it does not know since when",
+          lines_of(r.live) == [".." + a], lines_of(r.live))
+    commit(r, "notes/n.md")
+    _, _, text = r.ship("true", label="integrate")
+    check("a change outside `paths` does not deploy, and the diary says why",
+          len(lines_of(r.live)) == 1 and last(r, "deploy")["status"] == "skipped", text)
+    b = commit(r, "src/deep/b.txt")
+    r.ship("true", label="integrate")
+    check("the next one that does is given everything since the last SUCCESS",
+          lines_of(r.live)[1:] == ["%s..%s" % (a, b)], lines_of(r.live))
+    r.done()
+
+
+def case_step_verify_and_rollback():
+    r = world(verify='"test ! -e broken"', rollback='"rm broken; echo back >> $LIVE"')
+    commit(r, "broken")
+    r.ship("true", label="integrate")
+    rec = last(r, "deploy")
+    check("a deploy its `verify` refuses is rolled back, and is a failure though its command was green",
+          lines_of(r.live)[-1:] == ["back"] and rec["status"] == "failed" and "rolled back" in rec.get("note", ""), rec)
+    check("…reported once, not once per command", [x["label"] for x in ship.open_failures(r.records())] == ["deploy"],
+          ship.open_failures(r.records()))
+    check("…and what it carried is still undelivered", "deploy" not in (ship.read(os.path.join(
+        r.dir, ".git", "efficiency", "delivered.json")) or {}))
+    r.done()
+    r = world(verify='"false"')
+    r.ship("true", label="integrate")
+    check("with no `rollback` a red `verify` says what is live is broken",
+          "BROKEN" in last(r, "deploy").get("note", "") and last(r, "deploy")["status"] == "failed", r.records())
+    r.done()
+    r = world(verify='"false"', rollback='"true"')
+    r.ship("true", label="integrate")
+    check("a rollback that does not bring `verify` back is not called one",
+          "BROKEN" in last(r, "deploy").get("note", ""), last(r, "deploy"))
+    r.done()
+    r = world(rollback='"true"')
+    _, _, text = r.ship("true", label="integrate")
+    check("a `rollback` with nothing to decide on it is named", "no `verify`" in text, text)
+    r.done()
+
+
+def case_step_that_cannot_be_undone():
+    r = world(safe_if='"! test -e drops || { echo it drops the orders table; false; }"',
+              extra='  - when: integrate\n    label: tidy\n    run: "echo tidy >> $LIVE"\n')
+    commit(r, "src/a.txt")
+    r.ship("true", label="integrate")
+    check("what can be undone deploys with nobody asked", len(lines_of(r.live)) == 2, lines_of(r.live))
+    commit(r, "drops")
+    _, _, text = r.ship("true", label="integrate")
+    asked = last(r, "deploy")
+    check("what cannot is not run, nor is what follows it, and the developer is asked with the check's words",
+          len(lines_of(r.live)) == 2 and "was NOT run" in text and "drops the orders table" in text
+          and asked.get("confirm") and last(r, "tidy")["status"] == "todo", text)
+
+    def step(rec, cwd):
+        p = subprocess.run([sys.executable, SHIP, "--step", rec["id"], "--", rec["run"]], cwd=cwd, env=r.env,
+                           capture_output=True, text=True, timeout=60)
+        return p.returncode, p.stdout + p.stderr
+    commit(r, "drops", "and the invoices")
+    code, out = step(asked, r.dir)
+    check("a yes does not cover what landed after the question: it is asked again",
+          code != 0 and len(lines_of(r.live)) == 2 and "was NOT run" in out, out)
+    asked = last(r, "deploy")
+    wt = r.worktree("elsewhere")
+    with open(os.path.join(wt, "n"), "w") as fh:
+        fh.write("n")
+    r.git("add", "-A", cwd=wt)
+    r.git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "n", cwd=wt)
+    code, out = step(asked, wt)
+    head = r.git("rev-parse", "HEAD").stdout.strip()
+    check("the yes runs it from the main checkout, though the session is in a worktree",
+          code == 0 and lines_of(r.live)[-1].endswith(".." + head), "%s %s" % (out, lines_of(r.live)))
+    check("…and closes the question", not [x for x in ship.open_todos(r.records()) if x.get("confirm")],
+          ship.open_todos(r.records()))
+    r.done()
+
+
+CASES = [case_step_paths_and_span, case_step_verify_and_rollback, case_step_that_cannot_be_undone,
+         case_direct_push_is_routed_to_ship, case_deny_beats_auto_allow,
          case_shipped_and_mentioned_pushes_pass, case_push_passes_when_nothing_wants_it_shipped,
          case_push_passes_without_a_readable_policy, case_refusal_names_a_ship_py_that_exists,
          case_combined_label_triggers_its_parts,

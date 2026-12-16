@@ -645,6 +645,9 @@ def wait_for(project, d, branch):
             print("  gate: " + gate)
         for r in after:
             print("  after: %s — %s%s" % (r.get("label"), r.get("status"),
+                                         " (%s)" % r["note"] if r.get("note") else
+                                         " (NOT run: it cannot be undone, the developer decides; ask them)"
+                                         if r.get("confirm") else
                                          " (a task step: yours to do now)" if r.get("status") == "todo"
                                          else ""))
         return 1 if any(r.get("status") == "failed" for r in after) else 0
@@ -713,6 +716,7 @@ def cmd_run(cwd, args):
             todo = [e for e in branches if e.get("status") == "running"] or \
                    [e for e in branches if e.get("status") == "queued"]
             if not todo:
+                deliver_held(project, d)
                 return 0
             e = todo[0]
             if e.get("status") == "running":
@@ -724,6 +728,37 @@ def cmd_run(cwd, args):
                 return 0
         finally:
             release(d)
+
+
+def deliver_held(project, d):
+    """Run the steps put off while other branches waited (`batch:`), now that none does.
+
+    Not left to the last branch: it may have failed, or been dropped, and what landed before it
+    would never be delivered."""
+    path = os.path.join(d, "held-steps.json")
+    held = ship.read(path)
+    if not held:
+        return
+    e = ship.read(entry_path(d, held["branch"])) or {
+        "branch": held["branch"], "steps": {s: {"status": "ok"} for s in ("merge", "push", "close")}}
+    e["_path"] = entry_path(d, held["branch"])
+    e.setdefault("base", setting(project, "queue_base", "main"))
+    if git("rev-parse", "--abbrev-ref", "HEAD", cwd=project)[1] != e["base"]:
+        return   # kept for when the checkout is back on it: the steps run in its working tree
+    remote = setting(project, "queue_remote", "origin")
+    has_remote = git("remote", "get-url", remote, cwd=project)[0] == 0
+    e["status"] = "running"
+    doing(e, "push")
+    _, failure = push_step(project, e, remote, e["base"], has_remote, only_held=True)
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+    if failure:
+        freeze(d, e, "push", failure)
+        return
+    e.update(status="done", done=time.time())
+    save(e)
 
 
 def occupied(wt):
@@ -1771,7 +1806,7 @@ def kick(cwd):
     d = qdir(cwd)
     if not d or frozen(d) or braked(d) or held_by_other(cwd):
         return False
-    if any(e.get("status") == "queued" for e in entries(d)):
+    if any(e.get("status") == "queued" for e in entries(d)) or os.path.exists(os.path.join(d, "held-steps.json")):
         start_runner(lanes.main_checkout(cwd))
         return True
     return False
@@ -1812,12 +1847,17 @@ def cmd_exclusive(cwd, args):
         kick(project)
 
 
-def push_step(project, e, remote, base, has_remote):
+def push_step(project, e, remote, base, has_remote, only_held=False):
     """Push the base through ship.py, labelled `integrate`, so the `after:` steps run.
 
     (pushed, failure): failure is "" when the push and every step after it succeeded;
     with pushed False it is the push's own output, with pushed True the failed step."""
-    env = dict(os.environ, EFFICIENCY_QUEUE_HOLDER=str(os.getpid()))
+    env = dict(os.environ, EFFICIENCY_QUEUE_HOLDER=str(os.getpid()), EFFICIENCY_QUEUE_ENTRY=e["branch"])
+    if has_remote:
+        code, before = git("rev-parse", "--verify", "-q", "%s/%s" % (remote, base), cwd=project)
+        env["EFFICIENCY_BEFORE"] = before if code == 0 else ""
+    if only_held:
+        env["EFFICIENCY_ONLY_HELD"] = "1"
     command = "git push %s %s" % (remote, base) if has_remote else "true"
     p = subprocess.run([sys.executable, os.path.join(HERE, "ship.py"), "--label", "integrate",
                         "--", command], cwd=project, env=env, capture_output=True, text=True)
@@ -1827,8 +1867,10 @@ def push_step(project, e, remote, base, has_remote):
         return False, (p.stdout + p.stderr)[-1500:] or "exit %s" % p.returncode
     failed = [r for r in ship.jobs(project) if r.get("after") == job and r.get("status") == "failed"]
     if failed:
-        return True, ("after the integration, the step `%s` failed. Log: %s"
-                      % (failed[0].get("label"), failed[0].get("log")))
+        failed.sort(key=lambda r: not r.get("note"))   # the step itself says what its verify found
+        return True, ("after the integration, the step `%s` failed%s. Log: %s"
+                      % (failed[0].get("label"), ": " + failed[0]["note"] if failed[0].get("note") else "",
+                         failed[0].get("log")))
     mark(e, "push", "ok", job)
     return True, ""
 

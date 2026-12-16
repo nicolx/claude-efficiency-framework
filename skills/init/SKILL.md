@@ -45,6 +45,9 @@ reply).
 | `critical_tier_gate` in `stop_for` | 0.34.0 | keep the line; note in the diff that it now means *a critical task whose review still blocks after one fix*, no longer *a critical task reaching its gate* | Same word, narrower stop: a developer who relied on the old meaning should know it moved |
 | no `after:` step that delivers (`after: []`, or the key absent) and section 1 found how work reaches the place it is used | 0.35.0 | the `after: when: integrate` steps section 1 proposes | Done means landed (charter); a project adopted earlier has no steps, so every integration ends one command short |
 | `signals: off` absent and no `outputStyle` set | after 0.35.0 | section 3 sets the Signals style | Readable at first glance |
+| no `levels:` key | 0.50.0 | the `levels:` and `queue.gate_skip` section 1 proposes | Without a `quick_gate` a one-line change waits for the full gate, and a note does too without `gate_skip` |
+| `sensitive` routed to `review: opus` | 0.50.0 | `review: none, ask: never` | The full gate is its check; an agent on every sensitive change was most of the background load |
+| an `after:` step that deploys with no `verify:`, or a deploy the session runs by hand | 0.51.0 | `paths`, `batch`, `safe_if`, `verify`, `rollback`, as section 1 proposes | A deploy can then run with nobody watching, and stops only before what cannot be undone |
 | no `standards:` key | 0.46.0 | the `standards:` section 1 proposes, or `standards: none` | The reviewer applies only the standards the policy names; without the key it guesses a file name and says so in every report |
 
 Detect from the file itself, not from a version number: a policy carries none, and a project may have
@@ -93,6 +96,15 @@ yourself:
     migration already applied, a release already published). If it is not idempotent, propose the
     step with a guard in front of it (`--if-bumped`-style) rather than as it stands, and say which
     part is the risk
+  - **a deploy runs with nobody watching, so propose what makes that safe**, from what the project
+    has: `paths:` (what production is built from), `batch: on` when a deploy takes longer than a few
+    seconds, `verify:` (a health URL, a smoke test, the version the site reports, workers running
+    again), `rollback:` (the process's own). When the project has migrations, `safe_if:` is a check
+    that reads the ones between `EFFICIENCY_FROM` and `EFFICIENCY_TO` and fails on one that deletes
+    or transforms data, or when `EFFICIENCY_FROM` is empty and it cannot tell: propose writing it
+    as a small script of the project. Without a `verify:` say plainly that a broken deploy will go
+    unnoticed; without a `rollback:`, that it will stay live and stop the queue. The template
+    documents each key
   - **no process found, no step proposed.** A project with no deploy or release has nothing to
     deliver beyond the merge; do not invent one
 - **Where this project writes down what good code is.** A `CODING_STANDARDS.md`, the code-style part

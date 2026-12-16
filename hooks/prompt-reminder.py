@@ -106,6 +106,8 @@ def failure_line(ship, record, why):
     retry = ("\n\nThis is a step the policy declares after another job. Once fixed, re-run it with "
              "`python3 .efficiency/ship.py --step %s -- <command>`, so it keeps its label and "
              "triggers nothing." % record.get("id")) if record.get("after") else ""
+    if record.get("note"):
+        why = "%s (%s)" % (why, record["note"])
     return failure_line_text(record, why, tail) + retry
 
 
