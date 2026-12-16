@@ -15,6 +15,11 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+### Changed
+
+- Re-measured the platform sections on Claude Code 2.1.348. The stall cap gave 20 invocations, so
+  `stop-cap.sh` now accepts 9 to 29. §33 is manual and stays due.
+
 ## [0.50.0] — 2026-12-16
 
 ### Added — checking in proportion to the work
