@@ -957,8 +957,8 @@ def cmd_close(cwd, args):
         if code != 0 or refs or os.path.lexists(r.get("worktree") or ""):
             return fail("lane %s has no branch %s left to check" % (r["name"], r["branch"]))
         if not abandon:
-            return fail("lane %s: its branch %s and its worktree are gone and nothing says it landed in %s. "
-                        "Close it with --abandon." % (r["name"], r["branch"], r["base"]))
+            return fail("lane %s has no branch %s left to check, nor a worktree, and nothing says it landed "
+                        "in %s. Close it with --abandon." % (r["name"], r["branch"], r["base"]))
     merged = bool(queued) or git("merge-base", "--is-ancestor", tip, r["base"], cwd=cwd)[0] == 0
     if not merged and not abandon:
         return fail("lane %s: %s is not merged into %s yet. Merge it first — integration is "
