@@ -9,6 +9,11 @@ and together moved the framework away from its purpose: worktrees in parallel, a
 a terminal to approve, thaw and release what the agents had finished. Every one of those barriers
 was locally reasonable. Nothing written said what they cost.
 
+Revised on 2026-12-16, after twenty more releases that each served "the work lands" and together
+took the developer's hands off the system: hours of checks in the background for a note, agents
+nobody had asked for, a machine always waiting on something that could not be seen or stopped. The
+priorities below did not name any of that, so nothing lost to it. Now they do.
+
 ## The mission
 
 **Turn a task handed to an agent into work that has landed — merged, released, deployed,
@@ -20,10 +25,14 @@ In this order. A higher one wins; a lower one is never a reason to give up a hig
 
 1. **No undeclared irreversible harm.** Nothing that acts on the world and does not undo, unless the
    developer declared it (an `after:` step, a policy entry) or asked for it.
-2. **The work lands.** Done means in use, not committed.
-3. **The developer's attention.** Every question, confirmation and command left for them is a cost.
-4. **Tokens and money.** Spend that buys nothing is waste; spend that buys priority 2 or 3 is not.
-5. **Wall-clock time.**
+2. **The developer can see it and stop it.** Whatever runs says that it runs, what it is doing and
+   for how long, and one command stops it. Seeing and stopping are theirs to use when they like: this
+   is never a reason to ask them something.
+3. **The work lands.** Done means in use, not committed.
+4. **The developer's attention.** Every question, confirmation and command left for them is a cost.
+5. **Cost in proportion to the work.** Tokens, minutes and the load on their machine follow the size
+   and the risk of the change. Spend that buys priority 3 or 4 is not waste; the same checks for a
+   note and for a migration are.
 
 The test this gives, for any proposal: **a stop or a human step is allowed only when it protects a
 decision nobody but the developer can take.** Anything else that can go wrong is handled by
@@ -38,6 +47,8 @@ whose regression nobody can see is the one that erodes.
 | Principle | Served by | A regression looks like |
 |---|---|---|
 | **Reach the end, without barriers.** No pause, confirmation or leftover command between an approved task and landed work. | the charter, the autopilot `Stop` hook, the integration queue, `after:` steps | a task that needs the developer to type or confirm something to finish |
+| **In proportion.** A small change is quick and has no agents; a complex one is designed, checked whole and reviewed. | `lanes.py level`, the quick gate, `gate_skip`, one full gate per change | minutes of checks for one line; an agent on work nobody called complex |
+| **Seen and stoppable.** One view of everything in the background, one command to stop it. | `activity.py`, the status line, one full gate at a time on the machine | a process the developer finds with `ps`; a wait with no end |
 | **Parallel work.** Independent work runs at once, in isolation, and integrates itself. | lanes, worktree isolation, the queue | sessions that collide, or wait on each other for no reason |
 | **The right model for each task.** Cost follows difficulty, decided by the policy, not by mood. | tiers, routing, pinned-model agents | mechanical work on Opus, critical work on Haiku |
 | **Readable at first glance.** The verdict first, then only what the developer needs. | the Signals output style, DONE / NOT DONE / BLOCKED, "where the work landed" | a report that has to be read twice to know whether it finished |
@@ -49,7 +60,7 @@ whose regression nobody can see is the one that erodes.
 Not asked for in so many words, but each of the principles above depends on them.
 
 - **Predictable spend.** Ceilings per task, the spend meter, `run-report`. Autonomy without a ceiling
-  is a liability, so this is what makes priority 3 affordable.
+  is a liability, so this is what makes priority 4 affordable.
 - **The framework costs less than it saves.** The charter is injected into every session, so every
   line in it is paid for again and again (18 KB on 2026-12-11). Growth there needs a reason.
 - **Recovery, bounded.** A red gate, a conflict, a failed push or deploy is fixed by the agent, a
@@ -109,4 +120,5 @@ person must run a command, open a terminal or approve before work can land. Rule
 that a guard stops something; this is the check in the other direction, that delivery is not
 stopped by one. A reviewer asked to judge a change to this repo also asks: **does it add a stop, a
 confirmation or a command for the developer — and if so, which decision of theirs alone does it
-protect?**
+protect? And does it start work in the background — and if so, where does the developer see it, how
+do they stop it, and what makes it as small as the change?**

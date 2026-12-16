@@ -492,9 +492,18 @@ def case_shipped_and_mentioned_pushes_pass():
                     "python3 .efficiency/ship.py --label push -- git push origin HEAD",
                     "python3 .efficiency/integrate.py exclusive --label release -- 'git push --tags'",
                     'grep "git push" README.md', "bash scripts/release.sh", "echo git push",
-                    "git push --dry-run origin main", "git log --grep push"):
+                    "git push --dry-run origin main", "git log --grep push",
+                    "python3 - <<'PY'\ncommand = (\ngit push origin main\n)\nPY"):
         decision, reason = pretool(r, command)
         check("not a direct push, passes: %r" % command, decision != "deny", reason)
+    r.done()
+
+
+def case_push_in_a_heredoc_the_shell_runs():
+    r = ship_policy_repo(after=AFTER_PUSH)
+    for command in ("bash <<'SH'\ngit push origin main\nSH", "python3 - <<'PY'\nx = 1\nPY\ngit push origin main"):
+        decision, _reason = pretool(r, command)
+        check("a push the shell runs is still caught: %r" % command, decision == "deny")
     r.done()
 
 
@@ -772,7 +781,7 @@ def case_question_reaches_a_session_in_a_worktree():
     r.done()
 
 
-CASES = [case_step_left_for_later_keeps_its_safety, case_question_reaches_a_session_in_a_worktree,
+CASES = [case_push_in_a_heredoc_the_shell_runs, case_step_left_for_later_keeps_its_safety, case_question_reaches_a_session_in_a_worktree,
          case_step_paths_and_span, case_step_verify_and_rollback, case_step_that_cannot_be_undone,
          case_direct_push_is_routed_to_ship, case_deny_beats_auto_allow,
          case_shipped_and_mentioned_pushes_pass, case_push_passes_when_nothing_wants_it_shipped,

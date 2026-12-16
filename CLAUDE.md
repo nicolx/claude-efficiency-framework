@@ -156,9 +156,9 @@ bash scripts/qa.sh
 Green before every commit. It exits **2** for "passed what could run" rather than 0, because a check
 that did not run looks exactly like a check that passed.
 
-A review of a change to this repo asks one question beyond the task's criteria: **does it add a
-stop, a confirmation or a command for the developer — and if so, which decision of theirs alone
-does it protect?** No answer means the change is a regression on `GOALS.md`, however good it is.
+A review of a change to this repo asks two questions beyond the task's criteria, the ones at the end
+of `GOALS.md`: what it asks of the developer, and what it runs in the background. No answer to either
+means the change is a regression on `GOALS.md`, however good it is.
 
 ## Conventions
 

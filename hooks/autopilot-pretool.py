@@ -350,7 +350,11 @@ HEAD_KEEPERS = {"if", "then", "else", "elif", "do", "while", "until", "{", "!", 
 HEREDOC = re.compile(r"(?<!<)<<(-?)[ \t]*(['\"]?)([A-Za-z_][\w.-]*)\2")
 
 
-def strip_heredocs(command):
+# Programs that read their heredoc as source of their own: a push named in it is a string.
+INTERPRETERS = ("python", "python3", "node", "ruby", "perl")
+
+
+def strip_heredocs(command, data=()):
     """The command with the body of every heredoc fed to a text command removed: what `cat <<EOF`
     writes is data, so a CHANGELOG entry that names a push is no push.
     A body whose delimiter never comes runs to the end, as the shell reads it."""
@@ -366,7 +370,7 @@ def strip_heredocs(command):
         # stays and is read as commands.
         # A text command whose output is piped onward (`cat <<EOF | bash`) may feed a shell: kept.
         pending = [(m.group(1) == "-", m.group(3)) for m in HEREDOC.finditer(line)
-                   if heredoc_reader(line[:m.start()]) in TEXT_COMMANDS
+                   if heredoc_reader(line[:m.start()]) in tuple(TEXT_COMMANDS) + tuple(data)
                    and not re.search(r"(?<!\|)\|(?!\|)", line[m.end():])]
     return "\n".join(out)
 
@@ -660,7 +664,7 @@ def ship_refusal(payload, project):
     if not os.access(policy, os.R_OK):
         return None   # no policy, or one this hook cannot read: nothing to enforce
     try:
-        runs = git_subcommands(command)
+        runs = git_subcommands(strip_heredocs(command, INTERPRETERS))
     except ValueError:
         return None   # unbalanced quotes: the shell will refuse it anyway
     pushes = [args for sub, args in runs if sub == "push" and not DRY.intersection(args)]

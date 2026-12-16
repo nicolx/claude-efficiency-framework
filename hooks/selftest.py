@@ -302,13 +302,15 @@ class Project:
                     "message": {"model": model, "usage": usage},
                 }) + "\n")
 
-    def invoke(self, extra_env=None, session="selftest", transcript=None):
+    def invoke(self, extra_env=None, session="selftest", transcript=None, background=None):
         payload = {
             "session_id": session,
             "cwd": self.dir,
             "hook_event_name": "Stop",
             "stop_hook_active": False,
         }
+        if background is not None:
+            payload["background_tasks"] = background
         if transcript or self.transcript:
             payload["transcript_path"] = transcript or self.transcript
         env = dict(os.environ, CLAUDE_PROJECT_DIR=self.dir,
@@ -615,6 +617,31 @@ def _():
           "decision" not in out and st["status"] == "BLOCKED"
           and "red" in st["blocked_reason"],
           "status=%s reason=%.60s" % (st["status"], st["blocked_reason"]))
+    return p
+
+
+@case("a subagent or a delivery still running: no gate, no attempt spent, the turn ends")
+def _():
+    # The payload is the measured one (§ NEW-stop-background).
+    agent = {"id": "a2", "type": "subagent", "status": "running", "description": "write T1", "agent_type": "x"}
+    shell = lambda command: {"id": "b9", "type": "shell", "status": "running", "command": command}
+    p = Project(gate="echo ran >> ran.txt; false")
+    ran = os.path.join(p.dir, "ran.txt")
+    for what, tasks in (("a subagent", [agent]),
+                        ("a delivery", [shell("python3 .efficiency/lanes.py integrate --wait")])):
+        _c, out = p.invoke(background=tasks)
+        check("%s at work: the turn ends, and says what it waits for" % what,
+              out.get("decision") != "block" and "goes on when this ends" in out.get("systemMessage", ""), out)
+    check("...and neither the gate nor a repair attempt was spent",
+          not os.path.exists(ran) and p.private().get("gate_retries", 0) == 0
+          and p.private().get("continuations_used", 0) == 0, p.private())
+    for what, tasks in (("a server left running", [shell("npm run dev")]),
+                        ("a subagent that has finished", [dict(agent, status="completed")]),
+                        ("a payload of another shape", "soon")):
+        before = len(open(ran).read().split()) if os.path.exists(ran) else 0
+        p.invoke(background=tasks)
+        check("%s is no reason to skip the gate" % what,
+              os.path.exists(ran) and len(open(ran).read().split()) == before + 1 or before >= 2, p.private())
     return p
 
 

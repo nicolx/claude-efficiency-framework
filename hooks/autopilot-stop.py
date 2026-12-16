@@ -168,6 +168,24 @@ def allow_silently():
     sys.exit(0)
 
 
+DELIVERY = re.compile(r"\.efficiency/(?:lanes|integrate|ship)\.py\b")
+
+
+def at_work(payload):
+    """What of this session's background work will wake it when it ends, or "". A subagent, and a
+    delivery through the framework's own tools; not any other shell, which may be a server that never
+    ends. An unknown shape is no work: the guards then run as they always did."""
+    tasks = payload.get("background_tasks")
+    for t in tasks if isinstance(tasks, list) else []:
+        if not isinstance(t, dict) or t.get("status") != "running":
+            continue
+        if t.get("type") == "subagent":
+            return "subagent `%s`" % (t.get("description") or t.get("agent_type") or t.get("id"))
+        if t.get("type") == "shell" and DELIVERY.search(str(t.get("command") or "")):
+            return "`%s`" % str(t["command"])[:120]
+    return ""
+
+
 def allow_with_note(note):
     emit({"systemMessage": note})
     sys.exit(0)
@@ -1608,6 +1626,16 @@ def main():
                            "changed, %d%% of its window" % (spent_on, usd(idle), IDLE_PCT))
                 priv.set("progress_at", iso_now())
                 priv.save()
+
+    # ── the turn ended because something is still at work ────────────────────
+    # A subagent writing in this tree, or this session's own delivery: the platform wakes the session
+    # when it ends (§ NEW-stop-background), and that turn's end comes back here. Until then a gate
+    # would judge a half-written tree, spend a repair attempt on it, and load the machine for nothing
+    # (G-STOP-GATE-WHILE-SUBAGENT-EDITS). Nothing is granted: no continuation is used or given, and
+    # the spend guards above have already had their say.
+    busy = at_work(payload)
+    if busy:
+        allow_with_note("efficiency autopilot: the run goes on when this ends — %s." % busy)
 
     # ── guard 2: continuations for the whole run ─────────────────────────────
     used = priv.get_int("continuations_used", 0)

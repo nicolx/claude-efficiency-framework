@@ -2740,8 +2740,11 @@ def case_exit_worktree_hook_prunes():
         check("…nor does no action at all", code == 0 and out == "" and os.path.isdir(wt), out)
         code, out = _hook(r, "exit-worktree", {"tool_input": {"action": "keep"}, "cwd": r.dir})
         check("action keep exits 0 and prints nothing", code == 0 and out == "", out)
-        check("…and the landed worktree is removed by itself",
-              _until(lambda: not os.path.isdir(wt), 20) and not r.git("branch", "--list", "worktree-x"))
+        # All of it, then look: the directory goes first, the branch and the log line after it, and a
+        # check between two of them failed deliveries for nothing (G-EXIT-PRUNE-QUEUE-FLAKE).
+        gone = lambda: (not os.path.isdir(wt), not r.git("branch", "--list", "worktree-x"), bool(_prune_log(r)))
+        check("…and the landed worktree is removed by itself", _until(lambda: all(gone()), 60),
+              "(directory gone, branch gone, logged) = %s" % (gone(),))
         check("…and one line in prune.log says so",
               any("worktree-x" in e.get("removed", []) for e in _prune_log(r)), _prune_log(r))
 
@@ -2778,7 +2781,9 @@ def case_session_end_hook_waits_for_the_session():
         k.kill()
         k.wait()
         check("…and once it is gone (its lock now stale) the worktree and its branch are removed",
-              _until(lambda: not os.path.isdir(wt), 55) and not r.git("branch", "--list", "worktree-s"))
+              _until(lambda: not os.path.isdir(wt) and not r.git("branch", "--list", "worktree-s"), 55),
+              "directory there: %s, branch: %r, log: %s" % (
+                  os.path.isdir(wt), r.git("branch", "--list", "worktree-s"), _prune_log(r)))
 
         r.env["EFFICIENCY_PRUNE_WAIT"] = "2"
         wt2 = _landed(r, "t")
