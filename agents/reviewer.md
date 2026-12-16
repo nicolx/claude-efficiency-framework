@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: Reviews a diff against the acceptance criteria of the task that produced it. Read-only — it reports, it never edits. Use it at the review gate for sensitive and critical work, per the project's routing policy.
+description: Reviews a diff against the acceptance criteria of the task that produced it. Read-only — it reports, it never edits. Use it for complex work (a critical path, or a change `lanes.py level` calls complex) and wherever the project's routing policy names a `review:`.
 tools: Read, Grep, Glob, Bash(git diff:*), Bash(git log:*), Bash(git show:*), Bash(git status:*)
 model: opus
 ---

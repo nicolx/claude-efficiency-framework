@@ -402,8 +402,8 @@ def isolation_text(project):
             "1. Call the EnterWorktree tool with a short lowercase name about the work "
             "(e.g. `auth-refresh`). Its branch is brought up to the local `%s` on your next tool "
             "call.\n"
-            "2. Do everything there: edits, commits, the gate, arming the autopilot.\n"
-            "3. When the work is committed and the gate is green, deliver it yourself, without "
+            "2. Do everything there: edits, commits, focused tests, arming the autopilot.\n"
+            "3. When the work is committed and its focused tests are green, deliver it yourself, without "
             "asking: `python3 .efficiency/lanes.py integrate --wait` rebases, gates, merges, pushes "
             "and runs the policy's steps after it (a deploy, a release), then says where it landed. "
             "A critical branch first passes the efficiency:reviewer agent, then `--reviewed`. "
@@ -557,8 +557,9 @@ def cmd_level(cwd, args):
     import activity
     import integrate
     project = main_checkout(cwd)
-    if args:
-        files, exact = {a: 0 for a in args}, True
+    if args:   # as the tools name them, absolute or relative to here; the patterns are the root's
+        top = os.path.realpath(toplevel(cwd) or project)
+        files, exact = {os.path.relpath(os.path.realpath(os.path.join(cwd, a)), top): 0 for a in args}, True
     else:
         base = git("merge-base", integrate.setting(project, "queue_base", "main"), "HEAD", cwd=cwd)[1]
         files, exact = changed(cwd, base)

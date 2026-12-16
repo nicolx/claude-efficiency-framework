@@ -399,6 +399,10 @@ def case_an_old_session_does_not_downgrade_the_tools():
         check("an older plugin alone puts its own tools in", session(old))
         check("…a newer one replaces them", not session(os.path.dirname(HERE)))
         check("…and a session still open on the old one does not put them back", not session(old))
+        d = os.path.join(r.dir, ".git", "efficiency")
+        seen = os.path.join(d, next(n for n in os.listdir(d) if n.startswith("tools-")))
+        ship.write(seen, dict(ship.read(seen), at=time.time() - 4 * 86400))
+        check("…while a plugin rolled back on purpose gets its tools again after three days", session(old))
     finally:
         r.done()
 

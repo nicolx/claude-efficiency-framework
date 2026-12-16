@@ -297,6 +297,7 @@ def cmd_submit(cwd, args):
                            review_diagnosis(d, branch, tip, e["base"])))
     e["status"] = "queued"
     e["reviewed"] = proof or False
+    e["complex"] = critical   # a lane opened as critical keeps the full gate, however little it changed
     ship.write(path, e)
     print("%s queued%s" % (branch, " (critical, reviewed)" if critical else ""))
     if "--no-run" not in args:
@@ -1242,7 +1243,7 @@ def integrate(project, d, e):
                 e["stamp_commit"] = sha
                 save(e)   # before the merge: a runner that dies after it can then tell it happened
                 mark(e, "stamp", "ok", e.get("stamp_subject") or "")
-                gate, waived = gate_for(project, gate, base, sha)
+                gate, waived = gate_for(project, gate, base, sha, e.get("complex"))
                 if gate:
                     doing(e, "quick gate" if waived else "gate")
                     code, log = run_gate(d, e, gate, tmp)
@@ -1294,7 +1295,7 @@ def integrate(project, d, e):
             mark(e, "stamp", "ok", "")
             # The sha the gate judges, fixed before it runs: a commit the lane makes while the
             # gate runs was never gated, so it is not what lands (G-UNSTAMPED-LATE-COMMIT).
-            gate, waived = gate_for(project, gate, base, tip)
+            gate, waived = gate_for(project, gate, base, tip, e.get("complex"))
             if gate:
                 doing(e, "quick gate" if waived else "gate")
                 code, log = run_gate(d, e, gate, wt)
@@ -1510,19 +1511,20 @@ def gate_waived(project, base, ref):
     return waived_files(project, out.splitlines() if code == 0 else [])
 
 
-def gate_for(project, gate, base, ref):
+def gate_for(project, gate, base, ref, announced_complex=False):
     """(the command to run on `ref`, what to say when it is not the full gate).
 
     Proportional to the change (`lanes.level`): none for files the gate does not read, the policy's
     `quick_gate` for a small one, the full gate for everything else and whenever no quick one is
-    declared. Judged on the diff that lands, the stamp's own files included."""
+    declared, or the work was opened as complex. Judged on the diff that lands, the stamp's own
+    files included."""
     if not gate:
         return "", ""
     waived = gate_waived(project, base, ref)
     if waived:
         return "", waived
     quick = setting(project, "quick_gate", "")
-    if quick:
+    if quick and not announced_complex:
         files, exact = lanes.changed(project, base, ref)
         name, why = lanes.level(project, files, exact)
         if name == "small":
@@ -1994,6 +1996,11 @@ def _deliver_in_place(project, d, session, reg_path, auto, message):
         return inplace_fail(project, reg_path, e, "could not commit: " + p.stderr[-600:], True, tree)
 
     gate = queue_gate(project)
+    size, exact = lanes.changed(project, old, c)
+    name, why = lanes.level(project, size, exact)
+    if name == "complex":   # the reviewer's word is taken on a branch, and nowhere else
+        return inplace_fail(project, reg_path, e, "this is complex work (%s), which integrates after its "
+                            "review: move it to a branch in a worktree and deliver it from there" % why, True, tree)
     gate, waived = gate_for(project, gate, old, c)
     if gate:
         tmp = stamp_checkout_path(project, e["branch"])
@@ -2054,7 +2061,7 @@ def _push_in_place(project, d, e, reg_path, remote, base, has_remote):
     save(e)
     head = git("rev-parse", "--short", base, cwd=project)[1]
     print("your in-place changes are committed on %s at %s, and pushed." % (base, head))
-    if (e.get("steps", {}).get("gate") or {}).get("detail", "").startswith("skipped"):
+    if (e.get("steps", {}).get("gate") or {}).get("detail"):
         print("  gate: " + e["steps"]["gate"]["detail"])
     return 0
 

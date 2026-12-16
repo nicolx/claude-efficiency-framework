@@ -1523,6 +1523,17 @@ def case_gate_is_proportional():
         def told(*args, cwd=None):
             return subprocess.run([sys.executable, os.path.join(HERE, "lanes.py"), "level"] + list(args),
                                   cwd=cwd or r.dir, env=r.env, capture_output=True, text=True).stdout
+        wt = r.lane("o", {"o.txt": "1\n"}, lane_record={"tier": "critical"})
+        r.review(wt)
+        code, out = r.q("submit", "worktree-o", "--lane", "o", "--wait", "--reviewed")
+        got = ran()
+        check("a lane opened as critical keeps the full gate, however little it changed",
+              r.entry("worktree-o").get("status") == "done" and got == (0, 1), "%r %s" % (got, out))
+        os.makedirs(os.path.join(r.dir, "core"), exist_ok=True)
+        check("`level` reads a path as any tool writes it: relative to here, dotted or absolute",
+              all("level: complex" in told(p) for p in ("./core/x", os.path.join(r.dir, "core", "x")))
+              and "level: complex" in told("x", cwd=os.path.join(r.dir, "core")),
+              told("./core/x") + told(os.path.join(r.dir, "core", "x")))
         check("before the work, `level` says what the named files will get",
               "level: small" in told("a.txt") and "quick gate" in told("a.txt")
               and "level: normal" in told("api/x.txt") and "level: complex" in told("a.txt", "core/z"),
@@ -1533,6 +1544,46 @@ def case_gate_is_proportional():
               "level: normal — 10 line(s) in 2 file(s)" in told(cwd=wt), told(cwd=wt))
     finally:
         r.done()
+        shutil.rmtree(side, ignore_errors=True)
+
+
+def case_quick_gate_on_the_other_two_paths():
+    """A stamped integration and an in-place delivery, each with the gate that leaves its own file."""
+    side = tempfile.mkdtemp(prefix="level-selftest-")
+    count = lambda n: len(open(os.path.join(side, n)).read().split()) if os.path.exists(os.path.join(side, n)) else 0
+    levels = 'levels:\n  quick_gate: "echo q >> %s/quick"\n  small_lines: 20\n  large_lines: 40\n' % side
+    has_proof = lambda r: os.path.exists(os.path.join(r.dir, ".git", "efficiency", "queue", "gate-proof.json"))
+    r = stamp_repo(gate="echo f >> %s/full" % side)
+    try:
+        with open(os.path.join(r.dir, ".efficiency", "policy.md")) as fh:
+            text = fh.read()
+        r.write(".efficiency/policy.md", text.replace("---\n", "---\n" + levels, 1))
+        r.git("commit", "-qam", "levels")
+        r.git("push", "-q", "origin", "main")
+        dep(r, r.lane("a", {"a.txt": "a\n"}))
+        code, out = run_one(r, "worktree-a")
+        check("stamped: a small change lands on the quick gate alone, and leaves no proof",
+              r.entry("worktree-a").get("status") == "done" and (count("quick"), count("full")) == (1, 0)
+              and not has_proof(r), "%s %s %s" % (count("quick"), count("full"), out))
+    finally:
+        r.done()
+    t = InPlace(extra=levels, gate="echo f >> %s/full" % side)
+    try:
+        t.session("s1")
+        t.alone(True)
+        t.allow("s1", ["src/a.txt"])
+        t.edit("src/a.txt", "a\n")
+        code, out = t.deliver("s1")
+        check("in place: a small change lands on the quick gate alone, says so, and leaves no proof",
+              code == 0 and (count("quick"), count("full")) == (2, 0) and "quick:" in out and not has_proof(t.r), out)
+        t.allow("s1", ["src/big.txt"])
+        t.edit("src/big.txt", "x\n" * 41)
+        code, out = t.deliver("s1")
+        check("in place: complex work is refused towards a branch, and nothing lands",
+              code == 1 and "complex work" in out and "src/big.txt" not in t.remote_files()
+              and count("full") == 0, out)
+    finally:
+        t.done()
         shutil.rmtree(side, ignore_errors=True)
 
 
@@ -3531,7 +3582,7 @@ def run():
              case_prune_ignores_caffeinate,
              case_session_is_told_to_leave_a_landed_worktree, case_diverged_base_recovers,
              case_local_commits_are_not_the_queues_to_rebase,
-             case_no_stamp_declared, case_stamp_commits_once, case_gate_skip, case_gate_is_proportional, case_stamp_fails, case_gate_red_after_stamp,
+             case_no_stamp_declared, case_stamp_commits_once, case_gate_skip, case_gate_is_proportional, case_quick_gate_on_the_other_two_paths, case_stamp_fails, case_gate_red_after_stamp,
              case_stamp_without_changes, case_resubmit_with_no_new_work_is_a_noop, case_stamp_base_moved_during_resume,
              case_two_stamped_lanes_either_order, case_review_survives_a_clean_rebase,
              case_review_refused_when_the_patch_changed,
