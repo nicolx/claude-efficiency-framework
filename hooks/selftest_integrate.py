@@ -617,12 +617,18 @@ def case_steps_put_off_are_never_lost():
 
 def case_the_question_survives_the_wait():
     r = Repo(policy_extra='after:\n  - when: integrate\n    label: deploy\n    run: "true"\n'
-                          '    safe_if: "echo it drops the orders table; false"\n')
+                          '    safe_if: "echo it drops the orders table; false"\n'
+                          '  - when: integrate\n    label: second\n    run: "true"\n'
+                          '  - when: integrate\n    label: third\n    run: "true"\n')
     try:
         r.lane("s", {"s.txt": "s"})
         _, out = r.q("submit", "worktree-s", "--wait")
         check("whoever waits for a refused step gets the reason and the command for a yes and for a no",
               "drops the orders table" in out and "--step" in out and "--dismiss" in out, out)
+        import ship as sh
+        ids = [next(x["id"] for x in sh.jobs(r.dir) if x.get("label") == n) for n in ("deploy", "second", "third")]
+        at = [out.index("--step " + i) for i in ids]
+        check("…and what follows it in the order declared", at == sorted(at), out)
         said = subprocess.run([sys.executable, os.path.join(HERE, "prompt-reminder.py")], cwd=r.dir,
                               env=dict(r.env, CLAUDE_PROJECT_DIR=r.dir), capture_output=True, text=True,
                               input=json.dumps({"prompt": "hello", "cwd": r.dir, "session_id": "x"})).stdout

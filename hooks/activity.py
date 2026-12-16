@@ -237,6 +237,16 @@ def projects(table, here=None):
 
 # ── the commands ─────────────────────────────────────────────────────────────
 
+def gate_waits(root):
+    """Full gates of this project waiting for their turn with no queue entry to say so."""
+    try:
+        names = os.listdir(ship.machine_dir())
+    except OSError:
+        return []
+    found = [ship.read(os.path.join(ship.machine_dir(), n)) for n in names if n.startswith("gate-wait-")]
+    return [w for w in found if w and w.get("root") == root and ship.alive(w)]
+
+
 def cmd_show(cwd, args):
     table = processes()
     alive = [s for s in sessions() if s["pid"] in table]
@@ -247,6 +257,8 @@ def cmd_show(cwd, args):
         if d and integrate.braked(d):
             lines.append("PAUSED by the developer: nothing integrates until `activity.py resume`")
         lines += queue_parts(root)
+        for w in gate_waits(root):
+            lines.append("%s · waiting for the gate of %s %s" % (w["who"], w["for"], ago(time.time() - w["at"])))
         for r in ship.jobs(root):
             if ship.state(r) == "running" and r.get("label") != "integrate":
                 lines.append("%s · %s · %s" % (r.get("label"), ago(time.time() - r.get("started", 0)),

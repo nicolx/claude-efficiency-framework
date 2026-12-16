@@ -66,6 +66,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SPEND = os.path.join(HERE, "lib", "spend.py")
@@ -990,15 +991,22 @@ def measure_spend(transcript, since, by_model=False):
         return None
 
 
-GATE_TURN_WAIT = 240   # with GATE_TIMEOUT it stays inside this hook's own timeout (hooks.json)
+HOOK_TIMEOUT = 1200    # this hook's own, in hooks.json: past it the gate is killed with no verdict
+STARTED = time.time()
 
 
 def run_gate(command, cwd):
     """(ok, output). `ok` is None when the gate itself could not be run."""
     try:
         sys.path.insert(0, HERE)
+        import integrate
+        import lanes
         import ship
-        turn = ship.gate_turn(cwd, GATE_TURN_WAIT)
+        root = lanes.main_checkout(cwd)
+        # Whatever this hook has used so far (the supervisor may take minutes) comes out of the wait,
+        # never out of the gate.
+        spare = HOOK_TIMEOUT - GATE_TIMEOUT - 60 - (time.time() - STARTED)
+        turn = ship.gate_turn(root, min(integrate.gate_wait(root), spare), who="autopilot")
     except Exception:   # rule 2: no turn to wait for is no reason not to run the gate
         turn = contextlib.nullcontext(None)
     try:

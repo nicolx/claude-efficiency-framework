@@ -297,6 +297,164 @@ def case_one_full_gate_on_the_machine():
         shutil.rmtree(side, ignore_errors=True)
 
 
+class Turn:
+    """Somebody else's full gate, holding the turn of a machine made for the case."""
+
+    def __init__(self, side, seconds):
+        self.p = subprocess.Popen([sys.executable, "-c", (
+            "import sys, time; sys.path.insert(0, %r); import ship\n"
+            "with ship.gate_turn('/p/other', 5):\n    print('held', flush=True); time.sleep(%s)") % (HERE, seconds)],
+            env=turn_env(side), stdout=subprocess.PIPE, text=True)
+        self.p.stdout.readline()
+        self.until = time.time() + seconds
+
+    def end(self):
+        self.p.kill()
+        self.p.wait()
+        self.p.stdout.close()
+
+
+def turn_env(side, env=None):
+    env = dict(env or os.environ, EFFICIENCY_ACTIVITY_DIR=os.path.join(side, "machine"))
+    env.pop("EFFICIENCY_GATE_TURN", None)
+    return env
+
+
+def case_the_turn_only_delays():
+    side = tempfile.mkdtemp(prefix="turn-selftest-")
+    r = Repo(gate="echo x >> %s/ran" % side, policy_extra="  gate_wait: 0\n")
+    r.env = turn_env(side, r.env)
+    ran = lambda: os.path.exists(os.path.join(side, "ran"))
+    stop = ("import importlib.util as u, sys, time; s = u.spec_from_file_location('a', %r); a = u.module_from_spec(s); "
+            "s.loader.exec_module(a); a.STARTED -= float(sys.argv[2]); t = time.time(); "
+            "print(a.run_gate(sys.argv[1], %%r)[0], int(time.time() - t))") % os.path.join(HERE, "autopilot-stop.py")
+
+    def autopilot(cwd, used=0, gate="true", env=None):
+        return subprocess.Popen([sys.executable, "-c", stop % cwd, gate, str(used)], env=env or r.env,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+    def said(p):
+        return p.communicate(timeout=60)[0].split()
+    try:
+        other = Turn(side, 30)
+        r.lane("z", {"z.txt": "z\n" * 9})
+        start = time.time()
+        r.q("submit", "worktree-z", "--wait")
+        check("`gate_wait: 0` never waits, in the queue", ran() and time.time() - start < 20)
+        check("…nor in the autopilot", said(autopilot(r.dir)) == ["True", "0"])
+        r.policy("  gate_wait: soon\n")
+        check("a wait that is not a number is the default one", subprocess.run(
+            [sys.executable, "-c", "import sys; sys.path.insert(0, %r); import integrate; "
+             "print(integrate.gate_wait('.'))" % HERE], cwd=r.dir, capture_output=True, text=True).stdout.strip() == "1800")
+        r.policy("")
+        check("an autopilot that has used its time does not wait, and its gate still has all of its own",
+              said(autopilot(r.dir, used=240)) == ["True", "0"])
+        wt = os.path.join(r.dir, ".claude", "worktrees", "lane-a")
+        r.git("worktree", "add", "-q", wt, "-b", "lane-a")
+        p = autopilot(wt)
+        end = time.time() + 15
+        while "autopilot · waiting for the gate of other" not in r.act("show") and time.time() < end:
+            time.sleep(0.2)
+        check("an autopilot that waits is in the view, under its project", "autopilot · waiting for the gate of other"
+              in r.act("show"), r.act("show"))
+        other.end()
+        out = said(p)
+        check("…and runs its gate when the turn is free", out[:1] == ["True"] and int(out[1]) >= 1, out)
+        check("…and is gone from the view", "waiting for the gate" not in r.act("show"), r.act("show"))
+        p = autopilot(wt, gate="sleep 4")
+        lock = os.path.join(side, "machine", "gate.lock")
+        time.sleep(2)
+        check("the turn names the project, not the worktree it was taken from",
+              (ship.read(lock) or {}).get("project") == os.path.basename(r.dir), ship.read(lock))
+        said(p)
+
+        hooks = json.load(open(os.path.join(HERE, "hooks.json")))["hooks"]["Stop"]
+        declared = [h["timeout"] for g in hooks for h in g["hooks"] if h["command"].endswith('autopilot-stop.py"')]
+        text = open(os.path.join(HERE, "autopilot-stop.py")).read()
+        check("the autopilot's idea of its own timeout is the one hooks.json gives it",
+              declared and "HOOK_TIMEOUT = %d " % declared[0] in text, declared)
+
+        blocked = os.path.join(side, "file")
+        open(blocked, "w").close()
+        env = dict(r.env, EFFICIENCY_ACTIVITY_DIR=os.path.join(blocked, "machine"))
+        check("a turn that cannot be taken stops no gate", said(autopilot(r.dir, env=env)) == ["True", "0"])
+        check("…nor turns a red one green", said(autopilot(r.dir, gate="false", env=env))[:1] == ["False"])
+
+        other = Turn(side, 30)
+        nested = dict(r.env, EFFICIENCY_GATE_TURN="held")
+        check("a gate inside a gate does not wait", said(autopilot(r.dir, env=nested)) == ["True", "0"])
+        home = dict(r.env, CLAUDE_CONFIG_DIR=os.path.join(side, "home"))
+        home.pop("EFFICIENCY_ACTIVITY_DIR")
+        said(autopilot(r.dir, env=home))
+        check("a throwaway project never touches the machine's turn", not os.path.exists(os.path.join(side, "home")))
+        other.end()
+    finally:
+        r.done()
+        shutil.rmtree(side, ignore_errors=True)
+
+
+def case_waiting_behind_one_that_waits():
+    side = tempfile.mkdtemp(prefix="turn-selftest-")
+    r = Repo(gate="true", policy_extra="  wait_timeout: 4\n  exclusive_wait: 4\n")
+    r.env = turn_env(side, r.env)
+    try:
+        other = Turn(side, 9)
+        for n in "ab":
+            r.lane(n, {n + ".txt": n * 9})
+        r.q("submit", "worktree-a", "--no-run")
+        p = r.runner()
+        time.sleep(1)
+        x = subprocess.Popen([sys.executable, si.INTEGRATE, "exclusive", "--label", "x", "--", "true"], cwd=r.dir,
+                             env=r.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        code, out = r.q("submit", "worktree-b", "--wait")
+        check("another project's gate does not use up the limit of a branch queued behind the one that waits",
+              code == 0 and time.time() >= other.until - 1, out)
+        text = x.communicate(timeout=60)[0]
+        check("…nor that of a release waiting for the queue", x.returncode == 0, text)
+        p.wait(timeout=60)
+        other.end()
+    finally:
+        r.done()
+        shutil.rmtree(side, ignore_errors=True)
+
+
+def case_every_full_gate_takes_the_turn():
+    """The two paths the other cases do not cross: an in-place delivery and a diverged base."""
+    side = tempfile.mkdtemp(prefix="turn-selftest-")
+    log = os.path.join(side, "log")
+    turns = lambda: open(log).read().split() if os.path.exists(log) else []
+    gate = "cat %s/machine/gate.lock | grep -c project >> %s; true" % (side, log)
+    t = si.InPlace(gate=gate)
+    t.r.env = turn_env(side, t.r.env)
+    try:
+        t.session("s1")
+        t.alone(True)
+        t.allow("s1", ["src/a.txt"])
+        t.edit("src/a.txt", "a\n")
+        code, out = t.deliver("s1")
+        check("an in-place delivery gates with the turn taken", code == 0 and turns() == ["1"], "%s %s" % (turns(), out))
+    finally:
+        t.done()
+    os.remove(log)
+    shutil.rmtree(os.path.join(side, "machine"))
+    r = Repo(gate=gate)
+    r.env = turn_env(side, r.env)
+    try:
+        hook = si.reject_pushes(r)
+        r.lane("p", {"p.txt": "p\n"})
+        r.q("submit", "worktree-p", "--no-run")
+        r.q("run")
+        os.remove(hook)
+        si.remote_moves_ahead(r, "one", {"theirs.txt": "t\n"})
+        shutil.rmtree(os.path.join(side, "machine"))
+        code, out = r.q("thaw", "--retry", "--wait")
+        check("…and so does the gate after a diverged base", code == 0 and turns()[-1:] == ["1"] and len(turns()) > 1,
+              "%s %s" % (turns(), out))
+    finally:
+        r.done()
+        shutil.rmtree(side, ignore_errors=True)
+
+
 def case_small_readers():
     check("elapsed times are read as ps writes them",
           [activity.seconds(x) for x in ("00:07", "02:03:04", "04-02:25:07")] == [7, 7384, 354307])
@@ -491,7 +649,9 @@ def case_an_old_session_does_not_downgrade_the_tools():
         r.done()
 
 
-CASES = [case_one_full_gate_on_the_machine, case_an_old_session_does_not_downgrade_the_tools, case_exclude_keeps_the_last_rule, case_in_place_waits_for_the_resume, case_everywhere_both_ways,
+CASES = [case_one_full_gate_on_the_machine, case_the_turn_only_delays,
+         case_waiting_behind_one_that_waits, case_every_full_gate_takes_the_turn,
+         case_an_old_session_does_not_downgrade_the_tools, case_exclude_keeps_the_last_rule, case_in_place_waits_for_the_resume, case_everywhere_both_ways,
          case_stop_spares_a_deploy_beside_a_dead_runners_entry, case_second_stop_spares_the_rebase,
          case_small_readers, case_leftover_waits, case_stop_during_the_gate,
          case_stop_leaves_a_delivery_to_finish]

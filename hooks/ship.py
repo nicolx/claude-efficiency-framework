@@ -324,18 +324,19 @@ def machine_dir():
 
 
 @contextlib.contextmanager
-def gate_turn(project, wait, told=None):
+def gate_turn(project, wait, told=None, who=""):
     """Hold this machine's turn for a full gate, waiting for whoever has it up to `wait` seconds.
 
     Two suites side by side take longer than one after the other, and leave the developer no machine
     to work on. It can only ever delay: past `wait`, or when the turn cannot be taken at all, the gate
     runs anyway. The lock is the kernel's (flock), so a holder that dies, however it dies, frees it.
-    `told(name)` is called once, when there is someone to wait for. Yields the environment for the
+    `told(name)` is called once, when there is someone to wait for, and `who` names a caller with no
+    queue entry to show itself by: its wait is written beside the lock, for `activity.py`. Yields the environment for the
     gate: one that starts gates of its own (this plugin's does) must not wait for itself."""
     env = dict(os.environ, EFFICIENCY_GATE_TURN="held")
     # A throwaway project (a selftest, an eval) never queues with the developer's real ones.
     throwaway = os.path.realpath(project).startswith(os.path.realpath(tempfile.gettempdir()) + os.sep)
-    fd = None
+    fd, note = None, os.path.join(machine_dir(), "gate-wait-%d.json" % os.getpid())
     if wait > 0 and not os.environ.get("EFFICIENCY_GATE_TURN") \
             and (os.environ.get("EFFICIENCY_ACTIVITY_DIR") or not throwaway):
         try:
@@ -353,15 +354,26 @@ def gate_turn(project, wait, told=None):
                 except BlockingIOError:
                     if time.time() > end:
                         break
-                if told and not said:
+                if not said:
                     said = True
                     try:
-                        told(json.loads(os.pread(fd, 4096, 0)).get("project") or "another project")
+                        name = json.loads(os.pread(fd, 4096, 0)).get("project") or "another project"
                     except ValueError:
-                        told("another project")
+                        name = "another project"
+                    if told:
+                        told(name)
+                    if who:
+                        write(note, {"who": who, "root": os.path.realpath(project), "for": name,
+                                     "at": time.time(), "pid": os.getpid(), "host": socket.gethostname()})
                 time.sleep(1)
         except (ImportError, OSError):
             pass
+        finally:
+            if who:
+                try:
+                    os.remove(note)
+                except OSError:
+                    pass
     try:
         yield env
     finally:
@@ -902,6 +914,7 @@ def again(record, label, after, command):
         os.makedirs(d, exist_ok=True)
         end = time.time() + int(integrate.setting(os.getcwd(), "exclusive_wait", "1800") or 1800)
         while not integrate.acquire(d, entry=label)[0]:
+            end += 2 if integrate.waits_for_gate(d) else 0
             if time.time() > end:
                 print("`%s` waited for the integration lock and did not get it; not run" % label, file=sys.stderr)
                 return 1

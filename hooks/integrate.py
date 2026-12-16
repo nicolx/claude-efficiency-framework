@@ -628,8 +628,8 @@ def wait_for(project, d, branch):
         # No live runner for a few seconds — a dirty main checkout paused it, or
         # an entry ahead did: waiting longer changes nothing.
         idle = 0 if held_by_other(project) else idle + 1
-        if str((e.get("doing") or {}).get("step")).startswith(WAITS_FOR_GATE):
-            start += 1   # another project's gate is not this integration taking long
+        if waits_for_gate(d):   # this entry, or the one ahead of it
+            start += 1
         if idle >= 5:
             ahead = [x for x in entries(d) if x.get("status") == "queued" and x.get("detail")]
             stalled = (e.get("detail") or (ahead[0].get("detail") if ahead else "")
@@ -1590,14 +1590,26 @@ def waived_files(project, files):
 WAITS_FOR_GATE = "waiting for the gate of "
 
 
+def waits_for_gate(d):
+    """True while the entry in progress waits for another project's gate: whoever waits for this queue
+    does not count that time as the queue being slow."""
+    return any(str((e.get("doing") or {}).get("step")).startswith(WAITS_FOR_GATE)
+               for e in entries(d) if e.get("status") == "running")
+
+
+def gate_wait(project):
+    """How long a full gate waits for its turn on this machine, in seconds. 0: not at all."""
+    try:
+        return max(0, int(setting(project, "gate_wait", "1800")))
+    except ValueError:
+        return 1800
+
+
 def run_gate(d, e, gate, cwd, project, quick=False):
     """(exit code, log path) of the gate run in `cwd`. A full one waits for the turn of this machine
     (ship.gate_turn), for as long as `queue.gate_wait` says; a quick one never does."""
     log = os.path.join(d, "gate-%s.log" % e["branch"].replace("/", "__"))
-    try:
-        wait = 0 if quick else int(setting(project, "gate_wait", "1800") or 0)
-    except ValueError:
-        wait = 1800
+    wait = 0 if quick else gate_wait(project)
     try:
         with open(log, "w") as fh, ship.gate_turn(project, wait, lambda who: doing(e, WAITS_FOR_GATE + who)) as env:
             e["gate_began"] = time.time()
@@ -1858,6 +1870,7 @@ def cmd_exclusive(cwd, args):
         if time.time() > end:
             return fail("`%s` waited %ds for the integration lock, held by pid %s (%s); not run"
                         % (label, wait, holder.get("pid"), holder.get("entry") or "a queue runner"))
+        end += 2 if waits_for_gate(d) else 0
         time.sleep(2)
     try:
         env = dict(os.environ, EFFICIENCY_QUEUE_HOLDER=str(os.getpid()))
