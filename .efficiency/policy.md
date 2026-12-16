@@ -54,9 +54,7 @@ tiers:
     - "AUTONOMY-CHARTER.md"
     - "hooks/session-start.py"
 
-# No quick_gate: everything here ships, and the paid suite already runs only when its inputs change.
-levels:
-  large_lines: 800
+# No `levels:` quick_gate: everything here ships, and the paid suite already runs only when its inputs change.
 
 routing:
   mechanical: { implement: haiku,  review: none, ask: never }

@@ -1656,7 +1656,7 @@ def case_gate_skip():
 def case_gate_is_proportional():
     """Which gate ran is read from the files each one leaves, not from what the queue says."""
     side = tempfile.mkdtemp(prefix="level-selftest-")
-    extra = ('levels:\n  quick_gate: "echo q >> %s/quick"\n  small_lines: 5\n  large_lines: 40\n'
+    extra = ('levels:\n  quick_gate: "echo q >> %s/quick"\n  small_lines: 5\n  large_lines: 40\n'   # large_lines: an older policy's key, read by nothing
              'tiers:\n  critical:\n    - "core/**"\n  sensitive:\n    - "api/**"\n' % side)
     r = Repo(policy_extra=extra, gate="echo f >> %s/full" % side)
 
@@ -1688,8 +1688,8 @@ def case_gate_is_proportional():
         check("a critical path is refused without its review, however small", code == 1 and got == (0, 0)
               and "critical-tier" in out, out)
         code, out, got = land("l", {"big.txt": "x\n" * 41})
-        check("more than large_lines is complex: refused without its review", code == 1 and got == (0, 0)
-              and "large_lines" in out, out)
+        check("size alone asks for no review: past an older policy's large_lines it lands on the full gate",
+              code == 0 and got == (0, 1), "%r %s" % (got, out))
         r.lane("k", {"core/y.txt": "1\n"}, lane_record={"tier": "standard"})
         code, out = r.q("submit", "worktree-k", "--lane", "k", "--no-run")
         check("a lane opened as standard that touched a critical path is raised", code == 1
@@ -1754,9 +1754,21 @@ def case_quick_gate_on_the_other_two_paths():
         t.allow("s1", ["src/big.txt"])
         t.edit("src/big.txt", "x\n" * 41)
         code, out = t.deliver("s1")
-        check("in place: complex work is refused towards a branch, and nothing lands",
-              code == 1 and "complex work" in out and "src/big.txt" not in t.remote_files()
-              and count("full") == 0, out)
+        check("in place: a large change outside the critical paths lands on the full gate, with no review",
+              code == 0 and "src/big.txt" in t.remote_files() and count("full") == 1, out)
+        t.allow("s1", ["core/x.txt"])
+        t.edit("core/x.txt", "x\n")
+        # An edit of a critical path is refused up front: only one declared after it gets this far.
+        policy = os.path.join(t.r.dir, ".efficiency", "policy.md")
+        with open(policy) as fh:
+            text = fh.read()
+        t.r.write(".efficiency/policy.md", text.replace("---\n", '---\ntiers:\n  critical:\n    - "core/**"\n', 1))
+        t.r.git("commit", "-qm", "tiers", "--", ".efficiency/policy.md")
+        t.r.git("push", "-q", "origin", "main")
+        code, out = t.deliver("s1")
+        check("in place: a path declared critical since is refused towards a branch, and nothing lands",
+              code == 1 and "critical-tier now" in out and "core/x.txt" not in t.remote_files()
+              and count("full") == 1, out)
     finally:
         t.done()
         shutil.rmtree(side, ignore_errors=True)

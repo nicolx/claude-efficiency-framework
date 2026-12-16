@@ -115,16 +115,15 @@ tiers:
 # diff, which can only raise it:
 #   small    only files in queue.gate_skip (no gate), or at most small_lines
 #            changed lines outside the tiers above: the quick gate, no agent
-#   complex  a critical path, or more than large_lines changed lines: design,
-#            full gate, and the reviewer's PASS before it integrates
+#   complex  a critical path: design, full gate, and the reviewer's PASS before
+#            it integrates. Size alone never asks for a review; for other work
+#            worth one, the plan asks you once, when you approve it
 #   normal   everything else: the full gate, once, no agent
 levels:
   # The fast checks: what catches a broken small change in seconds (lint, types,
   # the tests beside the files). Empty: a small change gets the full gate.
   quick_gate: ""
   small_lines: 50
-  # 0: size alone never makes a change complex.
-  large_lines: 800
 
 # ── Routing ──────────────────────────────────────────────────────────────────
 # Match the model to the task, and put the expensive model where judgement is

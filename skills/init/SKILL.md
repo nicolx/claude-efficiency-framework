@@ -47,6 +47,7 @@ reply).
 | `signals: off` absent and no `outputStyle` set | after 0.35.0 | section 3 sets the Signals style | Readable at first glance |
 | no `levels:` key | 0.50.0 | the `levels:` and `queue.gate_skip` section 1 proposes | Without a `quick_gate` a one-line change waits for the full gate, and a note does too without `gate_skip` |
 | `sensitive` routed to `review: opus` | 0.50.0 | `review: none, ask: never` | The full gate is its check; an agent on every sensitive change was most of the background load |
+| `large_lines` under `levels:` | after 0.53.0 | remove the line | Nothing reads it any more: size alone no longer sends work to the reviewer, only a `critical` path or the developer's choice at plan approval does |
 | an `after:` step that deploys with no `verify:`, or a deploy the session runs by hand | 0.51.0 | `paths`, `batch`, `safe_if`, `verify`, `rollback`, as section 1 proposes | A deploy can then run with nobody watching, and stops only before what cannot be undone |
 | no `standards:` key | 0.46.0 | the `standards:` section 1 proposes, or `standards: none` | The reviewer applies only the standards the policy names; without the key it guesses a file name and says so in every report |
 
@@ -310,7 +311,6 @@ tiers:                       # only the exceptions; everything else is "standard
 levels:                      # how much checking a change gets, judged again on the real diff
   quick_gate: ""             # small changes run this; empty: they get the full gate
   small_lines: 50            # outside the tiers above
-  large_lines: 800           # more than this is complex: design, full gate, reviewer
 
 queue:
   gate_skip: []              # paths no check reads: they land with no gate

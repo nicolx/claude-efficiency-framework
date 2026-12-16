@@ -57,6 +57,15 @@ decision in the model instead of moving it into the repo.
 Then read `routing` to get the model for each task, and whether a review gate
 applies. Do not invent routing that the policy does not describe.
 
+**The review is automatic only on a declared critical path.** For the rest:
+
+- **Simple work that touches nothing critical**: no review, and no question about it.
+- **A task you classified `critical` yourself, a `sensitive` one, or a substantial
+  piece of work where doing the wrong thing would be costly to find later**: the
+  developer chooses. Put it in the approval of section 6 as one question for the
+  whole plan, naming the tasks you would review and why. Write `review=` only on
+  the tasks they choose; no answer means no review.
+
 ## 3. Write acceptance criteria that a reviewer can check
 
 Each task needs criteria that are **observable**: a behaviour, a test that
@@ -137,7 +146,8 @@ main session already holds — rather than a figure that looks measured. It is t
 so the developer approves the trade knowingly, not to be precise. For economy, one line
 is enough: the mode and the reason — waves and premium say nothing there.
 
-Then ask for approval **once**. Say plainly what approval means: the run will
+Then ask for approval **once**, with the review question of section 2 inside it when
+the plan has one: never as a second exchange. Say plainly what approval means: the run will
 execute to the end and stop only for a reason in `stop_for`, and every autonomous
 decision will be written to the run log. Approving the plan approves the mode —
 in fast mode, the extra cost is part of what was agreed.

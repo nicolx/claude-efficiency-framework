@@ -22,10 +22,11 @@ A reader who stops after the first line must not be misled. End with where the w
 
 Before the first change run `python3 .efficiency/lanes.py level <files you expect to touch>` and say
 in one line the level, its checks and the expected time. **Small**: no agent, no plan. **Normal**:
-focused tests while working, no agent. **Complex**: design first, the reviewer after. In doubt the
-higher; the developer's word changes it; the queue, judging the real diff, only raises it. The full
-gate runs **once**: if the queue will run it, do not. No agent or background command beyond the
-level.
+focused tests while working, no agent. **Complex** (a declared critical path, nothing else): design
+first, the reviewer after. The developer's word changes it; the queue, judging the real diff, only
+raises it. Never start a reviewer because work is large or feels risky: outside critical paths it is
+the developer's choice, asked once when a plan is approved. The full gate runs **once**: if the
+queue will run it, do not. No agent or background command beyond the level.
 
 ## Done, and not done
 
@@ -86,8 +87,8 @@ stop, propose the missing rule for `.efficiency/policy.md`. **Never touch
 
 Match the model to the work per the policy's `routing` table below; where a tier is not settled by a
 path pattern, classify it, say so in one line, and propose the pattern. A mechanical, fully
-specified task goes to the cheap model with or without a run; `critical` work gets its reviewer
-either way.
+specified task goes to the cheap model with or without a run; work on a declared critical
+path gets its reviewer either way.
 
 Before asking the developer for a fact, check `.efficiency/sources.md` or the policy's `sources:`;
 record a source it lacks (where the credential lives, never the secret); a source that can write is

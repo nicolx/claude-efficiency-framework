@@ -22,7 +22,9 @@ context survives it.
    every lane is a branch someone has to integrate.
 2. **Route each lane** by its highest tier, exactly as `.efficiency/policy.md` routes a task.
 3. **Show the developer the lanes** — name, tasks, model — and wait for the yes. That approval is
-   the plan approval: do not ask again per lane.
+   the plan approval: do not ask again per lane. When a lane outside the critical paths is
+   substantial enough to deserve the reviewer, ask in that same message whether they want it; for
+   simple work do not ask, and no answer means no review.
 
 ## Opening
 
@@ -90,7 +92,8 @@ Every commit a lane makes is signed `Claude-Session:`, `Claude-Lane:` and `Claud
 repository's commit hook, if `/efficiency:init` installed it. `git log` then answers which session
 did what, and from which it is resumed.
 
-Open a lane with `--critical` when the routing policy puts its work in the critical tier. Its
+Open a lane with `--critical` when its work touches a path the policy declares critical, or when the
+developer chose a review for it. Its
 branch, like any branch touching a path the policy declares critical, is refused at submit until
 the `efficiency:reviewer` agent has passed the diff: a hook records its PASS against the branch's tip,
 and the queue accepts only that record (`--reviewed` alone is refused; a new commit needs a new

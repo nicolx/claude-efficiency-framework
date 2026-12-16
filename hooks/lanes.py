@@ -493,8 +493,11 @@ def designs_dir(cwd):
 #
 #   small     only files the gate does not read, or at most `levels.small_lines` lines outside the
 #             declared paths: the quick gate, when the policy names one, and no agent
-#   complex   a critical path, or more than `levels.large_lines` lines: the review, the full gate
+#   complex   a path the policy declares critical: the review, the full gate
 #   normal    everything else: the full gate, once
+#
+# Size alone never asks for a review: how many lines changed says nothing about what they can break.
+# Beyond the declared paths a review is the developer's choice, made when the work is planned.
 #
 # A session asks before it starts, with the files it expects to touch. The queue asks again about
 # the diff it was given, and its answer is the one that counts: a wrong guess, or a small change
@@ -540,9 +543,6 @@ def level(project, files, exact=True):
         return "small", "only files the gate does not read"
     lines = sum(n for f, n in files.items() if not integrate.waived_files(project, [f]))
     size = "%d line(s) in %d file(s)" % (lines, len(files))
-    large = number(project, "large_lines", 0)
-    if large and lines > large:
-        return "complex", "%s, more than levels.large_lines (%d)" % (size, large)
     for f in sorted(files):
         if path_tier(project, f):
             return "normal", "%s is a path the policy declares sensitive" % f
@@ -592,8 +592,8 @@ def cmd_level(cwd, args):
 
 
 def branch_tier(cwd, branch, base, project):
-    """`critical` when the branch changes a file the policy declares critical, or more lines than
-    its `levels.large_lines`: complex work, which is integrated after its review.
+    """`critical` when the branch changes a file the policy declares critical: complex work, which
+    is integrated after its review.
 
     A lane carries its tier from the plan that opened it; a session the
     developer opened by hand has no plan, so its branch is classified by what
@@ -602,13 +602,8 @@ def branch_tier(cwd, branch, base, project):
     errs towards critical."""
     import fnmatch
     patterns = tier_patterns(project, "critical")
-    large = number(project, "large_lines", 0)
-    if not patterns and not large:
+    if not patterns:
         return ""
-    if large:
-        files, exact = changed(cwd, "%s...%s" % (base, branch))
-        if files is None or (files and level(project, files, exact)[0] == "complex"):
-            return "critical"
     code, out = git("diff", "--name-only", "%s...%s" % (base, branch), cwd=cwd)
     if code != 0:
         return "critical"   # cannot tell what it touches: the safe answer

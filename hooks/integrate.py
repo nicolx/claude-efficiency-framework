@@ -286,7 +286,7 @@ def cmd_submit(cwd, args):
         proof = review_proof(d, tip, e["base"], cwd)
         if not proof:
             return fail("%s is critical-tier work (a lane opened --critical, or it touches a path the "
-                        "policy declares critical, or changes more lines than its large_lines), so it integrates only after its own review, and "
+                        "policy declares critical), so it integrates only after its own review, and "
                         "the queue takes the reviewer's word, not yours: no efficiency:reviewer PASS "
                         "is recorded for its current tip %s%s. Delegate to the efficiency:reviewer "
                         "agent, from this branch's worktree, with `git diff %s...%s` and the task's "
