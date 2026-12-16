@@ -1636,7 +1636,7 @@ def main():
 
     # ── the turn ended because something is still at work ────────────────────
     # A subagent writing in this tree, or this session's own delivery: the platform wakes the session
-    # when it ends (§ NEW-stop-background), and that turn's end comes back here. Until then a gate
+    # when it ends (§ 51), and that turn's end comes back here. Until then a gate
     # would judge a half-written tree, spend a repair attempt on it, and load the machine for nothing
     # (G-STOP-GATE-WHILE-SUBAGENT-EDITS). Nothing is granted: no continuation is used or given, and
     # the spend guards above have already had their say.

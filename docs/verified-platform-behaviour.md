@@ -31,6 +31,7 @@ Added: **2026-12-10** · Claude Code **2.1.341** — § 28, a lane's context bro
 Added: **2026-12-10** · Claude Code **2.1.341** — § 29, a plugin installed from a distribution commit.
 Added: **2026-12-12** · Claude Code **2.1.346** — § 46, what a `PostToolUse` hook on `Bash` receives.
 Added: **2026-12-15** · Claude Code **2.1.347** — § 50, where plan mode writes.
+Added: **2026-12-16** · Claude Code **2.1.348** — § 51, work a `Stop` hook sees.
 
 The re-measurement is the point of the exercise, and it earned its keep on the first attempt: one
 finding had quietly stopped being true, and only running the probe again revealed it.
@@ -2334,6 +2335,28 @@ not count a recorded plan as a dirty checkout, and `lanes.carry_plan` moves it o
 first call in its worktree, where it is committed with the work.
 
 Verified: 2026-12-16 · Claude Code 2.1.348 · `scripts/probes/plan-file.sh`
+
+## 51. What a `Stop` hook is told of the work still running when a turn ends
+
+The autopilot ran its gate at every turn end, also while a background subagent was still writing in
+the tree it judged. Whether a hook can know that one is running had never been measured: § 1 saw
+`background_tasks` only empty.
+
+One headless Haiku session started a background shell and a background subagent, then ended its turn.
+
+| Question | Measured |
+|---|---|
+| What `background_tasks` holds | one object per task: `id`, `type` (`shell` or `subagent`), `status` (`running`), `description`; a shell also has `command`, a subagent `agent_type` |
+| Is a running subagent told apart from a shell | **yes**, by `type` |
+| Does the session wake when the subagent ends | **yes**: a new turn, and at its end a second `Stop` payload without it |
+| And when the shell ends | **yes**: a third turn and payload, with the list empty |
+| What is left when nothing runs | an empty list |
+
+So a hook can let the turn end while a subagent works and lose nothing: the next `Stop` comes by
+itself. `hooks/autopilot-stop.py` does that for subagents and for the framework's own deliveries, and
+not for other shells, which may never end.
+
+Verified: 2026-12-16 · Claude Code 2.1.348 · `scripts/probes/stop-background.sh`
 
 ## Re-running these measurements
 

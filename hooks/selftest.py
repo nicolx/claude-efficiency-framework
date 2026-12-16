@@ -622,7 +622,7 @@ def _():
 
 @case("a subagent or a delivery still running: no gate, no attempt spent, the turn ends")
 def _():
-    # The payload is the measured one (§ NEW-stop-background).
+    # The payload is the measured one (§ 51).
     agent = {"id": "a2", "type": "subagent", "status": "running", "description": "write T1", "agent_type": "x"}
     shell = lambda command: {"id": "b9", "type": "shell", "status": "running", "command": command}
     p = Project(gate="echo ran >> ran.txt; false")
