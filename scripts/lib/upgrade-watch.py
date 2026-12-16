@@ -7,7 +7,7 @@
 `scripts/qa.sh` has said for months that sections of `docs/verified-platform-behaviour.md` were
 measured on another Claude Code than the one installed, and what it asked for was a session that
 read the amber line and chose to act. That is attention spent on a mechanical question
-(GOALS.md, priority 3), and it is how a document stays unconfirmed: nothing was ever wrong, nobody
+(GOALS.md, priority 4), and it is how a document stays unconfirmed: nothing was ever wrong, nobody
 was ever the one who noticed.
 
 This is what notices. It is wired through this repository's own `.claude/settings.json` and nothing

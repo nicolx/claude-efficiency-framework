@@ -10,9 +10,10 @@ One headless Haiku session started a background shell and a background subagent,
 
 | Question | Measured |
 |---|---|
-| What `background_tasks` holds | one object per task: `id`, `type` (`shell` or `subagent`), `status`, `description`; a shell also has `command`, a subagent `agent_type` |
+| What `background_tasks` holds | one object per task: `id`, `type` (`shell` or `subagent`), `status` (`running`), `description`; a shell also has `command`, a subagent `agent_type` |
 | Is a running subagent told apart from a shell | **yes**, by `type` |
 | Does the session wake when the subagent ends | **yes**: a new turn, and at its end a second `Stop` payload without it |
+| And when the shell ends | **yes**: a third turn and payload, with the list empty |
 | What is left when nothing runs | an empty list |
 
 So a hook can let the turn end while a subagent works and lose nothing: the next `Stop` comes by

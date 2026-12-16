@@ -54,8 +54,10 @@ for n, r in enumerate(rows, 1):
     print("  %d. stop_hook_active=%s background_tasks=%s" % (n, r.get("stop_hook_active"),
                                                               json.dumps(r.get("background_tasks"))))
 first = (rows[0].get("background_tasks") or []) if rows else []
-kinds = [t.get("type") for t in first if isinstance(t, dict)]
+kinds = [t.get("type") for t in first if isinstance(t, dict) and t.get("status") == "running"]
 print("a subagent still running is in background_tasks:", "subagent" in kinds)
 print("a background shell is told apart from it:", "shell" in kinds and "subagent" in kinds)
+left = [[t.get("type") for t in r.get("background_tasks") or []] for r in rows]
+print("the end of each wakes the session:", left == [["shell", "subagent"], ["shell"], []])
 print("the last turn, with nothing running, has none:", bool(rows) and not rows[-1].get("background_tasks"))
 PYEOF

@@ -351,7 +351,7 @@ HEREDOC = re.compile(r"(?<!<)<<(-?)[ \t]*(['\"]?)([A-Za-z_][\w.-]*)\2")
 
 
 # Programs that read their heredoc as source of their own: a push named in it is a string.
-INTERPRETERS = ("python", "python3", "node", "ruby", "perl")
+INTERPRETERS = ("python", "node", "ruby", "perl")
 
 
 def strip_heredocs(command, data=()):
@@ -370,7 +370,8 @@ def strip_heredocs(command, data=()):
         # stays and is read as commands.
         # A text command whose output is piped onward (`cat <<EOF | bash`) may feed a shell: kept.
         pending = [(m.group(1) == "-", m.group(3)) for m in HEREDOC.finditer(line)
-                   if heredoc_reader(line[:m.start()]) in tuple(TEXT_COMMANDS) + tuple(data)
+                   if (heredoc_reader(line[:m.start()]) in TEXT_COMMANDS
+                        or re.sub(r"[\d.]+$", "", heredoc_reader(line[:m.start()]) or "") in data)   # python3.12
                    and not re.search(r"(?<!\|)\|(?!\|)", line[m.end():])]
     return "\n".join(out)
 

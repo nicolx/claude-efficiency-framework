@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """No shipped file may make delivery wait on a person at a terminal.
 
-GOALS.md, priority 3: the developer's attention. Rule 4 of CLAUDE.md asks every
+GOALS.md, priority 4: the developer's attention. Rule 4 of CLAUDE.md asks every
 guard for a test that shows it stopping something; nothing asked for the test in
 the other direction, and 0.29 through 0.33 each added a barrier with its test
 green — `approve` and `thaw` refusing without a TTY, a critical branch waiting

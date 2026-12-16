@@ -631,17 +631,40 @@ def _():
                         ("a delivery", [shell("python3 .efficiency/lanes.py integrate --wait")])):
         _c, out = p.invoke(background=tasks)
         check("%s at work: the turn ends, and says what it waits for" % what,
-              out.get("decision") != "block" and "goes on when this ends" in out.get("systemMessage", ""), out)
+              out.get("decision") != "block" and "goes on when this ends" in out.get("systemMessage", ""), repr(out))
     check("...and neither the gate nor a repair attempt was spent",
           not os.path.exists(ran) and p.private().get("gate_retries", 0) == 0
-          and p.private().get("continuations_used", 0) == 0, p.private())
+          and p.private().get("continuations_used", 0) == 0, repr(p.private()))
     for what, tasks in (("a server left running", [shell("npm run dev")]),
+                        ("a loop that only asks for the status",
+                         [shell("while true; do python3 .efficiency/integrate.py status; sleep 60; done")]),
+                        ("a server whose line names a delivery",
+                         [shell("npm run dev # python3 .efficiency/lanes.py integrate")]),
+                        ("a delivery with a server chained to it",
+                         [shell("python3 .efficiency/lanes.py integrate --wait && npm run dev")]),
                         ("a subagent that has finished", [dict(agent, status="completed")]),
                         ("a payload of another shape", "soon")):
-        before = len(open(ran).read().split()) if os.path.exists(ran) else 0
-        p.invoke(background=tasks)
-        check("%s is no reason to skip the gate" % what,
-              os.path.exists(ran) and len(open(ran).read().split()) == before + 1 or before >= 2, p.private())
+        q = Project(gate="echo ran >> ran.txt; false")
+        q.invoke(background=tasks)
+        check("%s is no reason to skip the gate" % what, os.path.exists(os.path.join(q.dir, "ran.txt")), repr(q.private()))
+        q.close()
+    return p
+
+
+@case("waiting for a subagent never gets a run past its ceilings")
+def _():
+    agent = {"id": "a2", "type": "subagent", "status": "running", "description": "write T1", "agent_type": "x"}
+    p = Project(tasks="- [ ] T1 open").seed_private(spend_max=100)
+    p.write_transcript([("claude-sonnet-5",
+                         {"input_tokens": 1000, "output_tokens": 1000}, "2026-01-01T00:00:00Z")])
+    _c, out = p.invoke(background=[agent])
+    check("over the spend ceiling it stops, whatever is at work",
+          "goes on when this ends" not in out.get("systemMessage", "") and "ceiling" in out.get("systemMessage", ""), repr(out))
+    p.close()
+    p = Project(tasks="- [ ] T1 open").seed_private(continuations_used=3, continuations_max=3)
+    said = [p.invoke(background=[agent])[1].get("systemMessage", "") for _ in range(11)]
+    check("a run out of continuations waits a counted number of turns, then stops",
+          all("goes on when this ends" in s for s in said[:10]) and "3 continuations used" in said[10], repr(said[-2:]))
     return p
 
 

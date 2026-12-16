@@ -168,7 +168,14 @@ def allow_silently():
     sys.exit(0)
 
 
-DELIVERY = re.compile(r"\.efficiency/(?:lanes|integrate|ship)\.py\b")
+# A delivery and nothing else on the line: a loop, a chain or a comment that names one of these files
+# is not one, and may never end.
+DELIVERY = re.compile(r"""python3?[ \t]+(?:\S*/)?\.efficiency/
+                          (?:lanes\.py[ \t]+integrate|integrate\.py[ \t]+(?:submit|run|exclusive|thaw)|ship\.py)
+                          (?:[ \t]+(?:'[^']*'|"[^"$`]*"|[^\s;&|<>()$`'"\#]+))*""", re.X)
+# Turns in a row that may end this way before the guards run all the same. Counted here, so a model
+# that keeps starting something to wait for cannot keep a run away from its ceilings (rule 3).
+WAITS_MAX = 10
 
 
 def at_work(payload):
@@ -181,7 +188,7 @@ def at_work(payload):
             continue
         if t.get("type") == "subagent":
             return "subagent `%s`" % (t.get("description") or t.get("agent_type") or t.get("id"))
-        if t.get("type") == "shell" and DELIVERY.search(str(t.get("command") or "")):
+        if t.get("type") == "shell" and DELIVERY.fullmatch(str(t.get("command") or "").strip()):
             return "`%s`" % str(t["command"])[:120]
     return ""
 
@@ -1634,7 +1641,11 @@ def main():
     # (G-STOP-GATE-WHILE-SUBAGENT-EDITS). Nothing is granted: no continuation is used or given, and
     # the spend guards above have already had their say.
     busy = at_work(payload)
-    if busy:
+    waits = priv.get_int("waits", 0)
+    if bool(busy) or waits:
+        priv.set("waits", waits + 1 if busy and waits < WAITS_MAX else 0)
+        priv.save()
+    if busy and waits < WAITS_MAX:
         allow_with_note("efficiency autopilot: the run goes on when this ends — %s." % busy)
 
     # ── guard 2: continuations for the whole run ─────────────────────────────

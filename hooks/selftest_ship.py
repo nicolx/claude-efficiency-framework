@@ -493,6 +493,7 @@ def case_shipped_and_mentioned_pushes_pass():
                     "python3 .efficiency/integrate.py exclusive --label release -- 'git push --tags'",
                     'grep "git push" README.md', "bash scripts/release.sh", "echo git push",
                     "git push --dry-run origin main", "git log --grep push",
+                    "python3.12 - <<'PY'\nx = (\ngit push origin main\n)\nPY",
                     "python3 - <<'PY'\ncommand = (\ngit push origin main\n)\nPY"):
         decision, reason = pretool(r, command)
         check("not a direct push, passes: %r" % command, decision != "deny", reason)
