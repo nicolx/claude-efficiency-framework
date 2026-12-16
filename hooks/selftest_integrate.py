@@ -3853,6 +3853,15 @@ def case_verdict_goes_where_the_branch_lives():
         check("the session's branch among those read keeps the verdict", got == (ok("x"), set()), got)
         got = judge(x, ["(cd %s && git log -1); git diff main...HEAD" % z])
         check("…a subshell's cd does not outlive it", got == (ok("x"), set()), got)
+        for what, command in (
+                ("popd goes back", "pushd %s && git log -1 && popd && git diff main...HEAD" % z),
+                ("cd - goes back", "cd %s && git log -1; cd -; git diff main...HEAD" % z),
+                ("a heredoc's body is not commands", "cat > /dev/null <<'E'\ncd %s\nit's\nE\ngit diff main...HEAD" % z),
+                ("nor is a string over several lines", "echo \"\ncd %s\n\"\ngit diff main...HEAD" % z)):
+            got = judge(x, [command])
+            check("…" + what, got == (ok("x"), set()), got)
+        got = judge(x, ["export B=%s; cd $B && git diff main...HEAD" % z])
+        check("…and an exported variable is followed", got == (set(), ok("z")), got)
         got = judge(x, ["ls", "git diff --stat"])
         check("…and so does a review with no range at all", got == (ok("x"), set()), got)
         clone = os.path.join(a.root, "clone")
@@ -3879,6 +3888,18 @@ def case_verdict_goes_where_the_branch_lives():
             code, out = submit_critical(r, name)
             check("…and the refusal of %s says so" % name,
                   code != 0 and "worktree-w of" in out and "diffs end in this branch only" in out, out)
+        judge(x, ["git diff main...HEAD"])
+        a.write("code.py", "def f():\n    return 2\n", cwd=x)
+        a.git("commit", "-qam", "a fix", cwd=x)
+        for what, commands in (("another repository's branch", ["cd %s && git diff main...HEAD" % z]),
+                               ("another branch here", ["git diff main...worktree-y"])):
+            a.review(x, text="", transcript=read_by(a, x, commands))
+            code, out = submit_critical(a, "x")
+            check("a review that read %s is what the refusal names, whatever came before it" % what,
+                  code != 0 and "last run read worktree-" in out, out)
+            code, out = submit_critical(a, "y")
+            check("…and only to the branch it was asked from", "last run read" not in out, out)
+            a.q("drop", "worktree-y")
         got = judge(x, ["cd %s && git show %s" % (z, b.git("rev-parse", "worktree-z"))])
         check("another repository read by commit id only: recorded on none", got == (set(), set()), got)
 

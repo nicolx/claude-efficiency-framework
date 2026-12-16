@@ -368,7 +368,7 @@ def review_diagnosis(d, branch, tip, base):
     hook older than the `branch` field say nothing and are skipped; any failure falls
     back to the old-session explanation."""
     try:
-        last, other = None, None
+        last, other, away = None, None, None   # away: a run from or on this branch that read something else
         with open(os.path.join(reviews_dir(d), "hook.log"), errors="replace") as fh:
             for line in fh:
                 try:
@@ -377,15 +377,17 @@ def review_diagnosis(d, branch, tip, base):
                     continue
                 if not isinstance(row, dict) or "branch" not in row:
                     continue
-                if row.get("branch") == branch or (tip and row.get("sha") == tip):
-                    last = row
+                if row.get("elsewhere"):
+                    if branch in (row.get("about") or [branch]):
+                        away = row
+                elif row.get("branch") == branch or (tip and row.get("sha") == tip):
+                    last, away = row, None
                 else:
                     other = row
+        if away:
+            return (" The reviewer's last run read %s, so its verdict was not recorded on %s: run "
+                    "a new one whose diffs end in this branch only." % (away["elsewhere"], branch))
         if not last:
-            if other and other.get("elsewhere"):
-                return (" The reviewer's last run read %s, so its verdict was not recorded on %s: run "
-                        "a new one whose diffs end in this branch only."
-                        % (other["elsewhere"], branch))
             if other:   # the current hook runs, just not from this branch
                 return (" The reviewer's last run was recorded on %s, not on %s: run it from this "
                         "branch's worktree." % (other.get("branch") if other.get("branch") not in ("", "HEAD")
@@ -552,29 +554,48 @@ def note_design(payload):
 # ── which branch a reviewer read ─────────────────────────────────────────────
 
 SHELL_VAR = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
-SHELL_LEAD = ("if", "then", "else", "do", "while", "{", "!", "time")
+SHELL_LEAD = ("export", "if", "then", "else", "do", "while", "{", "!", "time")
+
+
+def shell_lines(command):
+    """The tokens of each line of a shell command. A quoted string that spans lines is one
+    token, and a heredoc's body is left out: neither is commands, whatever it looks like."""
+    lines, i = command.replace("\\\n", " ").splitlines(), 0
+    while i < len(lines):
+        tokens = []
+        for j in range(i + 1, min(len(lines), i + 400) + 1):
+            lexer = shlex.shlex("\n".join(lines[i:j]), posix=True, punctuation_chars=True)
+            lexer.whitespace_split = True
+            try:
+                tokens, i = list(lexer), j
+                break
+            except ValueError:   # a quote still open: the string goes on
+                continue
+        else:
+            i += 1
+        for at, token in enumerate(tokens[:-1]):
+            if token == "<<":
+                end = tokens[at + 1].lstrip("-")
+                while i < len(lines) and lines[i].strip() != end:
+                    i += 1
+                i += 1
+        yield tokens
 
 
 def git_reads(command, cwd):
     """[(directory, args)] for each `git diff|log|show` a shell command runs; `args` starts
-    with the subcommand. Follows cd, `git -C`, NAME=value and ( ); a directory it cannot
-    work out is None, never a guess."""
+    with the subcommand. Follows cd, pushd, popd, `git -C`, NAME=value and ( ); a directory it
+    cannot work out is None, never a guess."""
     out, env, stack, words = [], {}, [], []
-    here = cwd
+    here, back, pushed = cwd, None, []   # where it is, where `cd -` goes, where popd goes
 
     def moved(base, to):
         to = os.path.expanduser(to)
-        if "$" in to or "`" in to or to == "-" or not (base or os.path.isabs(to)):
+        if "$" in to or "`" in to or not (base or os.path.isabs(to)):
             return None
         return os.path.normpath(os.path.join(base or "/", to))
 
-    for line in command.replace("\\\n", " ").splitlines():
-        lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
-        lexer.whitespace_split = True
-        try:
-            tokens = list(lexer)
-        except ValueError:   # a quote left open: part of a longer string, not a command
-            continue
+    for tokens in shell_lines(command):
         for token in tokens + [";"]:
             if not token or set(token) - set("();<>|&"):
                 words.append(token)
@@ -585,8 +606,14 @@ def git_reads(command, cwd):
                 name, eq, value = w.pop(0).partition("=")
                 if eq:
                     env[name] = value
-            if w and w[0] in ("cd", "pushd"):
-                here = moved(here, w[1] if len(w) > 1 else "~")
+            if w and w[0] in ("cd", "pushd", "popd"):
+                to = next((x for x in w[1:] if x == "-" or not x.startswith("-")), "~" if w[0] == "cd" else "$")
+                if w[0] == "pushd":
+                    pushed.append(here)
+                if w[0] == "popd":
+                    here, back = pushed.pop() if pushed else None, here
+                else:
+                    here, back = back if to == "-" else moved(here, to), here
             elif w and w[0] == "git":
                 at, i = here, 1
                 while i < len(w) and w[i].startswith("-"):
@@ -597,9 +624,9 @@ def git_reads(command, cwd):
                     out.append((at, w[i:]))
             for c in token:
                 if c == "(":
-                    stack.append(here)
+                    stack.append((here, back, list(pushed)))
                 elif c == ")" and stack:
-                    here = stack.pop()
+                    here, back, pushed = stack.pop()
     return out
 
 
@@ -623,7 +650,8 @@ def reviewed_elsewhere(transcript, cwd, branch):
     is, or when nothing says otherwise.
 
     {"common", "branch", "seen"}: the one branch its diffs end in, and when it last read that
-    repository. {"why", "repos"}: not the session's, and not one branch either. The fact is the
+    repository. {"why", "repos"}: not the session's, and not one branch either; `repos` maps
+    each repository with a queue to the branches read there. The fact is the
     reviewer's own commands (§ NEW-reviewer-transcript), never what it or its caller says."""
     mine, named, homes, seen, ended = ship.common_dir(cwd), {}, {}, {}, False
     marked = lambda c: c == mine or os.path.isdir(os.path.join(c, "efficiency"))   # noqa: E731
@@ -681,15 +709,16 @@ def reviewed_elsewhere(transcript, cwd, branch):
         return {"common": common, "branch": name, "seen": seen[common]}
     if named:
         return {"why": ", ".join("%s of %s" % (b, os.path.dirname(c)) for c, b in sorted(named)),
-                "repos": {c for c, _ in named}}
+                "repos": {c: [b for k, b in named if k == c] for c, _ in named}}
     # Only commit ids, in other repositories. Neither a clone of the session's own work nor a
     # repository made in a temporary directory to try something out is one.
     other = {c for c, at in homes.items() if marked(c) or not in_temp(c) and
              git("cat-file", "-e", git("rev-parse", "HEAD", cwd=at)[1] + "^{commit}", cwd=cwd)[0] != 0}
     if not other:
         return None
-    return {"why": "commits of %s, by no branch name" % ", ".join(sorted(os.path.dirname(c) for c in other)),
-            "repos": {c for c in other if marked(c)}}
+    return {"why": "commits of %s, and no branch a queue there knows"
+                   % ", ".join(sorted(os.path.dirname(c) for c in other)),
+            "repos": {c: [] for c in other if marked(c)}}
 
 
 def moved_since(project, branch, seen):
@@ -748,16 +777,18 @@ def hook_subagent_stop(payload):
            "from": "message" if verdict_of(report) else ("handback" if verdict else "none")}
     tree, late = cwd, False   # the working tree whose uncommitted changes the reviewer may have read
     if other and not other.get("branch"):
-        for q in {d} | {qdir(os.path.dirname(c)) for c in other["repos"]}:
-            log_review(q, dict(row, branch="", sha="", elsewhere=other["why"]))
+        about = {d: [branch]}   # in each queue, the branches that may ask why they have no verdict
+        for c, names in other["repos"].items():
+            about.setdefault(qdir(os.path.dirname(c)), []).extend(names)
+        for q, names in about.items():
+            log_review(q, dict(row, branch="", sha="", elsewhere=other["why"], about=names))
         return
     if other:
-        cwd, branch = os.path.dirname(other["common"]), other["branch"]
+        cwd, mine, branch = os.path.dirname(other["common"]), branch, other["branch"]
         tip, tree = branch_tip(cwd, branch), branch_worktree(cwd, branch)
         late = moved_since(cwd, branch, other["seen"])
-        if qdir(cwd) != d:
-            log_review(d, dict(row, branch="", sha="", elsewhere="%s of %s" % (branch, cwd)))
-            d = qdir(cwd)
+        log_review(d, dict(row, branch="", sha="", elsewhere="%s of %s" % (branch, cwd), about=[mine]))
+        d = qdir(cwd)
     log_review(d, dict(row, branch=branch, sha=tip))
     if not verdict or not tip:
         return

@@ -48,7 +48,7 @@ diff is there.
 **Diff the branch by its name.** Your verdict is recorded on the branch your `git diff`
 ranges end in. When that is not the branch checked out where you are, run
 `cd <its worktree> && git diff <base>...<branch>`, and give no range that ends in any
-other branch: a verdict that could be about two branches is recorded on neither.
+other branch: with two, the verdict may be recorded on the wrong one or on neither.
 
 ## The four questions, in order
 
