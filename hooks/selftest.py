@@ -628,7 +628,11 @@ def _():
     p = Project(gate="echo ran >> ran.txt; false")
     ran = os.path.join(p.dir, "ran.txt")
     for what, tasks in (("a subagent", [agent]),
-                        ("a delivery", [shell("python3 .efficiency/lanes.py integrate --wait")])):
+                        ("a delivery", [shell("python3 .efficiency/lanes.py integrate --wait 2>&1")]),
+                        # ...in the very words the refusal of a bare push suggests
+                        ("a push through ship.py", [shell(
+                            "python3 .efficiency/ship.py --label commit+push -- "
+                            "'git commit -qm '\\''fix: x'\\'' && git push origin main'")])):
         _c, out = p.invoke(background=tasks)
         check("%s at work: the turn ends, and says what it waits for" % what,
               out.get("decision") != "block" and "goes on when this ends" in out.get("systemMessage", ""), repr(out))

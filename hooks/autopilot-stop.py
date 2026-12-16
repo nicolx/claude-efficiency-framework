@@ -172,7 +172,7 @@ def allow_silently():
 # is not one, and may never end.
 DELIVERY = re.compile(r"""python3?[ \t]+(?:\S*/)?\.efficiency/
                           (?:lanes\.py[ \t]+integrate|integrate\.py[ \t]+(?:submit|run|exclusive|thaw)|ship\.py)
-                          (?:[ \t]+(?:'[^']*'|"[^"$`]*"|[^\s;&|<>()$`'"\#]+))*""", re.X)
+                          (?:[ \t]+(?:2>&1|(?:'[^']*'|"[^"$`]*"|\\[^\n]|[^\s;&|<>()$`'"\#\\])+))*""", re.X)
 # Turns in a row that may end this way before the guards run all the same. Counted here, so a model
 # that keeps starting something to wait for cannot keep a run away from its ceilings (rule 3).
 WAITS_MAX = 10
