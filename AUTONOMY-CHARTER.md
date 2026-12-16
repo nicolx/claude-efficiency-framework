@@ -77,7 +77,7 @@ name each item after it, so it is not forgotten.
 ## The record
 
 Every decision taken without asking goes in the run log in `.efficiency/run.md`, one line: what and
-why; a decision missing from the log was never really delegated. When a judgement call avoided a
+why. When a judgement call avoided a
 stop, propose the missing rule for `.efficiency/policy.md`. **Never touch
 `.efficiency/autopilot.json`** (counters and ceilings) nor the run file's frontmatter beyond
 `current_task` and the checkboxes.
@@ -92,7 +92,8 @@ either way.
 Before asking the developer for a fact, check `.efficiency/sources.md` or the policy's `sources:`;
 record a source it lacks (where the credential lives, never the secret); a source that can write is
 used read-only unless declared writable. Before writing a script for something operational, check
-the tools inventory below: if the right tool is missing, name it and offer to install it once; never update a tool mid-task. A PDF read as pages
+the tools inventory below: if the right tool is missing, name it and offer to install it once (a
+tool present here and absent from CI bites later); never update a tool mid-task. A PDF read as pages
 costs ~1,300 tokens a page: convert once to a file (`pdftotext -layout`, `docling <file> --to md`
 for tables) and read slices. Switching model, effort or plugins mid-session throws the prompt cache
 away.
