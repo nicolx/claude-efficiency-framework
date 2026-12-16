@@ -358,7 +358,7 @@ def after_steps(policy_path):
     What makes a deploy safe to run with nobody watching, each optional and only for a `run`:
 
             paths: "src/** config/**" # only when one of these changed since it last succeeded
-            batch: on                 # once, after the branches still waiting in the queue
+            batch: on                 # once, with the steps after it, when the queue is empty
             safe_if: "bin/additive"   # exit 0: go on; anything else: the developer decides
             verify: "bin/smoke"       # did it work? red: the step failed, whatever `run` said
             rollback: "bin/undo"      # run when `verify` is red
@@ -450,25 +450,31 @@ def delivered_path(cwd):
     return os.path.join(common, "efficiency", "delivered.json") if common else None
 
 
-def span(cwd, name):
-    """(from, to): the commit the step `name` last succeeded on, and the one it would run on.
+def baseline(cwd, names):
+    """Write down, before any step runs, where each step that has never succeeded starts from: what
+    the remote held before this push, or "" when nobody can tell (then: everything is new).
 
-    Not the last integration: a step skipped, held or failed leaves its changes undelivered, and the
-    next one must see them. Before the first success, what the remote held before this push."""
-    to = _git(cwd, "rev-parse", "HEAD") or ""
+    Before any, because a step refused, failed or put off leaves the ones after it unreached, and by
+    the next push what the remote holds already includes the change they never delivered."""
     path = delivered_path(cwd)
-    since = ((read(path) or {}) if path else {}).get(name) or ""
-    if not since:
-        before = os.environ.get("EFFICIENCY_BEFORE", "")
-        since = before if before != to else ""   # a retry: the push already happened, so unknown
-        if since:   # kept: if this run is put off or fails, the next push starts further on
-            delivered(cwd, name, since)
-    return since, to
+    known = (read(path) or {}) if path else {}
+    before = os.environ.get("EFFICIENCY_BEFORE", "")
+    if before == _git(cwd, "rev-parse", "HEAD"):
+        before = ""   # a retry: the push already happened
+    for name in names:
+        if name not in known:
+            delivered(cwd, name, before)
+
+
+def span(cwd, name):
+    """(from, to): the commit the step `name` last succeeded on, and the one it would run on."""
+    path = delivered_path(cwd)
+    return ((read(path) or {}) if path else {}).get(name) or "", _git(cwd, "rev-parse", "HEAD") or ""
 
 
 def delivered(cwd, name, to):
     path = delivered_path(cwd)
-    if not path or not to:
+    if not path or to is None:
         return
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -504,6 +510,13 @@ def note_record(cwd, label, parent, status, **fields):
     return record
 
 
+def supersede(cwd, name):
+    """Close what was left open for this step: it is asked, or handed over, again."""
+    for r in open_todos(jobs(cwd)):
+        if r.get("label") == name and r.get("run"):
+            update(r["_path"], dismissed="left again, with what landed since")
+
+
 def held_path(cwd):
     common = common_dir(cwd)
     return os.path.join(common, "efficiency", "queue", "held-steps.json") if common else None
@@ -523,8 +536,45 @@ def others_waiting(cwd):
         return 0
 
 
+def put_off(cwd, name):
+    """Leave the steps from `name` on to the queue, for when it is empty. False when that could not be
+    written down: then they run now, since a step put off and forgotten is never delivered."""
+    try:
+        write(held_path(cwd), {"from": name, "at": time.time()})
+        return True
+    except (OSError, TypeError):
+        return False
+
+
+def settle_held(cwd):
+    """Nothing is put off any more: each step has run, or is in the diary for someone to run."""
+    try:
+        os.remove(held_path(cwd))
+    except (OSError, TypeError):
+        pass
+
+
+SAFE_IF_LIMIT = 600   # a check that hangs would hold the integration lock: past this it has failed
+
+
+def ask(command, cwd, env):
+    """(passed, what it printed) of a `safe_if`. Fails closed: a check that crashed, or never
+    answered, has not said that the change can be undone."""
+    limit = float(os.environ.get("EFFICIENCY_SAFE_IF_LIMIT") or SAFE_IF_LIMIT)
+    p = subprocess.Popen(command, shell=True, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+    try:
+        out = p.communicate(timeout=limit)[0].decode("utf-8", "replace").strip()
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGKILL)
+        p.communicate()
+        return False, "`%s` did not answer in %ds" % (command, limit)
+    return p.returncode == 0, out or "`%s` exited %d" % (command, p.returncode)
+
+
 def perform(step, name, parent, cwd):
-    """Run one `run:` step with whatever safety it declares. (exit code, record left to the model or None).
+    """Run one `run:` step with whatever safety it declares. (exit code, record left to the model or None);
+    the code is None when the step was put off.
 
     Green is `run` green and then `verify` green; only then is the commit written down as delivered.
     When `run` fails, `verify` still says whether what is live works, and so whether to go back."""
@@ -533,16 +583,10 @@ def perform(step, name, parent, cwd):
         note_record(cwd, name, parent, "skipped", note="nothing it delivers changed since %s" % since[:8])
         return 0, None
     waiting = others_waiting(cwd) if on(step.get("batch")) else 0
-    if waiting:
-        write(held_path(cwd), {"branch": os.environ["EFFICIENCY_QUEUE_ENTRY"], "at": time.time()})
-        note_record(cwd, name, parent, "skipped", note="held: it runs once, after the %d branch(es) still "
+    if waiting and put_off(cwd, name):
+        note_record(cwd, name, parent, "skipped", note="put off: it runs once, after the %d branch(es) still "
                     "waiting in the queue" % waiting)
-        return 0, None
-    if on(step.get("batch")):
-        try:
-            os.remove(held_path(cwd))
-        except (OSError, TypeError):
-            pass
+        return None, None
     env = {"EFFICIENCY_FROM": since, "EFFICIENCY_TO": to}
     keep = {k: step[k] for k in SAFETY if k in step}
     # A yes is about one commit: what landed after it was asked was not in the question.
@@ -550,16 +594,11 @@ def perform(step, name, parent, cwd):
     if approved:
         keep["approved"] = to
     if step.get("safe_if") and not approved:
-        # Fails closed: a check that crashed has not said the change can be undone.
-        p = subprocess.run(step["safe_if"], shell=True, cwd=cwd, env=dict(os.environ, **env),
-                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        if p.returncode != 0:
-            for r in open_todos(jobs(cwd)):
-                if r.get("label") == name and r.get("confirm"):
-                    update(r["_path"], dismissed="asked again with what landed since")
+        passed, said = ask(step["safe_if"], cwd, dict(os.environ, **env))
+        if not passed:
+            supersede(cwd, name)
             return 1, note_record(cwd, name, parent, "todo", run=step["run"], confirm=True, to=to,
-                                  why=p.stdout.decode("utf-8", "replace").strip()[-1500:]
-                                  or "`%s` exited %d" % (step["safe_if"], p.returncode), **keep)
+                                  why=said[-1500:], **keep)
     job_id = "%s-%04x" % (time.strftime("%Y%m%d-%H%M%S"), random.getrandbits(16))
     code = run(name, step["run"], after=parent, job_id=job_id, env=env, keep=dict(keep, run=step["run"]))
     note = ""
@@ -600,17 +639,22 @@ def follow(parent, label, command):
         return []   # a step the model re-ran under its own label: steps never chain
     steps = triggered(steps, label, command)
     if os.environ.get("EFFICIENCY_ONLY_HELD"):   # the queue came back for what it had put off
-        steps = [s for s in steps if on(s.get("batch"))]
+        first = (read(held_path(cwd)) or {}).get("from")
+        names = [step_label(s, label) for s in steps]
+        steps = steps[names.index(first):] if first in names else steps
     lines = ["[efficiency] %s" % p for p in problems]
     if not steps:
         return lines
     d = jobs_dir(cwd)
     handed = []
+    baseline(cwd, [step_label(s, label) for s in steps if "run" in s])
     for step in steps:
         name = step_label(step, label)
         if not handed and "run" in step:
             print("[efficiency] after `%s`: %s" % (label, step["run"]), flush=True)
             code, left = perform(step, name, parent, cwd)
+            if code is None:
+                return lines   # put off, and with it what follows: the order declared is kept
             if code == 0:
                 continue
             handed.append(left)   # None: the failure reports itself; what follows waits for the model
@@ -622,12 +666,18 @@ def follow(parent, label, command):
             "after": parent, "log": "",
         }
         record["run" if "run" in step else "task"] = step.get("run") or step.get("task")
+        if "run" in step:   # run later with `--step`, it keeps what makes it safe
+            record.update({k: step[k] for k in SAFETY if k in step and k != "batch"})
+            supersede(cwd, name)
+        if handed and handed[0] and handed[0].get("confirm"):
+            record["waits"] = handed[0]["label"]
         try:
             os.makedirs(d, exist_ok=True)
             write(os.path.join(d, job_id + ".json"), record)
         except OSError:
             pass
         handed.append(record)
+    settle_held(cwd)
     todo = [r for r in handed if r]
     if todo:
         lines.append(todo_text(label, todo))
@@ -646,8 +696,9 @@ def todo_text(label, records):
                          ".efficiency/ship.py --dismiss %s`. What its check said: %s"
                          % (n, r.get("label"), r.get("id"), _quote(r["run"]), r.get("id"), r.get("why")))
         elif r.get("run"):
-            items.append("%d. run `python3 .efficiency/ship.py --step %s -- %s`"
-                         % (n, r.get("id"), _quote(r["run"])))
+            items.append("%d. run `python3 .efficiency/ship.py --step %s -- %s`%s"
+                         % (n, r.get("id"), _quote(r["run"]),
+                            ", only once `%s` has run" % r["waits"] if r.get("waits") else ""))
         else:
             items.append("%d. %s — then `python3 .efficiency/ship.py --done %s`"
                          % (n, r.get("task"), r.get("id")))
@@ -764,6 +815,15 @@ def run(label, command, after=None, job_id=None, env=None, keep=None):
     return code
 
 
+def still_waits(record):
+    """The step this one follows, when that one was refused and has not run since."""
+    name = record.get("waits")
+    if not name or any(r.get("label") == name and state(r) == "ok"
+                       and r.get("ended", 0) >= record.get("started", 0) for r in jobs(os.getcwd())):
+        return ""
+    return name
+
+
 def again(record, label, after, command):
     """A step with safety, run again or run on the developer's yes: where it was declared to run (the
     main checkout, not the worktree the model is in), and never beside the queue."""
@@ -771,10 +831,11 @@ def again(record, label, after, command):
         os.chdir(record["cwd"])
     step = dict({k: record[k] for k in SAFETY if k in record and k != "batch"}, run=command,
                 approved=record.get("to") if record.get("confirm") else record.get("approved"))
-    d = None
-    if not os.environ.get("EFFICIENCY_QUEUE_HOLDER"):
-        import integrate
-        d = integrate.qdir(os.getcwd())
+    import integrate
+    d = integrate.qdir(os.getcwd())
+    holder = (read(os.path.join(d, "lock")) if d else None) or {}
+    if holder and alive(holder) and os.environ.get("EFFICIENCY_QUEUE_HOLDER") == str(holder.get("pid")):
+        d = None   # run by whoever holds the lock
     if d:
         os.makedirs(d, exist_ok=True)
         end = time.time() + int(integrate.setting(os.getcwd(), "exclusive_wait", "1800") or 1800)
@@ -809,10 +870,14 @@ def main(argv):
         import selftest_ship
         return selftest_ship.run()
     if argv[1:2] == ["--dismiss"] and len(argv) == 3:
+        mine = read(os.path.join(jobs_dir(os.getcwd()), argv[2] + ".json")) or {}
+        for r in jobs(os.getcwd()) if mine.get("confirm") else []:
+            if r.get("waits") == mine.get("label") and r.get("after") == mine.get("after"):
+                update(r["_path"], dismissed="the developer said no to `%s`" % mine["label"])
         return dismiss(argv[2])
     if argv[1:2] == ["--done"] and len(argv) == 3:
         return dismiss(argv[2], status="ok", ended=time.time())
-    label, after = "job", None
+    label, after, step = "job", None, {}
     args = argv[1:]
     if args[:1] == ["--label"] and len(args) >= 2:
         label, args = args[1], args[2:]
@@ -828,6 +893,11 @@ def main(argv):
         print(__doc__.strip().splitlines()[2], file=sys.stderr)
         return 2
     command = args[0] if len(args) == 1 else " ".join(_quote(a) for a in args)
+    blocked = still_waits(step) if after else ""
+    if blocked:
+        print("`%s` comes after `%s`, which waits for the developer's answer: not run" % (label, blocked),
+              file=sys.stderr)
+        return 1
     if after and any(k in step for k in SAFETY):   # re-run, or approved: with the same safety
         return again(step, label, after, command)
     return run(label, command, after=after)

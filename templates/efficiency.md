@@ -265,7 +265,7 @@ after: []
 #    run: "bin/deploy"
 #    paths: "src/** config/** migrations/**"  # skip it when nothing here changed since
 #                                             # it last succeeded; `*` crosses `/`
-#    batch: on                # one deploy after the last queued branch, not one each
+#    batch: on                # once for the whole queue, with the steps after it
 #    safe_if: "bin/reversible"  # exit 0: deploy. Anything else: not run, and you are
 #                             # asked, with what it printed. For a migration that
 #                             # deletes or transforms data; the only confirmation

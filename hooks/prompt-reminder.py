@@ -183,7 +183,8 @@ def shipping(prompt, project):
             unheard = {}
             for r in ship.open_todos(ship.jobs(project)):
                 cwd = r.get("cwd") or ""
-                if r.get("reported") or (os.path.isdir(cwd) and os.path.realpath(cwd) != here):
+                asks = r.get("confirm") or r.get("waits")   # the developer's answer: any session can ask
+                if r.get("reported") or (not asks and os.path.isdir(cwd) and os.path.realpath(cwd) != here):
                     continue
                 ship.update(r["_path"], reported=True)
                 unheard.setdefault(r.get("after"), []).append(r)

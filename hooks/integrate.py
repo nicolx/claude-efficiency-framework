@@ -644,10 +644,13 @@ def wait_for(project, d, branch):
         if gate:
             print("  gate: " + gate)
         for r in after:
+            if r.get("confirm") or r.get("waits"):
+                ship.update(r["_path"], reported=True)
             print("  after: %s — %s%s" % (r.get("label"), r.get("status"),
                                          " (%s)" % r["note"] if r.get("note") else
                                          " (NOT run: it cannot be undone, the developer decides; ask them)"
                                          if r.get("confirm") else
+                                         " (NOT run: it comes after `%s`)" % r["waits"] if r.get("waits") else
                                          " (a task step: yours to do now)" if r.get("status") == "todo"
                                          else ""))
         return 1 if any(r.get("status") == "failed" for r in after) else 0
@@ -716,7 +719,8 @@ def cmd_run(cwd, args):
             todo = [e for e in branches if e.get("status") == "running"] or \
                    [e for e in branches if e.get("status") == "queued"]
             if not todo:
-                deliver_held(project, d)
+                if deliver_held(project, d):
+                    continue   # a branch submitted meanwhile found the lock busy: it is ours to take
                 return 0
             e = todo[0]
             if e.get("status") == "running":
@@ -730,35 +734,37 @@ def cmd_run(cwd, args):
             release(d)
 
 
-def deliver_held(project, d):
-    """Run the steps put off while other branches waited (`batch:`), now that none does.
+HELD_ENTRY = "steps-put-off"
 
-    Not left to the last branch: it may have failed, or been dropped, and what landed before it
-    would never be delivered."""
+
+def deliver_held(project, d):
+    """Run the steps put off while other branches waited (`batch:`), now that none does. True when
+    they were, and the queue may hold something new.
+
+    Not left to the last branch: it may have failed, or been dropped, and what landed before it would
+    never be delivered. Its own entry, never a branch's, whose outcome is its own."""
     path = os.path.join(d, "held-steps.json")
-    held = ship.read(path)
-    if not held:
-        return
-    e = ship.read(entry_path(d, held["branch"])) or {
-        "branch": held["branch"], "steps": {s: {"status": "ok"} for s in ("merge", "push", "close")}}
-    e["_path"] = entry_path(d, held["branch"])
-    e.setdefault("base", setting(project, "queue_base", "main"))
-    if git("rev-parse", "--abbrev-ref", "HEAD", cwd=project)[1] != e["base"]:
-        return   # kept for when the checkout is back on it: the steps run in its working tree
+    base = setting(project, "queue_base", "main")
+    if not os.path.exists(path) or lanes.uncommitted(project) \
+            or git("rev-parse", "--abbrev-ref", "HEAD", cwd=project)[1] != base:
+        return False   # kept for when the checkout is clean and on it: the steps run in its tree
+    e = {"branch": HELD_ENTRY, "base": base, "status": "running", "submitted": time.time(),
+         "steps": {s: {"status": "ok", "at": time.time()} for s in ("merge", "push", "close")},
+         "_path": entry_path(d, HELD_ENTRY)}
     remote = setting(project, "queue_remote", "origin")
     has_remote = git("remote", "get-url", remote, cwd=project)[0] == 0
-    e["status"] = "running"
     doing(e, "push")
-    _, failure = push_step(project, e, remote, e["base"], has_remote, only_held=True)
+    _, failure = push_step(project, e, remote, base, has_remote, only_held=True)
     try:
-        os.remove(path)
+        os.remove(path)   # only now: a runner that dies above leaves it, and the next one delivers
     except OSError:
         pass
     if failure:
         freeze(d, e, "push", failure)
-        return
+        return True
     e.update(status="done", done=time.time())
     save(e)
+    return True
 
 
 def occupied(wt):

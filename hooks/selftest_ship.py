@@ -671,8 +671,8 @@ def case_step_verify_and_rollback():
           lines_of(r.live)[-1:] == ["back"] and rec["status"] == "failed" and "rolled back" in rec.get("note", ""), rec)
     check("…reported once, not once per command", [x["label"] for x in ship.open_failures(r.records())] == ["deploy"],
           ship.open_failures(r.records()))
-    check("…and what it carried is still undelivered", "deploy" not in (ship.read(os.path.join(
-        r.dir, ".git", "efficiency", "delivered.json")) or {}))
+    check("…and what it carried is still undelivered", not (ship.read(os.path.join(
+        r.dir, ".git", "efficiency", "delivered.json")) or {}).get("deploy"))
     r.done()
     r = world(verify='"false"')
     r.ship("true", label="integrate")
@@ -708,6 +708,9 @@ def case_step_that_cannot_be_undone():
                            capture_output=True, text=True, timeout=60)
         return p.returncode, p.stdout + p.stderr
     commit(r, "drops", "and the invoices")
+    tidy = last(r, "tidy")
+    code, out = step(tidy, r.dir)
+    check("what follows it is refused too, until it has run", code != 0 and len(lines_of(r.live)) == 2, out)
     code, out = step(asked, r.dir)
     check("a yes does not cover what landed after the question: it is asked again",
           code != 0 and len(lines_of(r.live)) == 2 and "was NOT run" in out, out)
@@ -721,12 +724,56 @@ def case_step_that_cannot_be_undone():
     head = r.git("rev-parse", "HEAD").stdout.strip()
     check("the yes runs it from the main checkout, though the session is in a worktree",
           code == 0 and lines_of(r.live)[-1].endswith(".." + head), "%s %s" % (out, lines_of(r.live)))
+    code, out = step(tidy, wt)
+    check("…and then what follows it runs", code == 0 and lines_of(r.live)[-1] == "tidy", out)
     check("…and closes the question", not [x for x in ship.open_todos(r.records()) if x.get("confirm")],
           ship.open_todos(r.records()))
     r.done()
 
 
-CASES = [case_step_paths_and_span, case_step_verify_and_rollback, case_step_that_cannot_be_undone,
+def case_step_left_for_later_keeps_its_safety():
+    r = world(safe_if='"false"', extra='  - when: integrate\n    label: site\n    verify: "false"\n'
+              '    run: "echo site-$PWD >> $LIVE"\n')
+    r.ship("true", label="integrate")
+    asked, site = last(r, "deploy"), last(r, "site")
+    subprocess.run([sys.executable, SHIP, "--done", asked["id"]], cwd=r.dir, env=r.env, timeout=60)
+    wt = r.worktree("w")
+    lock = os.path.join(r.dir, ".git", "efficiency", "queue", "lock")
+    os.makedirs(os.path.dirname(lock), exist_ok=True)
+    holder = subprocess.Popen(["sleep", "3"])
+    ship.write(lock, {"pid": holder.pid, "host": __import__("socket").gethostname(), "since": time.time()})
+    p = subprocess.Popen([sys.executable, SHIP, "--step", site["id"], "--", site["run"]], cwd=wt, env=r.env,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.5)
+    waited = lines_of(r.live)
+    holder.wait()
+    code = p.wait(timeout=60)
+    check("a step run later waits for the integration lock", waited == [], waited)
+    check("…runs in the main checkout, and its `verify` still decides",
+          lines_of(r.live) == ["site-" + os.path.realpath(r.dir)] and code != 0
+          and "BROKEN" in last(r, "site").get("note", ""), "%s %s" % (lines_of(r.live), code))
+    r.done()
+    r = world(safe_if='"sleep 30"', extra='  - when: integrate\n    label: site\n    run: "true"\n')
+    r.env["EFFICIENCY_SAFE_IF_LIMIT"] = "1"
+    start = time.time()
+    r.ship("true", label="integrate")
+    check("a check that never answers has not passed", time.time() - start < 20 and lines_of(r.live) == []
+          and "did not answer" in last(r, "deploy").get("why", ""), last(r, "deploy"))
+    subprocess.run([sys.executable, SHIP, "--dismiss", last(r, "deploy")["id"]], cwd=r.dir, env=r.env, timeout=60)
+    check("a no closes the step and what follows it", ship.open_todos(r.records()) == [], r.records())
+    r.done()
+
+
+def case_question_reaches_a_session_in_a_worktree():
+    r = world(safe_if='"false"')
+    r.ship("true", label="integrate")
+    out = r.prompt("hello", cwd=r.worktree("w")) if hasattr(r, "prompt") else None
+    check("the question reaches whichever session speaks next, in a worktree too", out and "was NOT run" in str(out), out)
+    r.done()
+
+
+CASES = [case_step_left_for_later_keeps_its_safety, case_question_reaches_a_session_in_a_worktree,
+         case_step_paths_and_span, case_step_verify_and_rollback, case_step_that_cannot_be_undone,
          case_direct_push_is_routed_to_ship, case_deny_beats_auto_allow,
          case_shipped_and_mentioned_pushes_pass, case_push_passes_when_nothing_wants_it_shipped,
          case_push_passes_without_a_readable_policy, case_refusal_names_a_ship_py_that_exists,

@@ -19,6 +19,7 @@ import os
 # notifier name their own (EFFICIENCY_NOTIFIER) and clear this.
 os.environ.setdefault("EFFICIENCY_NO_NOTIFY", "1")
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -505,6 +506,107 @@ def case_one_deploy_for_the_whole_queue():
     finally:
         r.done()
         shutil.rmtree(side, ignore_errors=True)
+
+
+def case_steps_put_off_are_never_lost():
+    side = tempfile.mkdtemp(prefix="deploy-selftest-")
+    live, mark = os.path.join(side, "live"), os.path.join(side, "in")
+    took = lambda: open(live).read().split() if os.path.exists(live) else []
+    held = lambda r: os.path.join(r.dir, ".git", "efficiency", "queue", "held-steps.json")
+    deploy = '  - when: integrate\n    label: deploy\n    batch: on\n    run: "%s"\n'
+
+    def queue(r, **files):
+        for n, f in files.items():
+            r.lane(n, {f: n})
+            r.q("submit", "worktree-" + n, "--no-run")
+
+    def in_background(r):
+        p = subprocess.Popen([sys.executable, INTEGRATE, "run"], cwd=r.dir, env=r.env, start_new_session=True,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        end = time.time() + 60
+        while not os.path.exists(mark) and time.time() < end:
+            time.sleep(0.05)
+        return p
+    r = Repo(policy_extra='after:\n  - when: integrate\n    label: migrate\n    safe_if: "test ! -e drops"\n'
+                          '    run: "true"\n' + deploy % ("echo $EFFICIENCY_FROM >> " + live))
+    try:
+        first = r.git("rev-parse", "main")
+        queue(r, a="a.txt", b="drops")
+        r.q("run")
+        sys.path.insert(0, HERE)
+        import ship as sh
+        left = {x["label"]: x for x in sh.open_todos(sh.jobs(r.dir))}
+        check("a step put off does not run when the one before it is then refused",
+              took() == [] and set(left) == {"migrate", "deploy"} and left["deploy"].get("waits") == "migrate"
+              and not os.path.exists(held(r)), "%s %s" % (took(), list(left)))
+        wt = os.path.join(r.dir, ".claude", "worktrees", "c")
+        r.git("worktree", "add", "-q", wt, "-b", "worktree-c")
+        r.git("rm", "-q", "drops", cwd=wt)
+        r.git("commit", "-qm", "undo", cwd=wt)
+        r.q("submit", "worktree-c", "--no-run")
+        r.q("run")
+        check("…and when it does run, it is given what it never delivered", took() == [first], took())
+        check("…and nothing is left open", sh.open_todos(sh.jobs(r.dir)) == [])
+    finally:
+        r.done()
+        if os.path.exists(live):
+            os.remove(live)
+    r = Repo(policy_extra="after:\n" + deploy % ("touch %s; sleep 2; echo x >> %s" % (mark, live)))
+    try:
+        queue(r, a="a.txt", b="red.txt")
+        p = in_background(r)
+        os.killpg(p.pid, signal.SIGKILL)
+        p.wait()
+        # ship.py and its command are in the same group: nothing of that delivery is left running.
+        check("a runner killed while delivering leaves the step owed", os.path.exists(held(r)) and took() == [])
+        os.remove(mark)
+        r.lane("a2", {"a2.txt": "a"})
+        p = in_background(r)
+        r.q("submit", "worktree-a2", "--no-run")
+        p.wait(timeout=120)
+        check("…the next one delivers it, then takes the branch submitted meanwhile",
+              took() == ["x", "x"] and r.entry("worktree-a2").get("status") == "done",
+              "%s %s" % (took(), r.entry("worktree-a2")))
+        check("…and the branch that failed is still reported as failed",
+              r.entry("worktree-b").get("status") == "waiting", r.entry("worktree-b"))
+    finally:
+        r.done()
+        shutil.rmtree(side, ignore_errors=True)
+    side = tempfile.mkdtemp(prefix="deploy-selftest-")
+    live = os.path.join(side, "live")
+    r = Repo(policy_extra="after:\n" + deploy % ("echo x >> " + live))
+    try:
+        call = lambda code: subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, %r); " % HERE + code],
+                                           cwd=r.dir, env=dict(r.env, EFFICIENCY_QUEUE_ENTRY="x"),
+                                           capture_output=True, text=True).stdout.strip()
+        queue(r, a="a.txt")
+        waiting = "import ship; print(ship.others_waiting('.'))"
+        before = call(waiting)
+        sh.write(os.path.join(r.dir, ".git", "efficiency", "queue", "paused.json"), {"at": time.time()})
+        check("a queue the developer stopped is not waited for", (before, call(waiting)) == ("1", "0"), before)
+        os.remove(os.path.join(r.dir, ".git", "efficiency", "queue", "paused.json"))
+        r.q("drop", "worktree-a")
+        sh.write(held(r), {"from": "deploy", "at": time.time()})
+        call("import integrate; integrate.kick('.')")
+        end = time.time() + 30
+        while os.path.exists(held(r)) and time.time() < end:
+            time.sleep(0.1)
+        check("a step still owed starts a runner at the next prompt, with no branch queued", took() == ["x"], took())
+    finally:
+        r.done()
+        shutil.rmtree(side, ignore_errors=True)
+    r = Repo(policy_extra="after:\n" + deploy % "test -e fixed")
+    try:
+        queue(r, a="a.txt", b="red.txt")
+        r.q("run")
+        frozen_ = r.frozen()
+        r.write(".git/info/exclude", "fixed\n")
+        r.write("fixed", "")
+        code, out = r.q("thaw", "--retry", "--wait")
+        check("a put-off step that fails freezes the queue, and `thaw --retry` runs it again",
+              frozen_ and code == 0 and not r.frozen(), out)
+    finally:
+        r.done()
 
 
 def case_a_rolled_back_deploy_freezes():
@@ -3626,7 +3728,7 @@ def run():
              case_prune_ignores_caffeinate,
              case_session_is_told_to_leave_a_landed_worktree, case_diverged_base_recovers,
              case_local_commits_are_not_the_queues_to_rebase,
-             case_no_stamp_declared, case_stamp_commits_once, case_gate_skip, case_gate_is_proportional, case_one_deploy_for_the_whole_queue, case_a_rolled_back_deploy_freezes, case_quick_gate_on_the_other_two_paths, case_stamp_fails, case_gate_red_after_stamp,
+             case_no_stamp_declared, case_stamp_commits_once, case_gate_skip, case_gate_is_proportional, case_one_deploy_for_the_whole_queue, case_steps_put_off_are_never_lost, case_a_rolled_back_deploy_freezes, case_quick_gate_on_the_other_two_paths, case_stamp_fails, case_gate_red_after_stamp,
              case_stamp_without_changes, case_resubmit_with_no_new_work_is_a_noop, case_stamp_base_moved_during_resume,
              case_two_stamped_lanes_either_order, case_review_survives_a_clean_rebase,
              case_review_refused_when_the_patch_changed,
