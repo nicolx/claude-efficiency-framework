@@ -15,6 +15,11 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+### Changed
+
+- Re-measured the sections due on Claude Code 2.1.352: 44 held and their `Verified:` lines
+  moved; §19 (`fanout.sh`) changed and stays due, filed to the backlog.
+
 ## [0.54.3] — 2026-12-18
 
 ### Changed — the gate takes a minute and a half, not seven
