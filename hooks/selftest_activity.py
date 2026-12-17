@@ -71,6 +71,22 @@ def end(*procs):
             os.killpg(p.pid, signal.SIGKILL)
 
 
+
+def seed_inventory(root):
+    """Write the tools inventory session-start would otherwise detect, as selftest.py does.
+
+    Without it, every case that runs session-start launches the real detection, detached: it asks
+    each tool installed on this machine for its version (docling and marker take most of a minute
+    of CPU each), and it outlives the case. Measured: up to 21 at once during these two suites.
+    Excluded from git, so the repo's status is what the case made it.
+    """
+    with open(os.path.join(root, ".efficiency", "tools.md"), "w") as fh:
+        fh.write("# Operational tools on this machine\n\nNone recorded: a selftest fixture.\n")
+    exclude = os.path.join(root, ".git", "info", "exclude")
+    os.makedirs(os.path.dirname(exclude), exist_ok=True)
+    with open(exclude, "a") as fh:
+        fh.write("\n**/.efficiency/tools.md\n")
+
 class Repo(si.Repo):
     def __init__(self, **kw):
         super().__init__(**kw)
@@ -79,6 +95,7 @@ class Repo(si.Repo):
         self.env["EFFICIENCY_NO_NOTIFY"] = "1"
         quiet(self)
         os.makedirs(self.env["EFFICIENCY_SESSIONS_DIR"])
+        seed_inventory(self.dir)
 
     def act(self, *args):
         return act(self, *args)

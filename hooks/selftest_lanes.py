@@ -53,6 +53,23 @@ def check(name, ok, detail=""):
     RESULTS.append((name, bool(ok), detail))
 
 
+
+def seed_inventory(root):
+    """Write the tools inventory session-start would otherwise detect, as selftest.py does.
+
+    Without it, every case that runs session-start launches the real detection, detached: it asks
+    each tool installed on this machine for its version (docling and marker take most of a minute
+    of CPU each), and it outlives the case. Measured: up to 21 at once during these two suites.
+    Excluded from git, so the repo's status is what the case made it.
+    """
+    with open(os.path.join(root, ".efficiency", "tools.md"), "w") as fh:
+        fh.write("# Operational tools on this machine\n\nNone recorded: a selftest fixture.\n")
+    if os.path.isdir(os.path.join(root, ".git")):   # a worktree shares the main checkout's
+        exclude = os.path.join(root, ".git", "info", "exclude")
+        os.makedirs(os.path.dirname(exclude), exist_ok=True)
+        with open(exclude, "a") as fh:
+            fh.write("\n**/.efficiency/tools.md\n")
+
 class Repo:
     def __init__(self, policy_extra=""):
         self.root = tempfile.mkdtemp(prefix="lanes-selftest-")
@@ -84,6 +101,7 @@ class Repo:
                      ".efficiency/statusline.py\n.efficiency/.worktree-setup\n")
         self.git("add", ".")
         self.git("commit", "-q", "-m", "init")
+        seed_inventory(self.dir)
 
     def git(self, *args, cwd=None):
         return subprocess.run(["git"] + list(args), cwd=cwd or self.dir, capture_output=True,
@@ -694,6 +712,7 @@ def case_worktree_setup():
     env["EFFICIENCY_SHIP_DIR"] = jobs
 
     def start():
+        seed_inventory(wt)
         subprocess.run([sys.executable, SESSION_START], input=json.dumps({"cwd": wt}),
                        capture_output=True, text=True, env=env, timeout=30)
     start()
@@ -801,6 +820,7 @@ def case_session_start_says_it_in_the_main_checkout_only():
     commit_all(r, "init")
 
     def start(project):
+        seed_inventory(project)
         env = dict(r.env, CLAUDE_PROJECT_DIR=project, EFFICIENCY_SHIP_DIR=os.path.join(r.root, "j"))
         p = subprocess.run([sys.executable, SESSION_START], input=json.dumps({"cwd": project}),
                            capture_output=True, text=True, env=env, timeout=60)

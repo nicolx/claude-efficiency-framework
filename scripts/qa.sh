@@ -13,10 +13,25 @@ ROOT=$(pwd)
 FAILED=0
 SKIPPED=0
 
-section() { printf '\n\033[1m== %s\033[0m\n' "$1"; }
+# Each heading says how long the gate has run, so a slow section shows itself.
+START=$SECONDS
+section() { printf '\n\033[1m== %s\033[0m  (%ds)\n' "$1" $((SECONDS - START)); }
 ok()      { printf '  ok    %s\n' "$1"; }
 bad()     { printf '  FAIL  %s\n' "$1"; FAILED=$((FAILED + 1)); }
 skip()    { printf '  skip  %s (%s)\n' "$1" "$2"; SKIPPED=$((SKIPPED + 1)); }
+
+# ── the hook selftests start now, and are read at the end ──────────────────────
+# Every hook suite in one pool of processes (scripts/lib/selftests.py): one after the other they
+# took six minutes, half of it waiting, on a machine with idle cores. The rest of this gate is
+# under a minute of light checks, so it runs while they do.
+SELFTESTS_OUT=$(mktemp "${TMPDIR:-/tmp}/qa-selftests.XXXXXX")
+if command -v python3 >/dev/null 2>&1; then
+    python3 scripts/lib/selftests.py > "$SELFTESTS_OUT" 2>&1 &
+    SELFTESTS_PID=$!
+else
+    SELFTESTS_PID=""
+fi
+trap '[ -n "$SELFTESTS_PID" ] && kill "$SELFTESTS_PID" 2>/dev/null; rm -f "$SELFTESTS_OUT"' EXIT
 
 # ── 1. every shipped JSON parses ─────────────────────────────────────────────
 section "JSON"
@@ -134,7 +149,7 @@ else
     skip "routed models" "python3 not found"
 fi
 
-# ── 3. python compiles, and the hook's selftest is green ─────────────────────
+# ── 3. python compiles (the hook selftests are read at the end) ──────────────
 section "python"
 if command -v python3 >/dev/null 2>&1; then
     while IFS= read -r f; do
@@ -144,48 +159,6 @@ if command -v python3 >/dev/null 2>&1; then
             bad "$f does not compile"
         fi
     done < <(find . -name '*.py' -not -path './.git/*' | sort)
-
-    if out=$(python3 hooks/autopilot-stop.py --selftest 2>&1); then
-        ok "autopilot selftest: $(printf '%s' "$out" | tail -1)"
-    else
-        bad "autopilot selftest"
-        printf '%s\n' "$out" | sed 's/^/        /'
-    fi
-
-    if out=$(python3 hooks/keep-awake.py --selftest 2>&1); then
-        ok "keep-awake selftest: $(printf '%s' "$out" | tail -1)"
-    else
-        bad "keep-awake selftest"
-        printf '%s\n' "$out" | sed 's/^/        /'
-    fi
-
-    if out=$(python3 hooks/ship.py --selftest 2>&1); then
-        ok "ship selftest: $(printf '%s' "$out" | tail -1)"
-    else
-        bad "ship selftest"
-        printf '%s\n' "$out" | sed 's/^/        /'
-    fi
-
-    if out=$(python3 hooks/lanes.py --selftest 2>&1); then
-        ok "lanes selftest: $(printf '%s' "$out" | tail -1)"
-    else
-        bad "lanes selftest"
-        printf '%s\n' "$out" | sed 's/^/        /'
-    fi
-
-    if out=$(python3 hooks/integrate.py --selftest 2>&1); then
-        ok "integration queue selftest: $(printf '%s' "$out" | tail -1)"
-    else
-        bad "integration queue selftest"
-        printf '%s\n' "$out" | sed 's/^/        /'
-    fi
-
-    if out=$(python3 hooks/activity.py --selftest 2>&1); then
-        ok "activity selftest: $(printf '%s' "$out" | tail -1)"
-    else
-        bad "activity selftest"
-        printf '%s\n' "$out" | sed 's/^/        /'
-    fi
 else
     skip "python checks" "python3 not found"
 fi
@@ -614,8 +587,31 @@ else
     skip "markdownlint" "npx or .markdownlint.json missing"
 fi
 
+# ── the hook selftests, started at the top ────────────────────────────────────
+section "hook selftests"
+if [ -n "$SELFTESTS_PID" ]; then
+    if out=$(python3 scripts/lib/selftests.py --selftest 2>&1); then
+        ok "$out"
+    else
+        bad "the selftest runner cannot tell a failing case from a passing one"
+        printf '%s\n' "$out" | sed 's/^/        /'
+    fi
+    wait "$SELFTESTS_PID"; code=$?
+    SELFTESTS_PID=""
+    while IFS= read -r line; do
+        case "$line" in
+            "ok   "*) ok "${line#ok   }" ;;
+            "FAIL "*) bad "${line#FAIL }" ;;
+            *) printf '%s\n' "$line" | sed 's/^/        /' ;;
+        esac
+    done < "$SELFTESTS_OUT"
+    [ "$code" -eq 0 ] || grep -q '^FAIL ' "$SELFTESTS_OUT" || bad "the hook selftests ended without a verdict (exit $code)"
+else
+    skip "hook selftests" "python3 not found"
+fi
+
 # ── verdict ──────────────────────────────────────────────────────────────────
-printf '\n'
+printf '\n%ds in all\n' $((SECONDS - START))
 if [ "$FAILED" -gt 0 ]; then
     printf '\033[1mFAILED\033[0m — %d check(s) failed, %d skipped\n' "$FAILED" "$SKIPPED"
     exit 1
