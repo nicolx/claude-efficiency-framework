@@ -380,6 +380,8 @@ def review_diagnosis(d, branch, tip, base):
                 if row.get("elsewhere"):
                     if branch in (row.get("about") or [branch]):
                         away = row
+                    else:
+                        other = row
                 elif row.get("branch") == branch or (tip and row.get("sha") == tip):
                     last, away = row, None
                 else:
@@ -388,6 +390,9 @@ def review_diagnosis(d, branch, tip, base):
             return (" The reviewer's last run read %s, so its verdict was not recorded on %s: run "
                     "a new one whose diffs end in this branch only." % (away["elsewhere"], branch))
         if not last:
+            if other and other.get("elsewhere"):   # the current hook runs: never "an old one"
+                return (" The reviewer's last run here read %s, and no verdict was recorded on %s: "
+                        "run one whose diffs end in this branch only." % (other["elsewhere"], branch))
             if other:   # the current hook runs, just not from this branch
                 return (" The reviewer's last run was recorded on %s, not on %s: run it from this "
                         "branch's worktree." % (other.get("branch") if other.get("branch") not in ("", "HEAD")
@@ -566,6 +571,8 @@ def shell_lines(command):
         for j in range(i + 1, min(len(lines), i + 400) + 1):
             lexer = shlex.shlex("\n".join(lines[i:j]), posix=True, punctuation_chars=True)
             lexer.whitespace_split = True
+            if j < len(lines) and j > i + 1 and not set(lines[j - 1]) & set("'\""):
+                continue   # a line with no quote cannot close one: not worth parsing again
             try:
                 tokens, i = list(lexer), j
                 break
@@ -574,9 +581,9 @@ def shell_lines(command):
         else:
             i += 1
         for at, token in enumerate(tokens[:-1]):
-            if token == "<<":
-                end = tokens[at + 1].lstrip("-")
-                while i < len(lines) and lines[i].strip() != end:
+            end = tokens[at + 1].lstrip("-") if token == "<<" else None
+            if end and end in (x.strip() for x in lines[i:]):   # `1<<2` has no end line: no body
+                while lines[i].strip() != end:
                     i += 1
                 i += 1
         yield tokens

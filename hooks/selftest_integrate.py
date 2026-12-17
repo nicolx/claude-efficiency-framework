@@ -3862,6 +3862,8 @@ def case_verdict_goes_where_the_branch_lives():
             check("…" + what, got == (ok("x"), set()), got)
         got = judge(x, ["export B=%s; cd $B && git diff main...HEAD" % z])
         check("…and an exported variable is followed", got == (set(), ok("z")), got)
+        got = judge(x, ["cd %s && git log -1; cd -; echo $((1<<2)); grep -n '<<' f\ngit diff main...HEAD" % z])
+        check("…a << that opens no heredoc hides nothing after it", got == (ok("x"), set()), got)
         got = judge(x, ["ls", "git diff --stat"])
         check("…and so does a review with no range at all", got == (ok("x"), set()), got)
         clone = os.path.join(a.root, "clone")
@@ -3898,8 +3900,13 @@ def case_verdict_goes_where_the_branch_lives():
             check("a review that read %s is what the refusal names, whatever came before it" % what,
                   code != 0 and "last run read worktree-" in out, out)
             code, out = submit_critical(a, "y")
-            check("…and only to the branch it was asked from", "last run read" not in out, out)
+            check("…and only to the branch it was asked from, which is not told of an old hook either",
+                  "last run read" not in out and "old hook" not in out, out)
             a.q("drop", "worktree-y")
+        judge(a.dir, ["git show %s" % a.git("rev-parse", "worktree-x"), "cd %s && git diff main...HEAD" % z])
+        code, out = submit_critical(a, "x")
+        check("a review asked from the base names what it read to a branch it was not about",
+              code != 0 and "read worktree-z of" in out and "old hook" not in out, out)
         got = judge(x, ["cd %s && git show %s" % (z, b.git("rev-parse", "worktree-z"))])
         check("another repository read by commit id only: recorded on none", got == (set(), set()), got)
 
