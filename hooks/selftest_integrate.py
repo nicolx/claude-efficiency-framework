@@ -3777,7 +3777,7 @@ def case_remove_and_session_end_settle_a_vanished_entry():
 
 
 def read_by(r, cwd, *rounds, at=None):
-    """A reviewer's transcript (§ NEW-reviewer-transcript): per round, its Bash commands then its
+    """A reviewer's transcript (§ 52): per round, its Bash commands then its
     handback, all PASS; then the copies of the first round's calls the platform appends."""
     from datetime import datetime, timezone
     path = os.path.join(r.root, "reviewer.jsonl")

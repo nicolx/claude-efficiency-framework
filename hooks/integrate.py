@@ -659,7 +659,7 @@ def reviewed_elsewhere(transcript, cwd, branch):
     {"common", "branch", "seen"}: the one branch its diffs end in, and when it last read that
     repository. {"why", "repos"}: not the session's, and not one branch either; `repos` maps
     each repository with a queue to the branches read there. The fact is the
-    reviewer's own commands (§ NEW-reviewer-transcript), never what it or its caller says."""
+    reviewer's own commands (§ 52), never what it or its caller says."""
     mine, named, homes, seen, ended = ship.common_dir(cwd), {}, {}, {}, False
     marked = lambda c: c == mine or os.path.isdir(os.path.join(c, "efficiency"))   # noqa: E731
     ends = {}
