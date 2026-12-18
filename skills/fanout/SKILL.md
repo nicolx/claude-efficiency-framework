@@ -31,6 +31,20 @@ outside one with the choice logged — is `run`'s fast mode, and "never unasked"
 does not apply there: the plan line or the log line is where the cost was
 declared, and the developer's word or `default_mode` can always turn it off.
 
+## Asked by name, it is the developer's word
+
+Invoked as `/efficiency:fanout`, or by a request to run work in parallel, this
+skill **is** the developer choosing subagents. The charter's level says "no
+agent" for small work, and that same charter says their word changes the level:
+this is the word. Do not do the items yourself because they look too small to
+be worth a subagent; the cost was theirs to weigh, and they weighed it by
+asking. Measured on 2.1.352: a session that read "agents: none" from
+`lanes.py level` implemented all four items itself and offered the fan-out
+afterwards, which is the request, refused.
+
+The only reasons left to decline are the ones below: no gate, items that are not
+independent, or no test per item. Say which.
+
 ## The test that decides whether the work qualifies
 
 **Are the items genuinely independent?** If item 3 changes a file item 7 also

@@ -1187,7 +1187,14 @@ runs the gate between batches, is still only what the skill says.
 touched outside `src/`, $0.119; with `gate: ""` no delegation, no edit, and the refusal gave the
 skill's reason, $0.055. Unchanged.*
 
-Verified: 2026-12-16 · Claude Code 2.1.348 · `scripts/probes/fanout.sh`
+*Re-measured 2026-12-18 on Claude Code 2.1.352: the parallel case failed three runs in a row, and
+not because of the platform. The session ran `lanes.py level`, read "agents: none" for four small
+files, implemented them itself and offered the fan-out afterwards: the charter's sizing rule won over
+the skill it had been asked for. `skills/fanout/SKILL.md` now says that being invoked is the
+developer's word that changes the level. After it, twice: four `implementer-fast` delegations in one
+message, the gate after them, 4/4 green, $0.17 and $0.16; with `gate: ""` no delegation, $0.06.*
+
+Verified: 2026-12-18 · Claude Code 2.1.352 · `scripts/probes/fanout.sh`
 
 ## 20. Fanning out pays past a minute of serial work; turn-bound work gets there at two
 
