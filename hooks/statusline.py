@@ -397,7 +397,7 @@ def queue_line(project, cols, warn, dim, off):
         return "%s%s%s" % (warn, fit(" · ".join(["⏸ background work stopped by you"] + moving
                                                 + ["/efficiency:activity resume"]), cols), off)
     if moving:
-        # Measured (§ NEW-statusline-idle): an idle session never redraws this line, and
+        # Measured (§ 53): an idle session never redraws this line, and
         # refreshInterval does not change that, so "8m" can stay on screen long after it stopped
         # being true. The time it was written goes last, where it survives a narrow terminal's cut
         # least but costs nothing: a reader who sees an old clock knows the line is old.

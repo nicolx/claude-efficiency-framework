@@ -15,6 +15,23 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.54.5] — 2026-12-18
+
+### Fixed — an adopting project's tool inventory is refreshed again
+
+From 0.30.0 a release has carried only the files a consumer installs, and `scripts/` is not one of
+them. The tool detection session start runs lived there, so in every adopting project it found no
+script and returned: an inventory written before 0.30.0 was never renewed, and a project adopted
+after it never had one. It now lives at `hooks/detect-tools.sh`, and a selftest case fails when the
+path session start runs is outside what a release distributes.
+
+### Changed — the background-work line says when it was written
+
+Measured (§ 53): an idle session never redraws its status line, and
+`refreshInterval` does not change that. A line reading "waiting for the gate 8m" stayed on screen
+long after the wait had ended. The line that describes work in progress now ends with `at HH:MM`, so
+an old line shows its age.
+
 ## [0.54.4] — 2026-12-18
 
 ### Changed

@@ -33,6 +33,7 @@ Added: **2026-12-12** · Claude Code **2.1.346** — § 46, what a `PostToolUse`
 Added: **2026-12-15** · Claude Code **2.1.347** — § 50, where plan mode writes.
 Added: **2026-12-16** · Claude Code **2.1.348** — § 51, work a `Stop` hook sees.
 Added: **2026-12-16** · Claude Code **2.1.348** — § 52, which branch a reviewer read, from its own transcript.
+Added: **2026-12-18** · Claude Code **2.1.352** — § 53, idle status line redraws.
 
 The re-measurement is the point of the exercise, and it earned its keep on the first attempt: one
 finding had quietly stopped being true, and only running the probe again revealed it.
@@ -2379,6 +2380,28 @@ another project reviewed, and the PASS was written here. That branch has since b
 today the rule records it nowhere; while it existed the rule sent it there.
 
 Verified: 2026-12-16 · Claude Code 2.1.348 · `scripts/probes/reviewer-transcript.sh`
+
+## 53. An idle session does not redraw its status line
+
+Measured **2026-12-18** on **2.1.352** with `scripts/probes/statusline-idle.sh`, which opens a real
+interactive session in a pseudo-terminal, with a recorder as its `statusLine` passed through
+`--settings`, answers the trust question, submits nothing, and counts the recorder's runs while the
+session sits idle for 20 seconds.
+
+| Question | Measured |
+|---|---|
+| Runs while the session starts | **2–3** |
+| Runs in 20 s idle, no `refreshInterval` | **0** |
+| Runs in 20 s idle, `refreshInterval: 5` | **0** |
+| Runs in 20 s idle, `refreshInterval: 5000` | **0** |
+
+§ 12's "every 0.3–2.5 s" is the rate while the conversation moves. When it stops, the line stays as
+it was last drawn, for as long as nobody types: a line that read "waiting for the gate of ntbot 8m"
+was still on screen eight minutes after the wait had ended (G-STATUSLINE-STALE). No setting changes
+that, so a line that describes work in progress says when it was written: `hooks/statusline.py`
+ends the background-work line with `at HH:MM`.
+
+Verified: 2026-12-18 · Claude Code 2.1.352 · `scripts/probes/statusline-idle.sh`
 
 ## Re-running these measurements
 
