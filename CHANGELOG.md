@@ -15,10 +15,19 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.54.4] — 2026-12-18
+
 ### Changed
 
 - Re-measured the sections due on Claude Code 2.1.352: 44 held and their `Verified:` lines
   moved; §19 (`fanout.sh`) changed and stays due, filed to the backlog.
+
+### Fixed — granting in-place work no longer holds the registry lock across a git call
+
+`in_place_allowed` read the checkout's status, which can take up to 30 s, while holding the short
+lock over the in-place registries. Other sessions take that lock as abandoned after 10 s, so on a
+slow checkout two sessions could both be granted the same file. Git is now asked before the lock is
+taken, and only the registries are read under it.
 
 ## [0.54.3] — 2026-12-18
 
