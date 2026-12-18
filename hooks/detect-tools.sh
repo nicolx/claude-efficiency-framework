@@ -1,7 +1,7 @@
 #!/bin/bash
 # detect-tools.sh — write the machine's operational tool inventory.
 #
-#   bash scripts/detect-tools.sh [project-root]
+#   bash hooks/detect-tools.sh [project-root]
 #
 # Writes <project-root>/.efficiency/tools.md and prints a one-line summary.
 #
@@ -141,7 +141,7 @@ done <<< "$TOOLS"
 {
     echo "# Operational tools on this machine"
     echo
-    echo "Detected $(date +%Y-%m-%d) by \`scripts/detect-tools.sh\`. **Per-machine and gitignored**:"
+    echo "Detected $(date +%Y-%m-%d) by \`hooks/detect-tools.sh\`. **Per-machine and gitignored**:"
     echo "a colleague's machine is a different machine, and a shared list describing someone else's"
     echo "laptop is worse than no list."
     echo

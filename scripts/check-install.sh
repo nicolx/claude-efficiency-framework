@@ -226,7 +226,7 @@ if [ -f "$ROOT/.efficiency/tools.md" ]; then
     N=$(grep -c '^- `' "$ROOT/.efficiency/tools.md" 2>/dev/null || echo 0)
     ok "tool inventory present ($N entries)"
 else
-    note "no tool inventory — run scripts/detect-tools.sh so sessions use what is installed"
+    note "no tool inventory — start a session, or run hooks/detect-tools.sh, so sessions use what is installed"
 fi
 
 RUN="$ROOT/.efficiency/run.md"

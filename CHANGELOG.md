@@ -1604,7 +1604,7 @@ guard.
 
 ### Fixed — the tool inventory was never written on a machine with heavy converters
 
-`scripts/detect-tools.sh` asks every installed tool for its version. `docling`, `marker` and
+`hooks/detect-tools.sh` asks every installed tool for its version. `docling`, `marker` and
 `marker_single` load their models first and took about twenty seconds each, so the inventory took
 53 s against the `SessionStart` hook's 15 s timeout: the hook was killed and `.efficiency/tools.md`
 never appeared. Each version query is now capped at 3 s, killing the tool's whole process group,
@@ -2405,7 +2405,7 @@ become one `grep` and one forty-line slice. The framework says that, rather than
   `pdftotext` when plain text is enough, `docling` when tables and figures matter, `marker_single`
   for the complex and image-heavy cases where docling comes out visibly wrong — and **read the page
   image when the layout is the content**, a scan or a signature, where converting is strictly worse.
-- **`scripts/detect-tools.sh`** recognises `docling`, `marker_single`, `marker`, `mineru` and
+- **`hooks/detect-tools.sh`** recognises `docling`, `marker_single`, `marker`, `mineru` and
   `markitdown`, so a converter that is already installed stops being invisible.
 - **`/efficiency:init` raises the absence by name in every project**, not only document-shaped ones,
   and offers both tools: docling for everyday documents, marker for the hard ones. It checks the
@@ -2417,7 +2417,7 @@ become one `grep` and one forty-line slice. The framework says that, rather than
 
 ### Fixed — two instructions that named something the reader cannot reach
 
-- The charter told sessions to re-run `scripts/detect-tools.sh` after installing a tool. That script
+- The charter told sessions to re-run `hooks/detect-tools.sh` after installing a tool. That script
   lives in the plugin, and **nothing outside the project is reachable from a session** — the same
   defect fixed for skills in 0.11.0, left behind in the one sentence that most needed it, and now
   about to be followed much more often. It now says to delete `.efficiency/tools.md`, which the
@@ -2662,7 +2662,7 @@ has `pdftotext`, `sqlite3`, `gh`, `glab` and `docker`, and no session knew. Aske
 PDF, a session that does not know `pdftotext` is there writes Python with pypdf, fights the
 encodings, and spends thousands of tokens on what one command does in fifty.
 
-- **`scripts/detect-tools.sh`** — writes `.efficiency/tools.md`: which of 25 operational CLIs are
+- **`hooks/detect-tools.sh`** — writes `.efficiency/tools.md`: which of 25 operational CLIs are
   present, with what each is for. Document conversion, PDF, CSV, media, search, platform. No network,
   installs nothing, only looks. **Gitignored**, because it describes a machine and not a project.
 - **The inventory is injected into every session**, purposes kept and versions dropped — a version

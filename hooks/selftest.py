@@ -2790,6 +2790,28 @@ def _():
     return p
 
 
+@case("the detection session start runs is in what a release distributes")
+def _():
+    # From 0.30.0 it sat in scripts/, which the distribution commit leaves out: every case here
+    # ran it from this repository and passed, while no adopting project ever had it to run.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("session_start", SESSION_START)
+    hook = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hook)
+    lib = os.path.join(PLUGIN, "scripts", "lib", "distribution.py")
+    if not os.path.exists(lib):   # an installed copy: it is a distribution, so the path is in it
+        check("the detection session start runs is in what a release distributes",
+              os.path.exists(os.path.join(PLUGIN, hook.DETECT_TOOLS)), hook.DETECT_TOOLS)
+        return None
+    spec = importlib.util.spec_from_file_location("distribution", lib)
+    dist = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(dist)
+    check("the detection session start runs is in what a release distributes",
+          dist.distributed(hook.DETECT_TOOLS) and os.path.exists(os.path.join(PLUGIN, hook.DETECT_TOOLS)),
+          "%s: distributed=%s" % (hook.DETECT_TOOLS, dist.distributed(hook.DETECT_TOOLS)))
+    return None
+
+
 @case("session start does not wait for the inventory, and a hanging tool is capped")
 def _():
     # A tool that hangs on --version made the detection outlast the hook's

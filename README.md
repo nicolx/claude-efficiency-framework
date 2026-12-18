@@ -163,7 +163,7 @@ The expensive failure is not a missing tool — it is a **present tool nobody kn
 pull text out of a PDF, a session that doesn't know `pdftotext` is installed writes Python with
 pypdf, fights the encodings, and spends thousands of tokens on what one command does in fifty.
 
-So the `SessionStart` hook runs `scripts/detect-tools.sh` itself — nothing for an adopter to
+So the `SessionStart` hook runs `hooks/detect-tools.sh` itself — nothing for an adopter to
 remember, and nothing for a session to reach outside its own project — and every session is handed
 the list of operational tools this machine actually has: document conversion, PDF, CSV, media,
 search, platform CLIs, with what each is for. It is rewritten whenever it is missing or more than a

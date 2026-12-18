@@ -208,6 +208,10 @@ def open_backlog(path):
 
 
 TOOLS_MAX_AGE_DAYS = 7
+# The detection, relative to the plugin root. Under hooks/, because a release carries only the
+# distributed roots (scripts/lib/distribution.py): from 0.30.0 to 0.54.3 it sat in scripts/, which
+# no consumer receives, so no adopting project's inventory was ever refreshed.
+DETECT_TOOLS = os.path.join("hooks", "detect-tools.sh")
 
 
 def refresh_tools(project, plugin_root):
@@ -236,7 +240,7 @@ def refresh_tools(project, plugin_root):
             age = time.time() - os.path.getmtime(out)
             if age < TOOLS_MAX_AGE_DAYS * 86400:
                 return
-        script = os.path.join(plugin_root, "scripts", "detect-tools.sh")
+        script = os.path.join(plugin_root, DETECT_TOOLS)
         if not os.path.exists(script):
             return
         sys.path.insert(0, os.path.join(plugin_root, "hooks"))

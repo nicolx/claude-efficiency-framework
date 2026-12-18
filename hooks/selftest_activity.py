@@ -12,6 +12,7 @@ import os
 import shutil
 import signal
 import subprocess
+import re
 import sys
 import tempfile
 import time
@@ -136,6 +137,8 @@ def case_stop_during_the_gate():
         line = r.line()
         check("the status line names the branch, the step, how long, and who waits",
               "integrating worktree-a · gate " in line and "waiting: worktree-b" in line, line)
+        check("…and the time it was written, since an idle session never redraws it",
+              re.search(r"· at \d\d:\d\d", line), line)
         shown = r.act()
         check("…and so does the command", "integrating worktree-a · gate " in shown, shown)
         out = r.act("stop")
