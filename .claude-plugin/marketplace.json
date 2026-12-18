@@ -9,10 +9,10 @@
       "source": {
         "source": "github",
         "repo": "nicolx/claude-efficiency-framework",
-        "ref": "v0.54.5"
+        "ref": "v0.54.6"
       },
       "description": "Route each task to the right model, and stop confirming what was already agreed.",
-      "version": "0.54.5"
+      "version": "0.54.6"
     }
   ]
 }
