@@ -1194,6 +1194,11 @@ def case_prune_closes_failures_of_worktrees_removed_by_hand():
         finally:
             sitter.kill()
             sitter.wait()
+        # The runner --wait returned from may still be sweeping, and a sweep after the removal
+        # below would dismiss the first failure before the check that it is open.
+        sys.path.insert(0, HERE)
+        import integrate
+        _until(lambda: not integrate.held_by_other(r.dir), 30)
         r.git("worktree", "remove", landed)
         r.git("branch", "-D", "worktree-handgone")
         r.git("worktree", "remove", "-f", "-f", lost)
@@ -3938,6 +3943,42 @@ def case_verdict_goes_where_the_branch_lives():
         b.done()
 
 
+def case_in_place_claim_holds_no_git():
+    """G-CLAIM-HELD-BY-GIT: git is asked before the claim. A status that takes longer than the
+    claim is trusted for (INPLACE_CLAIM_STALE) would let a second session take it as abandoned."""
+    t = InPlace()
+    try:
+        lanes, r = t.lanes, t.r
+        t.session("s1")
+        t.session("s2")
+        t.alone(False)
+        d = lanes.inplace_dir(r.dir)
+        os.makedirs(d, exist_ok=True)
+        real = {n: getattr(lanes, n) for n in ("dirty_paths", "plan_files", "untracked_in")}
+        held = []
+
+        def probe(name):
+            def call(*args):
+                claim = os.path.join(d, ".claim")
+                held.append((name, os.path.exists(claim)))
+                return real[name](*args)
+            return call
+        for n in real:
+            setattr(lanes, n, probe(n))
+        try:
+            ok, why = t.allow("s1", ["notes/a.md"])
+        finally:
+            for n, f in real.items():
+                setattr(lanes, n, f)
+        check("in place: no git call is made while the claim is held",
+              ok and held and not any(h for _, h in held), (why, held))
+        ok2, why2 = t.allow("s2", ["notes/a.md"])
+        check("…and a file granted to a live session is still refused to another",
+              not ok2 and "s1" in why2, why2)
+    finally:
+        t.done()
+
+
 def case_in_place_grant_during_delivery():
     """G-INPLACE-PRUNE-RACE: a grant comes before its edit, so it must outlive a delivery that
     finds the file clean."""
@@ -4070,7 +4111,8 @@ CASES = [case_two_lanes_integrate_in_order, case_lock, case_conflict_starts_a_fi
          case_vanished_needs_both_gone, case_vanished_leaves_other_entries_alone,
          case_vanished_loses_to_a_resubmission, case_vanished_while_queued_ends_the_wait,
          case_remove_and_session_end_settle_a_vanished_entry,
-         case_verdict_goes_where_the_branch_lives, case_in_place_grant_during_delivery]
+         case_verdict_goes_where_the_branch_lives, case_in_place_grant_during_delivery,
+             case_in_place_claim_holds_no_git]
 
 
 def run():

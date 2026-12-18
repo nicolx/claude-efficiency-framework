@@ -1753,7 +1753,7 @@ def _claim(d):
     return None
 
 
-def _in_place_verdict(main, session, files, action, registries, dirty):
+def _in_place_verdict(main, session, files, action, registries, dirty, plans):
     """(granted, why, how) with no side effect; `how` names the rule that granted it."""
     import integrate   # beside this file
     if not session:
@@ -1793,7 +1793,6 @@ def _in_place_verdict(main, session, files, action, registries, dirty):
             return True, "alone in this checkout", "alone"
     if dirty is None:
         return False, "cannot read this checkout's status" + then, ""
-    plans = plan_files(main)
     others = [p for p in dirty if p not in mine and p not in files and p not in plans]
     if others:
         return False, "other changes are in this checkout (%s)%s" % (", ".join(others[:3]), then), ""
@@ -1816,12 +1815,17 @@ def in_place_allowed(main, session, files, action="edit"):
         os.makedirs(d, exist_ok=True)
     except OSError:
         return False, "cannot write the in-place registry"
+    # Git is asked before the claim: a status can take 30 s, and a claim older than
+    # INPLACE_CLAIM_STALE is taken as abandoned. Only the registries are read under it.
+    dirty, plans = dirty_paths(main), plan_files(main)
+    own_plans = [f for _, r in session_plans(main, session) for f in r.get("files", [])
+                 if untracked_in(main, f) and not path_tier(main, f)]
     claim = _claim(d)
     if not claim:
         return False, "the in-place registry is busy"
     try:
         regs = inplace_registries(main)
-        granted, why, how = _in_place_verdict(main, session, files, action, regs, dirty_paths(main))
+        granted, why, how = _in_place_verdict(main, session, files, action, regs, dirty, plans)
         if not granted:
             return False, why
         now = time.time()
@@ -1834,9 +1838,7 @@ def in_place_allowed(main, session, files, action="edit"):
                     write(inplace_registry(main, sid), r)
         rec = regs.get(session) or {"session": session, "created": now, "files": {}, "attempts": 0}
         # Work that stays in place is delivered from here, and its plan with it.
-        plans = [f for _, r in session_plans(main, session) for f in r.get("files", [])
-                 if untracked_in(main, f) and not path_tier(main, f)]
-        for f in files + plans:
+        for f in files + own_plans:
             rec["files"].setdefault(f, {"since": now, "by": how})["granted"] = now   # the latest grant
         rec["updated"] = now
         write(inplace_registry(main, session), rec)
