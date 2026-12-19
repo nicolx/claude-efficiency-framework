@@ -1,6 +1,7 @@
 bump: none
 
 ### Re-measured on Claude Code 2.1.353
+
 Every probe-backed section of `docs/verified-platform-behaviour.md` that was due held on 2.1.353,
 and its `Verified:` line moved. `scripts/probes/statusline-idle.sh` declared the opposite of what
 § 53 says (`redraws an idle session: yes`). The probe printed `no` and the section is right, so the
