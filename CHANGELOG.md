@@ -15,6 +15,8 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.55.2] — 2026-12-19
+
 ### Re-measured on Claude Code 2.1.353
 
 Every probe-backed section of `docs/verified-platform-behaviour.md` that was due held on 2.1.353,
@@ -23,6 +25,17 @@ and its `Verified:` line moved. `scripts/probes/statusline-idle.sh` declared the
 `expect` line is fixed. On the first run § 14 showed three skills that never fired (`run-it`
 among them, previously 3/3). The second run showed the usual spread, which the section already
 describes. § 33 and § 52 are manual and stay due.
+
+### Fixed
+
+- **The policy upgrade no longer leaves the main checkout dirty.** Since 0.55.0 the session-start
+  hook rewrote `.efficiency/policy.md` on disk at every session start and left it uncommitted. A
+  dirty main checkout pauses the integration queue, so every delivery after it waited; sessions
+  that pushed round the pause left the local base behind, and their worktrees were kept as holding
+  an unmerged commit that was already on the remote (G-UPGRADE-DIRTY-CHECKOUT). The hook now
+  rewrites only what it injects, and tells the session to write the file where it delivers from,
+  with `python3 hooks/lib/policy_upgrade.py apply .efficiency/policy.md`; the notice repeats until
+  the file is written.
 
 ## [0.55.1] — 2026-12-19
 
