@@ -2463,10 +2463,8 @@ def _():
         p.dir = main_dir
     status = subprocess.run(["git", "status", "--porcelain"], cwd=main_dir,
                             capture_output=True, text=True).stdout
-    check(name + " (main checkout)", "SHARED-ONE" in here and "1 open backlog item" in here,
-          here[:200])
-    check(name + " (worktree)", "SHARED-ONE" in there and "1 open backlog item" in there,
-          there[:200])
+    check(name + " (main checkout)", "1 open backlog item" in here, here[:200])
+    check(name + " (worktree)", "1 open backlog item" in there, there[:200])
     check(name + " (status line)", "1 open" in line, line)
     check(name + " (nothing to commit)", ".git" not in status and "backlog" not in status, status)
     return p
@@ -2478,8 +2476,7 @@ def _():
     p, wt = _shared_backlog_project("**[SHARED-ONE]** filed once")
     p.write_backlog("# Backlog\n\n## Open\n\n- [ ] 2026-12-10 \u00b7 **[LEGACY]** tracked\n")
     _c, text = p.invoke_session_start()
-    check(name, "2 open backlog item" in text and "LEGACY" in text and "SHARED-ONE" in text,
-          text[:300])
+    check(name, "2 open backlog item" in text, text[:300])
     return p
 
 
@@ -2653,14 +2650,16 @@ def _():
     return p
 
 
-@case("open backlog items are announced first, before the charter")
+@case("open backlog items are counted first, before the charter, and never listed")
 def _():
+    # Whether an entry still holds is judged when it is picked up, against the code as it is then;
+    # its text in every session cost up to 3 KB and invited talk about work nobody asked for.
     p = Project(run_file=False).write_policy().write_backlog(
         "# Backlog\n\n## Open\n\n- [ ] 2026-10-10 - fix the thing - found while: elsewhere\n")
     _c, text = p.invoke_session_start()
-    check("open backlog items are announced first, before the charter",
-          text.lstrip().startswith("# \u26a0 1 open backlog item")
-          and "fix the thing" in text,
+    check("open backlog items are counted first, before the charter, and never listed",
+          text.lstrip().startswith("# 1 open backlog item")
+          and "fix the thing" not in text,
           "starts with: %.70s" % text.lstrip())
     return p
 
@@ -2696,8 +2695,15 @@ def _():
         "# Backlog\n\n## Open\n\n- [ ] something deferred\n")
     _c, text = p.invoke_session_start()
     check("the model is told to mention the backlog but not to start on it",
-          "in your first reply" in flat(text) and "unless they ask" in flat(text),
+          "in your first reply" in flat(text) and "unless the developer asks" in flat(text),
           "the surfacing instruction is incomplete")
+    os.makedirs(os.path.join(p.dir, ".claude"), exist_ok=True)
+    with open(os.path.join(p.dir, ".claude", "settings.json"), "w") as fh:
+        json.dump({"statusLine": {"type": "command", "command": "python3 .efficiency/statusline.py"}}, fh)
+    _c, quiet = p.invoke_session_start()
+    check("with a status line the count is not to be mentioned: it is on screen already",
+          "1 open backlog item" in quiet and "in your first reply" not in flat(quiet)
+          and "unless the developer asks" in flat(quiet), quiet[:300])
     return p
 
 
@@ -3072,7 +3078,7 @@ def _():
           "read it before a decision it might answer" in policy_part and "declared default 99" not in policy_part,
           policy_part[-300:])
     check(name + " (the charter's injection has no policy and keeps the backlog's text)",
-          "# This project's efficiency policy" not in main_part and "ITEM-ONE" in main_part
+          "# This project's efficiency policy" not in main_part and "1 open backlog item" in main_part
           and "**DONE**" in main_part, main_part[:600])
     return p
 

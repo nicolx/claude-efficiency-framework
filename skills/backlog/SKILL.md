@@ -87,8 +87,12 @@ person with a clear head, not to the session that happened to notice.
 ## Picking one up
 
 When they choose one, that is a **new task** — treat it as one. Read the entry,
-re-establish the context it names (it may be stale: the code moves and an entry
-does not), and confirm it is still real before working on it.
+re-establish the context it names, and **check it still holds before working on
+it**: the code moves and an entry does not. This is the one place that check is
+made — a session is given the count of open entries, never their text, precisely
+so that it is made against the code as it is when the work starts. If later work
+has already done it or made it moot, close it with that reason instead, say so in
+one line, and ask which to take next.
 
 Close it by moving the line to `## Closed`, flipping `- [ ]` to `- [x]`, and
 appending the date. Keep closed entries: they are the record of what was deferred
@@ -97,7 +101,8 @@ the same as discarding them.
 
 ## Never start on an entry uninvited
 
-Including at the start of a session, when the backlog is shown to you. Those items
+Including at the start of a session, when you are told how many there are. Do not
+open the file to see what they are either, unless the developer asks. Those items
 were set aside on purpose. Picking one up because it is in front of you is exactly
 the scope creep the deferral existed to prevent — the same mistake, one session
 later.

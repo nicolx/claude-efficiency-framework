@@ -2123,8 +2123,9 @@ probe, its `two` case): what one hook cannot carry, a second can.
   repository. A policy that alone passes 9,800 characters goes as its frontmatter and a pointer to
   the file, the body left for the session to read;
 - what still does not fit under 9,800 characters in the charter's hook is shed in a fixed order,
-  never the core: the status-line offer, the tools inventory, the plugin's path, the backlog's list
-  (the count and the instruction stay), and last the long lane and run sections.
+  never the core: the status-line offer, the tools inventory, the plugin's path, and last the long
+  lane and run sections. The backlog was shed too, its list of entries, until the list was dropped
+  altogether: the injection carries the count alone.
 
 Sizes, measured by running the hook on 2026-12-12: an ordinary session's injection in a project with
 a 2.4 KB policy and a one-line backlog list is about 7,000 characters; this repository's own main

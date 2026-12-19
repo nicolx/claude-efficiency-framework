@@ -627,23 +627,20 @@ def main():
             more_items = [i for i in more_items if i not in items]
         count, items = count + len(more_items), items + more_items
 
-    def backlog_block(compact):
+    # The count, never the entries. What an entry says is worth reading when someone picks it up,
+    # against the code as it is then — whether it still holds is decided there (skills/backlog) —
+    # and not in every session, where it cost up to 3 KB of the injection and invited the session
+    # to talk about work nobody had asked for. The developer is reminded by the status line when the
+    # project has one, and otherwise by one line in the first reply.
+    def backlog_block():
         if not count:
             return ""
-        if compact:
-            # Over the injection limit: the count and the instruction stay, the list is left to the
-            # status line and to the file (§ 43).
-            shown, more = "", ""
-        else:
-            shown = "\n".join("  - %s" % i for i in items[:5]) + "\n\n"
-            more = "\n  …and %d more" % (count - 5) if count > 5 else ""
-        return ("# ⚠ %d open backlog item(s) in this project\n\n"
-                "From `%s` (shared by every worktree) — work earlier sessions deliberately deferred so it "
-                "could be done with a clear head:\n\n%s%s\n\n"
-                "**Tell the developer this once, in your first reply, in no more than two lines.** "
-                "Do not start on any of it unless they ask: these were set aside on purpose, and "
-                "picking one up uninvited is the scope creep the deferral existed to prevent.\n\n"
-                "%s---\n\n" % (count, display_path(project, shared), shown, more, retire_note))
+        mention = ("" if statusline_declared(project) else
+                   "Mention the count once, in one line, in your first reply. ")
+        return ("# %d open backlog item(s) in this project\n\n"
+                "In `%s`, deferred on purpose. %sDo not read it or start on any of it unless the "
+                "developer asks (`/efficiency:backlog`).\n\n"
+                "%s---\n\n" % (count, display_path(project, shared), mention, retire_note))
 
     # The dialogue language goes above everything, the backlog included: it decides the language of
     # every reply in the session.
@@ -714,17 +711,17 @@ def main():
     # The upgrade notice is never shed: the projects it is for are the old ones, and it is gone once
     # they are current.
     def assemble(level):
-        # Last resort (5): the long lane and run sections go; a lane keeps its one sentence at the
+        # Last resort (4): the long lane and run sections go; a lane keeps its one sentence at the
         # head and at every prompt, and the refusal of a bare push carries the ship.py command.
-        sections = "" if level >= 5 else "".join("\n\n---\n\n" + t for t in (delivery, economy) if t)
-        return (head + backlog_block(level >= 4) + upgrade_block + core + sections
+        sections = "" if level >= 4 else "".join("\n\n---\n\n" + t for t in (delivery, economy) if t)
+        return (head + backlog_block() + upgrade_block + core + sections
                 + ("" if level >= 1 else statusline_offer)
                 + ("" if level >= 2 else tools_block)
                 + ("" if level >= 3 else where_block) + run_block)
 
     level = 0
     text = assemble(level)
-    while len(text) > INJECTION_LIMIT and level < 5:
+    while len(text) > INJECTION_LIMIT and level < 4:
         level += 1
         text = assemble(level)
 

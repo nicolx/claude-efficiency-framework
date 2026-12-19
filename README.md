@@ -96,9 +96,11 @@ So the charter draws a boundary at *finished*, and sorts what you run into:
 The third row is the one that feels wrong to obey, and it is the one that matters — a clear, real
 improvement spotted mid-task is exactly what quietly doubles a diff nobody agreed to.
 
-**Open items are put in front of you at the start of every session**, by the same hook that carries
-the charter, with instructions to mention them once and **not** to start on them. Picking one up
-because it is in front of you is the same scope creep, one session later.
+**Every session is told how many items are open**, by the same hook that carries the charter, with
+instructions **not** to start on them, and to mention the count once if no status line shows it.
+Never what they say: whether an entry still holds is decided when someone picks it up, against the
+code as it is then, not re-read at the start of every session. Picking one up because it is in front
+of you is the same scope creep, one session later.
 
 **And they stay in front of you.** Announced once, a backlog is gone by the third reply — on this
 repo that injection reached 18 KB, the harness truncated it to a preview, and the text that did
