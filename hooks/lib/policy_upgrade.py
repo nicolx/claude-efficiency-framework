@@ -1,0 +1,156 @@
+"""policy_upgrade.py — carry a release's change of meaning into a policy written before it.
+
+A plugin upgrade reaches every hook, skill and charter line the next session, but the policy is the
+project's own file: it keeps whatever the release it was written under put in it. Until this module
+the only carrier of an upgrade was section 0b of `skills/init/SKILL.md`, which runs when somebody
+re-runs `/efficiency:init` — and nobody does. Measured on 2026-12-19: three adopted projects were
+two or three upgrades behind, two of them with no `after:` step at all, so none of their
+integrations had ever delivered.
+
+So every session start checks the policy against the rows below, in two kinds:
+
+  * APPLY — a value the framework itself shipped, whose new meaning is fixed and needs nothing read
+    from the repo. Rewritten here, in the working tree, and only when the line still holds exactly
+    the old shipped value: a value the developer changed is theirs, and stays.
+  * DUE — a key whose right value depends on the project (how its work is delivered, what its
+    standards are). Nothing here can write it; the session is told to, as `init` would.
+
+A new row is added here and to the table in section 0b of `skills/init/SKILL.md`, in the same commit
+that changes the meaning: the table explains the row to a reader, this file is what applies it.
+`upgrades_declined: [key, ...]` in the frontmatter silences a DUE row for good.
+"""
+
+import re
+
+# APPLY rows: (id, since, section, line pattern, replacement or None to delete the line).
+# `section` is the top-level frontmatter key the line must sit under.
+APPLY = [
+    ("before_done", "0.34.0", "routing",
+     re.compile(r"\bask: before_done\b"), "ask: on_review_blocked"),
+    ("sensitive_review", "0.50.0", "routing",
+     re.compile(r"^(\s+sensitive:\s*\{\s*implement:\s*\w+,\s*)review: opus,\s*ask: "
+                r"(?:on_review_blocked|before_done)(\s*\})"),
+     r"\1review: none, ask: never\2"),
+    ("large_lines", "0.53.0", "levels",
+     re.compile(r"^\s+large_lines:"), None),
+]
+
+# DUE rows: (key, since, what to bring in). The text is read by the session, so it says where the
+# value comes from, not what it means — the charter and init already say that.
+DUE = [
+    ("after", "0.35.0", "`after:` — the `when: integrate` steps that deliver integrated work to where "
+     "it is used (init section 1, *how work lands*); without them every integration ends one "
+     "command short"),
+    ("levels", "0.50.0", "`levels:` with a `quick_gate`, and `queue.gate_skip` (init section 1); "
+     "without them a one-line change waits for the full gate"),
+    ("standards", "0.46.0", "`standards:` — the standards documents the project declares, or "
+     "`standards: none` (init section 1)"),
+]
+
+
+def _bounds(lines):
+    """(start, end) of the frontmatter body, or None."""
+    if not lines or lines[0].strip() != "---":
+        return None
+    for i in range(1, len(lines)):
+        if lines[i].strip() == "---":
+            return 1, i
+    return None
+
+
+def _top_keys(lines, bounds):
+    """For each frontmatter line, the top-level key it sits under."""
+    owner, current = {}, None
+    for i in range(*bounds):
+        m = re.match(r"^([A-Za-z_][\w-]*):", lines[i])
+        if m:
+            current = m.group(1)
+        owner[i] = current
+    return owner
+
+
+def _value(lines, bounds, key):
+    """The inline value of a top-level key ('' when it opens a block), or None when absent."""
+    for i in range(*bounds):
+        m = re.match(r"^%s:\s*(.*?)\s*(?:#.*)?$" % re.escape(key), lines[i])
+        if m:
+            return m.group(1)
+    return None
+
+
+def apply(path):
+    """Rewrite the APPLY rows that still hold an old shipped value. Returns [(id, since)] applied."""
+    try:
+        with open(path, errors="replace") as fh:
+            text = fh.read()
+    except OSError:
+        return []
+    lines = text.split("\n")
+    bounds = _bounds(lines)
+    if not bounds:
+        return []
+    owner = _top_keys(lines, bounds)
+    done, drop = [], set()
+    for rid, since, section, pattern, repl in APPLY:
+        for i in range(*bounds):
+            if owner.get(i) != section or not pattern.search(lines[i]):
+                continue
+            if repl is None:
+                drop.add(i)
+            else:
+                lines[i] = pattern.sub(repl, lines[i])
+            if (rid, since) not in done:
+                done.append((rid, since))
+    if not done:
+        return []
+    out = "\n".join(l for i, l in enumerate(lines) if i not in drop)
+    try:
+        with open(path, "w") as fh:
+            fh.write(out)
+    except OSError:
+        return []
+    return done
+
+
+def due(path):
+    """The DUE rows this policy still lacks: [(key, since, text)]."""
+    try:
+        with open(path, errors="replace") as fh:
+            lines = fh.read().split("\n")
+    except OSError:
+        return []
+    bounds = _bounds(lines)
+    if not bounds:
+        return []
+    declined = _value(lines, bounds, "upgrades_declined") or ""
+    declined = set(re.findall(r"[\w-]+", declined))
+    missing = []
+    for key, since, what in DUE:
+        if key in declined:
+            continue
+        # Absent only: `after: []` is what init writes when nothing delivers, and is a decision.
+        if _value(lines, bounds, key) is None:
+            missing.append((key, since, what))
+    return missing
+
+
+def notice(applied, missing, display):
+    """The SessionStart block for what was applied and what is due, or ''."""
+    if not applied and not missing:
+        return ""
+    parts = ["# This project's policy was written under an older release of the plugin\n"]
+    if applied:
+        parts.append("Already rewritten in `%s` by the session-start hook, because the old value "
+                     "was the plugin's own and its new meaning is fixed: %s. **Commit that file with "
+                     "your next delivery** (or alone, if this session delivers nothing); do not "
+                     "revert it.\n" % (display, ", ".join("`%s` (%s)" % a for a in applied)))
+    if missing:
+        parts.append("Still missing, and only this project can say what they hold:\n\n%s\n\n"
+                     "**Bring them in during this session, without asking**, the way section 0b "
+                     "and section 1 of `/efficiency:init` do for these keys alone: read the repo, "
+                     "write the values, deliver `%s`. An `after:` step that deploys or publishes is "
+                     "outward-facing: write it only once the developer has said yes to it, in one "
+                     "line. A key they decline goes into `upgrades_declined: [...]` in the "
+                     "frontmatter so it is never raised again.\n"
+                     % ("\n".join("- %s (since %s)" % (w, s) for _k, s, w in missing), display))
+    return "\n".join(parts) + "\n---\n\n"

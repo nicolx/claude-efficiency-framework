@@ -149,6 +149,7 @@ class Project:
                     "tiers:\n"
                     "  # another comment\n"
                     "  critical: [\"src/auth/**\"]\n"
+                    "levels: {}\nstandards: none\nafter: []\n"
                     "---\n"
                     "\n"
                     "# Declared defaults\n"
@@ -3444,6 +3445,52 @@ def _():
           "statusLine" not in text, "the opt-out did not silence it")
     return p
 
+
+
+@case("an old policy is upgraded at session start: shipped values rewritten, project keys asked for")
+def _():
+    # The carrier of an upgrade used to be a re-run of init that nobody made: three adopted projects
+    # were found two or three releases behind. A value the plugin shipped is rewritten in place; one
+    # the developer changed is left alone; a key only the project can fill is asked for, until it is
+    # written or declined.
+    p = Project(run_file=False).write_policy(
+        "---\ngate: \"make check\"\n\nrouting:\n"
+        "  sensitive:  { implement: sonnet, review: opus, ask: on_review_blocked }\n"
+        "  critical:   { design: opus, implement: sonnet, review: opus, ask: before_done }\n"
+        "  standard:   { implement: sonnet, review: opus, ask: never }   # the developer's own\n\n"
+        "levels:\n  quick_gate: \"make quick\"\n  small_lines: 50\n"
+        "  large_lines: 800           # beyond: design and review\n---\n\n# Declared defaults\n")
+    _c, text = p.invoke_session_start()
+    policy = open(os.path.join(p.dir, ".efficiency", "policy.md")).read()
+    bad = []
+    if "large_lines" in policy:
+        bad.append("large_lines was not removed")
+    if "ask: before_done" in policy or "ask: on_review_blocked" not in policy:
+        bad.append("before_done was not rewritten")
+    if "sensitive:  { implement: sonnet, review: none, ask: never }" not in policy:
+        bad.append("the shipped sensitive routing was not rewritten")
+    if "standard:   { implement: sonnet, review: opus, ask: never }" not in policy:
+        bad.append("a value the developer chose was changed")
+    if "large_lines" in text.split("# This project's efficiency policy")[-1]:
+        bad.append("the session was given the policy as it was before the rewrite")
+    if "Commit that file" not in text:
+        bad.append("the session was not told to commit the rewrite")
+    for key in ("`after:`", "`standards:`"):
+        if key not in text:
+            bad.append("%s was not asked for" % key)
+    if "`levels:` with" in text:
+        bad.append("levels: is present and was asked for anyway")
+    _c, again = p.invoke_session_start()
+    if "Already rewritten" in again:
+        bad.append("the rewrite is not idempotent: it was announced twice")
+    p.write_policy("---\ngate: \"make check\"\nlevels:\n  small_lines: 50\n"
+                   "after: []\nupgrades_declined: [standards]\n---\n")
+    _c, clean = p.invoke_session_start()
+    if "older release of the plugin" in clean:
+        bad.append("an up-to-date policy (after: [], a declined key) was still flagged")
+    check("an old policy is upgraded at session start: shipped values rewritten, project keys asked for",
+          not bad, "; ".join(bad))
+    return p
 
 
 @case("the status line command is written identically everywhere it is shipped")

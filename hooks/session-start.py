@@ -516,6 +516,20 @@ def main():
         except ImportError:
             pass
 
+    # A policy written under an older release is brought up to date here, before it is read for
+    # injection, not by a re-run of init nobody makes (hooks/lib/policy_upgrade.py). Not in a lane:
+    # its diff is its brief's, and the main checkout's session carries the upgrade.
+    upgrade_block = ""
+    if not lane:
+        try:
+            sys.path.insert(0, os.path.join(HERE, "lib"))
+            import policy_upgrade
+            policy_path = os.path.join(project, POLICY)
+            upgrade_block = policy_upgrade.notice(policy_upgrade.apply(policy_path),
+                                                  policy_upgrade.due(policy_path), POLICY)
+        except Exception:
+            upgrade_block = ""  # never fatal: an old policy still works as it did
+
     # The policy is the project's own file, so a failure to read it must not cost
     # the charter as well — ship what can be shipped.
     policy_text = ""
@@ -640,11 +654,13 @@ def main():
 
     # Whole up to the harness's limit, a 2 KB preview above it (§ 43): so what does not fit is
     # shed in a fixed order, cheapest to lose first, never the core, the policy or the run.
+    # The upgrade notice goes with the plugin's path (3): its rewrite is already on disk either way,
+    # and the notice comes back at every session until the policy is current.
     def assemble(level):
         # Last resort (5): the long lane and run sections go; a lane keeps its one sentence at the
         # head and at every prompt, and the refusal of a bare push carries the ship.py command.
         sections = "" if level >= 5 else "".join("\n\n---\n\n" + t for t in (delivery, economy) if t)
-        return (head + backlog_block(level >= 4) + core + sections + policy_text
+        return (head + backlog_block(level >= 4) + ("" if level >= 3 else upgrade_block) + core + sections + policy_text
                 + ("" if level >= 1 else statusline_offer)
                 + ("" if level >= 2 else tools_block)
                 + ("" if level >= 3 else where_block) + run_block)

@@ -1,5 +1,7 @@
 ---
 gate: "bash scripts/qa.sh"
+standards: none           # CLAUDE.md rule 5: this repo is not a quality framework
+upgrades_declined: [levels]   # no quicker gate than qa.sh exists here: every change runs it whole
 
 lanes:
   isolate_sessions: auto     # a session alone in its checkout works there; otherwise a worktree

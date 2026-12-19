@@ -54,7 +54,10 @@ reply).
 Detect from the file itself, not from a version number: a policy carries none, and a project may have
 edited the value on purpose. A value that differs from both the old and the new shipped one is the
 developer's own — leave it and say so. A new row is added here by whoever changes the meaning of a
-policy value, in the same commit that changes it: that is the only place the upgrade is carried.
+policy value, in the same commit that changes it, **and to `hooks/lib/policy_upgrade.py`**, which
+carries it into every adopted project at its next session start without anyone re-running `init`:
+the rows whose old value is the plugin's own are rewritten there, the ones only the project can fill
+are asked of the session. This table explains them; that file applies them.
 
 ## 1. Read the repo before asking anything
 
