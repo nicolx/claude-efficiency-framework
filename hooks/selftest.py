@@ -3480,6 +3480,16 @@ def _():
             bad.append("%s was not asked for" % key)
     if "`levels:` with" in text:
         bad.append("levels: is present and was asked for anyway")
+    # The old projects are the ones with long policies, over the injection limit: the notice must
+    # survive the shedding, or the project it is for is the one that never hears of it.
+    long_tiers = "".join('    - "src/area%d/**"   # a long policy, as an old project has\n' % i
+                         for i in range(120))
+    p2 = Project(run_file=False).write_policy(
+        "---\ngate: \"make check\"\ntiers:\n  critical:\n" + long_tiers + "---\n")
+    _c, long_text = p2.invoke_session_start()
+    p2.close()
+    if "older release of the plugin" not in long_text:
+        bad.append("the notice was shed when the policy is long")
     _c, again = p.invoke_session_start()
     if "Already rewritten" in again:
         bad.append("the rewrite is not idempotent: it was announced twice")

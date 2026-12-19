@@ -654,13 +654,13 @@ def main():
 
     # Whole up to the harness's limit, a 2 KB preview above it (§ 43): so what does not fit is
     # shed in a fixed order, cheapest to lose first, never the core, the policy or the run.
-    # The upgrade notice goes with the plugin's path (3): its rewrite is already on disk either way,
-    # and the notice comes back at every session until the policy is current.
+    # The upgrade notice is never shed: the projects it is for are the old ones, whose long policies
+    # are exactly the ones that push the injection over the limit, and it is gone once they are current.
     def assemble(level):
         # Last resort (5): the long lane and run sections go; a lane keeps its one sentence at the
         # head and at every prompt, and the refusal of a bare push carries the ship.py command.
         sections = "" if level >= 5 else "".join("\n\n---\n\n" + t for t in (delivery, economy) if t)
-        return (head + backlog_block(level >= 4) + ("" if level >= 3 else upgrade_block) + core + sections + policy_text
+        return (head + backlog_block(level >= 4) + upgrade_block + core + sections + policy_text
                 + ("" if level >= 1 else statusline_offer)
                 + ("" if level >= 2 else tools_block)
                 + ("" if level >= 3 else where_block) + run_block)
