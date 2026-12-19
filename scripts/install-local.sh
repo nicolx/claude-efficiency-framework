@@ -13,7 +13,8 @@
 # Quiet no-op when there is nothing to do: claude not installed here (CI), the
 # plugin not installed here, or already at VERSION. Exit 1 only when an update
 # was due and did not land on VERSION. Sessions already open keep the old
-# version until they restart; that is the platform's, and is said, not hidden.
+# version until they are resumed — `/clear` and `/compact` still run the old
+# hooks (§ 54); that is the platform's, and is said, not hidden.
 
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
@@ -67,5 +68,5 @@ if [ "$NEW" != "$VERSION" ]; then
     printf 'updating %s did not land on %s (now %s): %s\n' "$ID" "$VERSION" "${NEW:-?}" "$RESULT" >&2
     exit 1
 fi
-printf '%s updated here from %s to %s. Sessions already open run %s until they restart.\n' \
-    "$ID" "$HAVE" "$VERSION" "$HAVE"
+printf '%s updated here from %s to %s. Sessions already open run %s until resumed: `claude --resume` loads %s and keeps the conversation; /clear and /compact do not.\n' \
+    "$ID" "$HAVE" "$VERSION" "$HAVE" "$VERSION"

@@ -357,8 +357,9 @@ def reviews_dir(d):
 
 
 OLD_HOOK = (" If the reviewer did answer PASS and nothing was recorded, this session started "
-            "before the plugin was updated and still runs the old hook: a fresh session "
-            "fixes it, and nobody has to write the proof by hand.")
+            "before the plugin was updated and still runs the old hook: resuming it with "
+            "`claude --resume` fixes it (a /clear does not), and nobody has to write the proof "
+            "by hand.")
 
 
 def review_diagnosis(d, branch, tip, base):
