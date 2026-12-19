@@ -15,6 +15,17 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.57.0] — 2026-12-19
+
+### Changed
+
+- **A session is told how many backlog items are open, never what they say.** The injection listed
+  the first five entries in every session: up to 3 KB of it, enough in one adopted project to push
+  the list itself over the limit, and an invitation to talk about deferred work nobody asked for.
+  Whether an entry still holds is judged when it is picked up, against the code as it is then:
+  `/efficiency:backlog` now makes that check there, and closes an entry later work made moot. The
+  count is mentioned once only where no status line already shows it.
+
 ## [0.56.0] — 2026-12-19
 
 ### Changed
