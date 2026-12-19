@@ -42,7 +42,7 @@ routing:
   sensitive:  { implement: sonnet, review: none, ask: never }
   critical:   { design: opus, implement: sonnet, review: opus, ask: on_review_blocked }
 levels: {}
-standards: none
+upgrades_declined: [standards]   # the reviewer cases declare their own, or none on purpose
 after: []
 stop_for:
   - irreversible_or_outward_facing
