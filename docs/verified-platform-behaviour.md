@@ -1822,7 +1822,8 @@ marketplace refresh and the update run unattended, and the JSON tells the three 
 `-y` matters only for a marketplace-declared install command; without a TTY it is required for one.
 The update lands in the plugin cache and applies to sessions **started after it**: one already open
 keeps the version it loaded. `scripts/install-local.sh` is built on this, and the policy runs it
-after every integration.
+after every integration. Which version `/clear`, `/compact` and `--resume` run:
+§ NEW-plugin-hot-reload.
 
 Verified: 2026-12-11 · Claude Code 2.1.345 · `scripts/probes/plugin-update.sh`
 
@@ -2445,6 +2446,7 @@ bash scripts/probes/keep-awake.sh procs   # claude's own caffeinate, and Bash co
 bash scripts/probes/keep-awake.sh hook    # the shipped hook end to end: turn, background, release
 bash scripts/probes/session-identity.sh   # session_id across a subagent, --resume, --fork-session
 bash scripts/probes/plugin-update.sh      # plugin update with no TTY: updated, up_to_date, not_found
+bash scripts/probes/plugin-hot-reload.sh  # after an update: /clear, /compact run the old hooks, --resume the new
 bash scripts/probes/keep-awake.sh sleeps  # every "sleeping now" in the diary, paired with the Sleep that followed
 bash scripts/probes/parallel-lanes.sh lifecycle  # --bg --worktree, hooks' project dir, rm, forked resume
 bash scripts/probes/parallel-lanes.sh survive    # jobs outlive `claude stop`; their notification does not
