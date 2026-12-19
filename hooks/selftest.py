@@ -228,12 +228,18 @@ class Project:
             self.write_tools()
         payload = {"cwd": self.dir, "hook_event_name": "SessionStart"}
         env = self.locale_env(dict(os.environ, CLAUDE_PROJECT_DIR=self.dir), locale, apple, path)
-        done = subprocess.run([sys.executable, SESSION_START], input=json.dumps(payload),
-                              capture_output=True, text=True, env=env, timeout=60)
-        if not done.stdout.strip():
-            return done.returncode, ""
-        out = json.loads(done.stdout.strip().split("\n")[-1])
-        return done.returncode, out.get("hookSpecificOutput", {}).get("additionalContext", "")
+        # Both SessionStart entries of hooks.json: the same file, the second with --policy. The
+        # harness counts each one's 10,000 characters apart (§ 43), so each is kept in `parts`
+        # for the size checks, and a case reads them joined, as the session does.
+        codes, self.parts = [], []
+        for extra in ([], ["--policy"]):
+            done = subprocess.run([sys.executable, SESSION_START] + extra, input=json.dumps(payload),
+                                  capture_output=True, text=True, env=env, timeout=60)
+            codes.append(done.returncode)
+            if done.stdout.strip():
+                out = json.loads(done.stdout.strip().split("\n")[-1])
+                self.parts.append(out.get("hookSpecificOutput", {}).get("additionalContext", ""))
+        return max(codes), "\n\n---\n\n".join(self.parts)
 
     def seed_private(self, **values):
         """Set the hook's own state, which no longer lives in the run file.
@@ -2940,7 +2946,7 @@ def _():
     name = "an ordinary session is charged for the core only"
     p = Project(run_file=False).write_policy()
     _c, text = p.invoke_session_start()
-    size = len(text)
+    size = max(map(len, p.parts))
     check(name + " (no lane or run sections)",
           not any(t in text for t in LANE_ONLY) and RUN_ONLY not in text, "a lane section leaked")
     check(name + " (the verdict rule is in the first 2 KB)",
@@ -2976,7 +2982,8 @@ def _():
     check(name + " (and the section with the detail is there)",
           "Deliver it: work in a worktree ends integrated" in text, "no delivery section")
     check(name + " (no economy section without a run)", RUN_ONLY not in text, "economy leaked")
-    check(name + " (under the limit)", len(text) <= 9800, "%d characters" % len(text))
+    check(name + " (under the limit)", max(map(len, p.parts)) <= 9800,
+          "%s characters" % [len(t) for t in p.parts])
     return p
 
 
@@ -3003,9 +3010,9 @@ def _():
     return p
 
 
-@case("a lane whose project policy is large sheds its long section and keeps its one sentence")
+@case("a lane whose project policy is large keeps its long section and its one sentence")
 def _():
-    name = "a lane with a large policy sheds the long delivery section"
+    name = "a lane with a large policy keeps the long delivery section"
     p, wt = _shared_backlog_project("**[SHARED-ONE]** filed once")
     with open(os.path.join(wt, ".efficiency", "policy.md"), "w") as fh:
         fh.write("---\ngate: \"make check\"\n---\n\n# Declared defaults\n\n" + "".join(
@@ -3016,9 +3023,9 @@ def _():
         _c, text = p.invoke_session_start()
     finally:
         p.dir = main_dir
-    check(name + " (fits)", len(text) <= 9800, "%d characters" % len(text))
-    check(name + " (the long section went)", "Deliver it: work in a worktree" not in text,
-          "still there")
+    check(name + " (fits)", max(map(len, p.parts)) <= 9800, "%s characters" % [len(t) for t in p.parts])
+    check(name + " (the long section stays: the policy is another hook's characters)",
+          "Deliver it: work in a worktree" in text, "shed for a policy that no longer shares the limit")
     check(name + " (the lane's sentence and the verdict stayed, in the first 2,000 characters)",
           "lanes.py integrate --wait" in text[:2000] and "**DONE**" in text[:2000], text[:300])
     check(name + " (the policy stayed whole)", "default number 39" in text, "policy was cut")
@@ -3035,13 +3042,60 @@ def _():
         fh.write("## Available\n\n" + "".join("- `tool%d` \u2014 %s\n" % (i, "does a thing " * 12)
                                               for i in range(40)) + "\n## Not installed\n")
     _c, text = p.invoke_session_start()
-    size = len(text)
+    size = max(map(len, p.parts))
     check(name + " (fits)", size <= 9800, "%d characters" % size)
     check(name + " (the tools list went first)", "# Operational tools" not in text, "still there")
     check(name + " (the charter and the policy stayed)",
           "**DONE**" in text and "# This project's efficiency policy" in text
           and "prefer extending an existing type" in text, "lost one of them")
     check(name + " (the backlog is still announced)", "9 open backlog item" in text, text[:200])
+    return p
+
+
+@case("a policy too long for any injection: its own hook carries the frontmatter and a pointer, and the rest still fits")
+def _():
+    name = "a policy too long for one injection"
+    long_body = "".join("- declared default %d: %s\n" % (i, "prefer the helper that exists " * 4)
+                        for i in range(100))
+    p = Project(run_file=False).write_policy(
+        "---\ngate: \"make check\"\ntiers:\n  critical:\n    - \"src/pay/**\"\n---\n\n"
+        "# Declared defaults\n\n" + long_body)
+    p.write_backlog("# Backlog\n\n## Open\n\n- [ ] 2026-12-19 \u00b7 **[ITEM-ONE]** the item's own text\n")
+    _c, text = p.invoke_session_start()
+    main_part, policy_part = (p.parts + ["", ""])[:2]
+    check(name + " (two injections, each under the harness's limit)",
+          len(p.parts) == 2 and max(map(len, p.parts)) <= 9800, "%s characters" % [len(t) for t in p.parts])
+    check(name + " (the frontmatter is there whole)",
+          'gate: "make check"' in policy_part and '"src/pay/**"' in policy_part, policy_part[:300])
+    check(name + " (the session is told the body is in the file)",
+          "read it before a decision it might answer" in policy_part and "declared default 99" not in policy_part,
+          policy_part[-300:])
+    check(name + " (the charter's injection has no policy and keeps the backlog's text)",
+          "# This project's efficiency policy" not in main_part and "ITEM-ONE" in main_part
+          and "**DONE**" in main_part, main_part[:600])
+    return p
+
+
+@case("the policy's own hook is silent where the framework is not adopted, and writes nothing")
+def _():
+    name = "the policy hook in a project that has not adopted"
+    p = Project(run_file=False)
+    before = sorted(os.listdir(p.dir))
+    _c, text = p.invoke_session_start(inventory=False)
+    check(name, text == "" and sorted(os.listdir(p.dir)) == before, text[:200])
+    q = Project(run_file=False).write_policy()
+    for f in ("statusline.py", "tools.md"):
+        try:
+            os.remove(os.path.join(q.dir, ".efficiency", f))
+        except OSError:
+            pass
+    payload = json.dumps({"cwd": q.dir, "hook_event_name": "SessionStart"})
+    done = subprocess.run([sys.executable, SESSION_START, "--policy"], input=payload, capture_output=True,
+                          text=True, env=dict(os.environ, CLAUDE_PROJECT_DIR=q.dir), timeout=60)
+    made = [f for f in ("statusline.py", "tools.md") if os.path.exists(os.path.join(q.dir, ".efficiency", f))]
+    check(name.replace("in a project that has not adopted", "has no side effect of its own"),
+          done.returncode == 0 and "efficiency policy" in done.stdout and not made, "wrote %s" % made)
+    q.close()
     return p
 
 

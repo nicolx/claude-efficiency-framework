@@ -2095,10 +2095,12 @@ the rest to, so the answer is what the context holds. Cents a run.
 | **10,000** characters | everything (to the last line, cut mid-line by the probe itself) |
 | **10,001**, 10,300, 11,000, 15,000, 30,000 | the first ~2,000 characters (line 44 or 50 of ~45-character lines) and a path to the rest; at 30,000 the model said the output ended in `...` and the file held more |
 | 9,800 characters of 3-byte text (19.5 KB) | everything: **the unit is characters, not bytes** |
+| two `SessionStart` hooks of 9,800 characters each (19,600 together) | both, each to its last line or within a few of it: **the limit is per hook, not per event** |
 
-So the threshold is exactly **10,000 characters** of the hook's whole output, and above it the model
-holds a ~2,000-character preview. It is the output of the hook as a whole: the language line, the
-backlog, the charter, the policy, the tools inventory and the plugin's path all count against it.
+So the threshold is exactly **10,000 characters** of one hook's whole output, and above it the model
+holds a ~2,000-character preview. It is the output of the hook as a whole: everything that hook
+prints counts against it. Two hooks on the same event are counted apart (measured 2026-12-19, same
+probe, its `two` case): what one hook cannot carry, a second can.
 
 **What the framework does with it** (0.38.0, `hooks/session-start.py`):
 
@@ -2114,16 +2116,23 @@ backlog, the charter, the policy, the tools inventory and the plugin's path all 
   scored 0 of 3 with the 18 KB charter, 0.50 then 1.00 over two suites with the section at the head
   (the case's prompt had told the session git was unavailable, which it read as a reason not to
   integrate, and was reworded), and 1.00, 1.00, 0.83 over three suites with the line at the prompt;
-- what still does not fit under 9,800 characters is shed in a fixed order, never the core or the
-  policy: the status-line offer, the tools inventory, the plugin's path, the backlog's list (the
-  count and the instruction stay), and last the long lane and run sections.
+- the policy has a `SessionStart` hook of its own (`session-start.py --policy`, the second
+  entry in `hooks/hooks.json`), because the limit is per hook. Until then it shared the charter's
+  10,000 characters and was never shed, so a project whose policy passed ~5 KB had its whole
+  injection persisted — ntbot (13.7K), prestiti-cqs (11.7K), taxbook (11.5K) and, at 10,002, this
+  repository. A policy that alone passes 9,800 characters goes as its frontmatter and a pointer to
+  the file, the body left for the session to read;
+- what still does not fit under 9,800 characters in the charter's hook is shed in a fixed order,
+  never the core: the status-line offer, the tools inventory, the plugin's path, the backlog's list
+  (the count and the instruction stay), and last the long lane and run sections.
 
 Sizes, measured by running the hook on 2026-12-12: an ordinary session's injection in a project with
 a 2.4 KB policy and a one-line backlog list is about 7,000 characters; this repository's own main
 checkout (3.4 KB policy, a six-entry backlog, an isolation line, an active run) 9,745 after
-shedding; its lane 9,024. A project whose policy alone passes ~5 KB cannot fit: its injection is
-persisted and a session reads the head (language, lane sentence, verdict rule) of it, which is why
-those are the head.
+shedding; its lane 9,024. The language line, the lane sentence and the verdict rule stay at the
+head, inside the first 2,000 characters, for whatever still ends up persisted. Measured on
+2026-12-19 after the split: the charter's hook 6,865 to 9,481 characters and the policy's 3,128 to
+6,487 across ntbot, prestiti-cqs, taxbook and this repository.
 
 Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/injection-limit.sh`
 

@@ -23,6 +23,12 @@ defaults are, by the design's own argument, the largest source of avoidable
 interruptions — and they were reaching the model only inside /efficiency:plan-run,
 which reads the file explicitly.
 
+They go in from two hooks, the same file run twice (hooks/hooks.json): the charter
+and everything else from the first, the policy alone from the second (`--policy`).
+The harness delivers 10,000 characters of each hook whole and only a 2 KB preview
+of more (§ 43), so one hook carrying both cut the policy of every project whose
+policy was long, and the backlog with it.
+
 Comments are stripped from the policy's frontmatter before injection. The shipped
 template teaches through its comments, which is right on disk and pure waste in a
 context window paid for at every session of every adopting project.
@@ -462,7 +468,61 @@ def available_tools(path):
     return lines
 
 
+def fit_policy(policy, limit=INJECTION_LIMIT):
+    """The policy block, whole when it fits one hook's output, its frontmatter and a pointer when not.
+
+    The policy has a SessionStart hook of its own because the harness counts its 10,000 characters
+    per hook (§ 43): this one carries nothing else, so only a policy that alone passes the limit
+    gets here. Its frontmatter is what a session decides with (tiers, routing, gate, stop reasons);
+    the body is prose that a session can read when it needs it, rather than lose entirely to a
+    2 KB preview.
+    """
+    head = ("# This project's efficiency policy\n\n"
+            "From `.efficiency/policy.md`: its tiers, routing, the only reasons it accepts "
+            "for stopping, and the defaults that answer questions you would otherwise ask.\n\n")
+    whole = head + policy
+    if len(whole) <= limit:
+        return whole
+    parts = policy.split("\n---", 1) if policy.lstrip().startswith("---") else ["", policy]
+    front = parts[0] + "\n---\n" if parts[0] else ""
+    pointer = ("\n**Only the frontmatter is above**: the whole policy is %d characters, over what one "
+               "injection carries whole. Its body (declared defaults and prose) is in "
+               "`.efficiency/policy.md`; **read it before a decision it might answer**.\n" % len(policy))
+    text = head + front + pointer
+    if len(text) > limit:   # a frontmatter alone over the limit: its head, and the pointer
+        text = head + front[:limit - len(head) - len(pointer) - 40] + "\n…(cut)\n" + pointer
+    return text
+
+
+def emit_policy(project):
+    """`--policy`: print the project's policy and nothing else, and touch nothing.
+
+    The second SessionStart hook in hooks.json. It runs beside the first, so it has no side effect
+    of its own: the backlog migration, the status line and the tools inventory are the first one's.
+    A policy written under an older release is injected as upgraded (hooks/lib/policy_upgrade.py),
+    except in a lane, whose diff is its brief's; the notice that asks for the rewrite is the first
+    hook's. The policy is the project's own file, so a failure to read it costs nothing else.
+    """
+    try:
+        policy = open(os.path.join(project, POLICY), errors="replace").read()
+    except OSError:
+        return 0
+    if not is_lane(project, PLUGIN_ROOT):
+        try:
+            sys.path.insert(0, os.path.join(HERE, "lib"))
+            import policy_upgrade
+            policy = policy_upgrade.upgraded(policy)[0]
+        except Exception:
+            pass  # never fatal: an old policy still works as it did
+    print(json.dumps({"hookSpecificOutput": {
+        "hookEventName": "SessionStart",
+        "additionalContext": fit_policy(strip_comments(policy)),
+    }}))
+    return 0
+
+
 def main():
+    policy_only = "--policy" in sys.argv[1:]
     try:
         payload = json.load(sys.stdin)
     except ValueError:
@@ -475,7 +535,7 @@ def main():
     if not os.path.exists(os.path.join(project, POLICY)):
         stale = [(old, new) for old, new in LEGACY
                  if os.path.exists(os.path.join(project, old))]
-        if stale:
+        if stale and not policy_only:
             moves = "\n".join("  - `%s` → `%s`" % (old, new) for old, new in stale)
             print(json.dumps({"hookSpecificOutput": {
                 "hookEventName": "SessionStart",
@@ -496,6 +556,8 @@ def main():
     core = read_text(CHARTER)
     if not core:
         return 0
+    if policy_only:
+        return emit_policy(project)
 
     # Which sections this session is charged for (§ 43). A lane delivers its own work; a run that
     # is active trades money for time; every other session gets the core and nothing it will not use.
@@ -522,12 +584,11 @@ def main():
     # integration queue for every session (G-UPGRADE-DIRTY-CHECKOUT). The session writes it where
     # it delivers from. Not in a lane: its diff is its brief's, and the main checkout's session
     # carries the upgrade.
-    upgrade_block, upgrade = "", None
+    upgrade_block = ""
     if not lane:
         try:
             sys.path.insert(0, os.path.join(HERE, "lib"))
             import policy_upgrade
-            upgrade = policy_upgrade
             policy_path = os.path.join(project, POLICY)
             _text, applied = policy_upgrade.upgraded(open(policy_path, errors="replace").read())
             upgrade_block = policy_upgrade.notice(
@@ -536,23 +597,6 @@ def main():
         except Exception:
             upgrade_block = ""  # never fatal: an old policy still works as it did
 
-    # The policy is the project's own file, so a failure to read it must not cost
-    # the charter as well — ship what can be shipped.
-    policy_text = ""
-    try:
-        policy = open(os.path.join(project, POLICY), errors="replace").read()
-        if upgrade is not None:
-            try:
-                policy = upgrade.upgraded(policy)[0]
-            except Exception:
-                pass
-        policy = strip_comments(policy)
-        policy_text = ("\n\n---\n\n# This project's efficiency policy\n\n"
-                       "From `.efficiency/policy.md`: its tiers, routing, the only reasons it accepts "
-                       "for stopping, and the defaults that answer questions you would otherwise ask.\n\n"
-                       + policy)
-    except OSError:
-        pass
 
     # The backlog goes FIRST and loudly. Its whole purpose is work deferred to a
     # fresh session, and a deferral nobody is reminded of is just a deletion with
@@ -665,14 +709,15 @@ def main():
                      "says is genuinely theirs.\n" % reason)
 
     # Whole up to the harness's limit, a 2 KB preview above it (§ 43): so what does not fit is
-    # shed in a fixed order, cheapest to lose first, never the core, the policy or the run.
-    # The upgrade notice is never shed: the projects it is for are the old ones, whose long policies
-    # are exactly the ones that push the injection over the limit, and it is gone once they are current.
+    # shed in a fixed order, cheapest to lose first, never the core or the run. The policy is not
+    # here: the limit is per hook, so it is carried by a hook of its own (`--policy`, emit_policy).
+    # The upgrade notice is never shed: the projects it is for are the old ones, and it is gone once
+    # they are current.
     def assemble(level):
         # Last resort (5): the long lane and run sections go; a lane keeps its one sentence at the
         # head and at every prompt, and the refusal of a bare push carries the ship.py command.
         sections = "" if level >= 5 else "".join("\n\n---\n\n" + t for t in (delivery, economy) if t)
-        return (head + backlog_block(level >= 4) + upgrade_block + core + sections + policy_text
+        return (head + backlog_block(level >= 4) + upgrade_block + core + sections
                 + ("" if level >= 1 else statusline_offer)
                 + ("" if level >= 2 else tools_block)
                 + ("" if level >= 3 else where_block) + run_block)
