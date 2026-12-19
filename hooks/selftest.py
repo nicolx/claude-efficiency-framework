@@ -2406,8 +2406,9 @@ def _():
     check("a pre-0.4.0 install is reported loudly instead of going inert",
           code == 0 and "INERT after an upgrade" in text
           and ".claude/efficiency.md` → `.efficiency/policy.md" in text
-          and "without asking" in flat(text),
-          "stale install not surfaced: %.70s" % text)
+          and "without asking" in flat(text)
+          and text.count("INERT after an upgrade") == 1,
+          "stale install not surfaced, or surfaced by both hooks: %.70s" % text)
     return p
 
 
@@ -3073,6 +3074,22 @@ def _():
     check(name + " (the charter's injection has no policy and keeps the backlog's text)",
           "# This project's efficiency policy" not in main_part and "ITEM-ONE" in main_part
           and "**DONE**" in main_part, main_part[:600])
+    return p
+
+
+@case("in a lane the policy is injected as written: the upgrade is the main checkout's")
+def _():
+    name = "a lane's policy is not upgraded in what is injected"
+    p, wt = _shared_backlog_project("**[SHARED-ONE]** filed once")
+    with open(os.path.join(wt, ".efficiency", "policy.md"), "w") as fh:
+        fh.write("---\ngate: \"make check\"\nrouting:\n"
+                 "  critical:   { design: opus, implement: sonnet, review: opus, ask: before_done }\n---\n")
+    main_dir, p.dir = p.dir, wt
+    try:
+        _c, text = p.invoke_session_start()
+    finally:
+        p.dir = main_dir
+    check(name, "ask: before_done" in text and "older release of the plugin" not in text, text[-400:])
     return p
 
 

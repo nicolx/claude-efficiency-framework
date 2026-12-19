@@ -158,7 +158,14 @@ SS_OUT=$(printf '{"cwd":"%s","hook_event_name":"SessionStart"}' "$ROOT" \
          | CLAUDE_PROJECT_DIR="$ROOT" python3 "$PLUGIN/hooks/session-start.py" 2>&1)
 if printf '%s' "$SS_OUT" | grep -q "autonomy charter"; then
     SS_LEN=$(printf '%s' "$SS_OUT" | wc -c | tr -d ' ')
-    ok "SessionStart injects the charter and policy (~$((SS_LEN / 4)) tokens)"
+    ok "SessionStart injects the charter (~$((SS_LEN / 4)) tokens)"
+    SP_OUT=$(printf '{"cwd":"%s","hook_event_name":"SessionStart"}' "$ROOT" \
+             | CLAUDE_PROJECT_DIR="$ROOT" python3 "$PLUGIN/hooks/session-start.py" --policy 2>&1)
+    if printf '%s' "$SP_OUT" | grep -q "efficiency policy"; then
+        ok "SessionStart injects the policy from its own hook (~$(( $(printf '%s' "$SP_OUT" | wc -c) / 4 )) tokens)"
+    else
+        bad "SessionStart's policy hook produced nothing usable"
+    fi
 elif printf '%s' "$SS_OUT" | grep -q "INERT after an upgrade"; then
     bad "SessionStart reports this install as inert — see the policy location above"
 else
