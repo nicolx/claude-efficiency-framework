@@ -516,17 +516,23 @@ def main():
         except ImportError:
             pass
 
-    # A policy written under an older release is brought up to date here, before it is read for
-    # injection, not by a re-run of init nobody makes (hooks/lib/policy_upgrade.py). Not in a lane:
-    # its diff is its brief's, and the main checkout's session carries the upgrade.
-    upgrade_block = ""
+    # A policy written under an older release is brought up to date here, not by a re-run of init
+    # nobody makes (hooks/lib/policy_upgrade.py) — in what is injected, never on disk: a file this
+    # hook rewrote sat uncommitted in the main checkout, and a dirty main checkout pauses the
+    # integration queue for every session (G-UPGRADE-DIRTY-CHECKOUT). The session writes it where
+    # it delivers from. Not in a lane: its diff is its brief's, and the main checkout's session
+    # carries the upgrade.
+    upgrade_block, upgrade = "", None
     if not lane:
         try:
             sys.path.insert(0, os.path.join(HERE, "lib"))
             import policy_upgrade
+            upgrade = policy_upgrade
             policy_path = os.path.join(project, POLICY)
-            upgrade_block = policy_upgrade.notice(policy_upgrade.apply(policy_path),
-                                                  policy_upgrade.due(policy_path), POLICY)
+            _text, applied = policy_upgrade.upgraded(open(policy_path, errors="replace").read())
+            upgrade_block = policy_upgrade.notice(
+                applied, policy_upgrade.due(policy_path), POLICY,
+                "python3 %s" % os.path.join(HERE, "lib", "policy_upgrade.py"))
         except Exception:
             upgrade_block = ""  # never fatal: an old policy still works as it did
 
@@ -534,7 +540,13 @@ def main():
     # the charter as well — ship what can be shipped.
     policy_text = ""
     try:
-        policy = strip_comments(open(os.path.join(project, POLICY), errors="replace").read())
+        policy = open(os.path.join(project, POLICY), errors="replace").read()
+        if upgrade is not None:
+            try:
+                policy = upgrade.upgraded(policy)[0]
+            except Exception:
+                pass
+        policy = strip_comments(policy)
         policy_text = ("\n\n---\n\n# This project's efficiency policy\n\n"
                        "From `.efficiency/policy.md`: its tiers, routing, the only reasons it accepts "
                        "for stopping, and the defaults that answer questions you would otherwise ask.\n\n"

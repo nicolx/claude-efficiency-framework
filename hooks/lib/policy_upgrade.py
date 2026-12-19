@@ -10,8 +10,12 @@ integrations had ever delivered.
 So every session start checks the policy against the rows below, in two kinds:
 
   * APPLY — a value the framework itself shipped, whose new meaning is fixed and needs nothing read
-    from the repo. Rewritten here, in the working tree, and only when the line still holds exactly
-    the old shipped value: a value the developer changed is theirs, and stays.
+    from the repo. Rewritten only when the line still holds exactly the old shipped value: a value
+    the developer changed is theirs, and stays. The hook never writes it: it injects the policy as
+    rewritten, and the session writes the file with this module's command
+    (`python3 policy_upgrade.py apply <policy>`) where it delivers from. A hook that wrote it left
+    the main checkout dirty at every session start, and a dirty main checkout pauses the
+    integration queue for every session of the project (G-UPGRADE-DIRTY-CHECKOUT).
   * DUE — a key whose right value depends on the project (how its work is delivered, what its
     standards are). Nothing here can write it; the session is told to, as `init` would.
 
@@ -78,17 +82,13 @@ def _value(lines, bounds, key):
     return None
 
 
-def apply(path):
-    """Rewrite the APPLY rows that still hold an old shipped value. Returns [(id, since)] applied."""
-    try:
-        with open(path, errors="replace") as fh:
-            text = fh.read()
-    except OSError:
-        return []
+def upgraded(text):
+    """The policy text with the APPLY rows rewritten, and [(id, since)] for the rows that applied.
+    Pure: it writes nothing."""
     lines = text.split("\n")
     bounds = _bounds(lines)
     if not bounds:
-        return []
+        return text, []
     owner = _top_keys(lines, bounds)
     done, drop = [], set()
     for rid, since, section, pattern, repl in APPLY:
@@ -102,11 +102,22 @@ def apply(path):
             if (rid, since) not in done:
                 done.append((rid, since))
     if not done:
+        return text, []
+    return "\n".join(l for i, l in enumerate(lines) if i not in drop), done
+
+
+def apply(path):
+    """Rewrite the file at `path`. The session's command, never the hook's. Returns [(id, since)]."""
+    try:
+        with open(path, errors="replace") as fh:
+            text, done = upgraded(fh.read())
+    except OSError:
         return []
-    out = "\n".join(l for i, l in enumerate(lines) if i not in drop)
+    if not done:
+        return []
     try:
         with open(path, "w") as fh:
-            fh.write(out)
+            fh.write(text)
     except OSError:
         return []
     return done
@@ -134,16 +145,19 @@ def due(path):
     return missing
 
 
-def notice(applied, missing, display):
-    """The SessionStart block for what was applied and what is due, or ''."""
+def notice(applied, missing, display, command="python3 policy_upgrade.py"):
+    """The SessionStart block for what is to rewrite and what is due, or ''."""
     if not applied and not missing:
         return ""
     parts = ["# This project's policy was written under an older release of the plugin\n"]
     if applied:
-        parts.append("Already rewritten in `%s` by the session-start hook, because the old value "
-                     "was the plugin's own and its new meaning is fixed: %s. **Commit that file with "
-                     "your next delivery** (or alone, if this session delivers nothing); do not "
-                     "revert it.\n" % (display, ", ".join("`%s` (%s)" % a for a in applied)))
+        parts.append("`%s` still holds values the plugin shipped whose meaning is fixed: %s. The "
+                     "policy below is already given to you rewritten; the file is not, because a "
+                     "hook that wrote it would leave the main checkout dirty and pause the "
+                     "integration queue. **Rewrite it where you deliver from** — `%s apply %s` — "
+                     "and deliver it with your next delivery (or alone, if this session delivers "
+                     "nothing). Never in a main checkout you are not delivering from.\n"
+                     % (display, ", ".join("`%s` (%s)" % a for a in applied), command, display))
     if missing:
         parts.append("Still missing, and only this project can say what they hold:\n\n%s\n\n"
                      "**Bring them in during this session, without asking, once the developer's task "
@@ -155,3 +169,12 @@ def notice(applied, missing, display):
                      "frontmatter so it is never raised again.\n"
                      % ("\n".join("- %s (since %s)" % (w, s) for _k, s, w in missing), display))
     return "\n".join(parts) + "\n---\n\n"
+
+
+if __name__ == "__main__":
+    import sys
+    if len(sys.argv) != 3 or sys.argv[1] != "apply":
+        sys.stderr.write("usage: python3 policy_upgrade.py apply <path to .efficiency/policy.md>\n")
+        sys.exit(2)
+    rewritten = apply(sys.argv[2])
+    print("rewritten: %s" % (", ".join("%s (%s)" % r for r in rewritten) if rewritten else "nothing"))

@@ -3447,22 +3447,47 @@ def _():
 
 
 
-@case("an old policy is upgraded at session start: shipped values rewritten, project keys asked for")
+@case("an old policy is upgraded at session start: injected rewritten, file left for the session, keys asked for")
 def _():
     # The carrier of an upgrade used to be a re-run of init that nobody made: three adopted projects
-    # were found two or three releases behind. A value the plugin shipped is rewritten in place; one
-    # the developer changed is left alone; a key only the project can fill is asked for, until it is
-    # written or declined.
-    p = Project(run_file=False).write_policy(
-        "---\ngate: \"make check\"\n\nrouting:\n"
-        "  sensitive:  { implement: sonnet, review: opus, ask: on_review_blocked }\n"
-        "  critical:   { design: opus, implement: sonnet, review: opus, ask: before_done }\n"
-        "  standard:   { implement: sonnet, review: opus, ask: never }   # the developer's own\n\n"
-        "levels:\n  quick_gate: \"make quick\"\n  small_lines: 50\n"
-        "  large_lines: 800           # beyond: design and review\n---\n\n# Declared defaults\n")
+    # were found two or three releases behind. A value the plugin shipped is rewritten; one the
+    # developer changed is left alone; a key only the project can fill is asked for, until it is
+    # written or declined. The hook rewrites what it injects and never the file: a file it rewrote
+    # sat uncommitted in the main checkout and paused the integration queue for every session, and
+    # the sessions that went round it left their worktrees behind (G-UPGRADE-DIRTY-CHECKOUT).
+    original = ("---\ngate: \"make check\"\n\nrouting:\n"
+                "  sensitive:  { implement: sonnet, review: opus, ask: on_review_blocked }\n"
+                "  critical:   { design: opus, implement: sonnet, review: opus, ask: before_done }\n"
+                "  standard:   { implement: sonnet, review: opus, ask: never }   # the developer's own\n\n"
+                "levels:\n  quick_gate: \"make quick\"\n  small_lines: 50\n"
+                "  large_lines: 800           # beyond: design and review\n---\n\n# Declared defaults\n")
+    p = Project(run_file=False).write_policy(original)
+    policy_file = os.path.join(p.dir, ".efficiency", "policy.md")
     _c, text = p.invoke_session_start()
-    policy = open(os.path.join(p.dir, ".efficiency", "policy.md")).read()
     bad = []
+    if open(policy_file).read() != original:
+        bad.append("the session-start hook wrote the policy file: the main checkout is left dirty")
+    injected = text.split("# This project's efficiency policy")[-1]
+    if "large_lines" in injected:
+        bad.append("the session was given the policy as it was before the rewrite")
+    if "ask: before_done" in injected:
+        bad.append("the injected policy still says before_done")
+    if "Rewrite it where you deliver from" not in text or "policy_upgrade.py apply" not in text:
+        bad.append("the session was not told how to rewrite the file")
+    for key in ("`after:`", "`standards:`"):
+        if key not in text:
+            bad.append("%s was not asked for" % key)
+    if "`levels:` with" in text:
+        bad.append("levels: is present and was asked for anyway")
+    _c, again = p.invoke_session_start()
+    if "Rewrite it where you deliver from" not in again:
+        bad.append("an upgrade not yet written was announced once and then forgotten")
+    # The session's command is what writes it.
+    code = subprocess.run([sys.executable, os.path.join(HERE, "lib", "policy_upgrade.py"), "apply",
+                           policy_file], capture_output=True, text=True).returncode
+    policy = open(policy_file).read()
+    if code != 0:
+        bad.append("policy_upgrade.py apply exited %s" % code)
     if "large_lines" in policy:
         bad.append("large_lines was not removed")
     if "ask: before_done" in policy or "ask: on_review_blocked" not in policy:
@@ -3471,15 +3496,9 @@ def _():
         bad.append("the shipped sensitive routing was not rewritten")
     if "standard:   { implement: sonnet, review: opus, ask: never }" not in policy:
         bad.append("a value the developer chose was changed")
-    if "large_lines" in text.split("# This project's efficiency policy")[-1]:
-        bad.append("the session was given the policy as it was before the rewrite")
-    if "Commit that file" not in text:
-        bad.append("the session was not told to commit the rewrite")
-    for key in ("`after:`", "`standards:`"):
-        if key not in text:
-            bad.append("%s was not asked for" % key)
-    if "`levels:` with" in text:
-        bad.append("levels: is present and was asked for anyway")
+    _c, after = p.invoke_session_start()
+    if "Rewrite it where you deliver from" in after:
+        bad.append("the rewrite is not idempotent: announced again once written")
     # The old projects are the ones with long policies, over the injection limit: the notice must
     # survive the shedding, or the project it is for is the one that never hears of it.
     long_tiers = "".join('    - "src/area%d/**"   # a long policy, as an old project has\n' % i
@@ -3490,15 +3509,12 @@ def _():
     p2.close()
     if "older release of the plugin" not in long_text:
         bad.append("the notice was shed when the policy is long")
-    _c, again = p.invoke_session_start()
-    if "Already rewritten" in again:
-        bad.append("the rewrite is not idempotent: it was announced twice")
     p.write_policy("---\ngate: \"make check\"\nlevels:\n  small_lines: 50\n"
                    "after: []\nupgrades_declined: [standards]\n---\n")
     _c, clean = p.invoke_session_start()
     if "older release of the plugin" in clean:
         bad.append("an up-to-date policy (after: [], a declined key) was still flagged")
-    check("an old policy is upgraded at session start: shipped values rewritten, project keys asked for",
+    check("an old policy is upgraded at session start: injected rewritten, file left for the session, keys asked for",
           not bad, "; ".join(bad))
     return p
 
