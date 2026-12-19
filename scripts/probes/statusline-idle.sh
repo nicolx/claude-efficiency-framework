@@ -1,5 +1,5 @@
 #!/bin/bash
-# remeasure: usd=0 expect='refreshInterval redraws an idle session: yes'
+# remeasure: usd=0 expect='refreshInterval redraws an idle session: no'
 # statusline-idle.sh — does an idle session redraw its status line, and does
 # `statusLine.refreshInterval` make it?
 #
