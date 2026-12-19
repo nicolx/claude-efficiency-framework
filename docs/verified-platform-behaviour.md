@@ -34,6 +34,7 @@ Added: **2026-12-15** · Claude Code **2.1.347** — § 50, where plan mode writ
 Added: **2026-12-16** · Claude Code **2.1.348** — § 51, work a `Stop` hook sees.
 Added: **2026-12-16** · Claude Code **2.1.348** — § 52, which branch a reviewer read, from its own transcript.
 Added: **2026-12-18** · Claude Code **2.1.352** — § 53, idle status line redraws.
+Added: **2026-12-19** · Claude Code **2.1.353** — § 54, plugin version after `/clear`.
 
 The re-measurement is the point of the exercise, and it earned its keep on the first attempt: one
 finding had quietly stopped being true, and only running the probe again revealed it.
@@ -1823,7 +1824,7 @@ marketplace refresh and the update run unattended, and the JSON tells the three 
 The update lands in the plugin cache and applies to sessions **started after it**: one already open
 keeps the version it loaded. `scripts/install-local.sh` is built on this, and the policy runs it
 after every integration. Which version `/clear`, `/compact` and `--resume` run:
-§ NEW-plugin-hot-reload.
+§ 54.
 
 Verified: 2026-12-11 · Claude Code 2.1.345 · `scripts/probes/plugin-update.sh`
 
@@ -2410,6 +2411,26 @@ that, so a line that describes work in progress says when it was written: `hooks
 ends the background-work line with `at HH:MM`.
 
 Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/statusline-idle.sh`
+
+## 54. Which plugin version an open session runs after an update
+
+Measured **2026-12-19** on **2.1.353** with
+`scripts/probes/plugin-hot-reload.sh`: a throwaway plugin whose `SessionStart` hook logs its version,
+its `source` and `CLAUDE_PLUGIN_ROOT`, installed at 0.0.1 at project scope; a headless Haiku
+session kept open on stream-json input; 0.0.2 installed by `claude plugin update` while it ran.
+
+| Event in the session, after the update | `SessionStart` fires? | Version that ran |
+|---|---|---|
+| `/clear` | yes, `source: clear` | **0.0.1**, from the 0.0.1 cache directory |
+| `/compact` | yes, `source: compact` | **0.0.1** |
+| the session ended and `--resume`d | yes, `source: resume` | **0.0.2**, from the 0.0.2 cache directory |
+
+So nothing short of a new process reconfigures a session: `/clear` and `/compact` re-run the hooks of
+the version the process loaded, whose cache directory stays on disk. Resuming the same conversation
+(`claude --resume`, or `/resume` from a new `claude`) is enough, and keeps its history. A
+stream-json session does not end when its stdin closes; the probe ends it.
+
+Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/plugin-hot-reload.sh`
 
 ## Re-running these measurements
 

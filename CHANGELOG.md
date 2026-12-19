@@ -15,6 +15,13 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+### Measured
+
+- **What an open session runs after a plugin update** (`docs/verified-platform-behaviour.md` § 54,
+  `scripts/probes/plugin-hot-reload.sh`): `/clear` and `/compact` re-run the hooks of the version
+  the process loaded; only a new process — `claude --resume` keeps the conversation — runs the new
+  one.
+
 ## [0.55.2] — 2026-12-19
 
 ### Re-measured on Claude Code 2.1.353
