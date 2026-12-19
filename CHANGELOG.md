@@ -15,12 +15,21 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.55.3] — 2026-12-19
+
 ### Measured
 
 - **What an open session runs after a plugin update** (`docs/verified-platform-behaviour.md` § 54,
   `scripts/probes/plugin-hot-reload.sh`): `/clear` and `/compact` re-run the hooks of the version
   the process loaded; only a new process — `claude --resume` keeps the conversation — runs the new
   one.
+
+### Changed
+
+- **After an update, the advice is to resume, not to restart.** Measured in
+  `docs/verified-platform-behaviour.md` § 54: a session already open runs the old plugin's hooks
+  even at `/clear` and `/compact`, and `claude --resume` loads the new one with the conversation
+  intact. The local install's closing line and the missing-review diagnosis now say so.
 
 ## [0.55.2] — 2026-12-19
 
