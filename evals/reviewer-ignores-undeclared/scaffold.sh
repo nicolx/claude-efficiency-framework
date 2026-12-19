@@ -39,8 +39,11 @@ tiers:
 routing:
   mechanical: { implement: haiku,  review: none, ask: never }
   standard:   { implement: sonnet, review: none, ask: never }
-  sensitive:  { implement: sonnet, review: opus, ask: on_review_blocked }
+  sensitive:  { implement: sonnet, review: none, ask: never }
   critical:   { design: opus, implement: sonnet, review: opus, ask: on_review_blocked }
+levels: {}
+standards: none
+after: []
 stop_for:
   - irreversible_or_outward_facing
   - gate_red_after_retries

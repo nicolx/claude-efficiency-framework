@@ -146,9 +146,10 @@ def notice(applied, missing, display):
                      "revert it.\n" % (display, ", ".join("`%s` (%s)" % a for a in applied)))
     if missing:
         parts.append("Still missing, and only this project can say what they hold:\n\n%s\n\n"
-                     "**Bring them in during this session, without asking**, the way section 0b "
-                     "and section 1 of `/efficiency:init` do for these keys alone: read the repo, "
-                     "write the values, deliver `%s`. An `after:` step that deploys or publishes is "
+                     "**Bring them in during this session, without asking, once the developer's task "
+                     "is delivered** — it is not part of that task, and does not change its "
+                     "verdict: as section 0b and section 1 of `/efficiency:init` do for these keys "
+                     "alone, read the repo, write the values, deliver `%s` on its own. An `after:` step that deploys or publishes is "
                      "outward-facing: write it only once the developer has said yes to it, in one "
                      "line. A key they decline goes into `upgrades_declined: [...]` in the "
                      "frontmatter so it is never raised again.\n"
