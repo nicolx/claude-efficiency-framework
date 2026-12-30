@@ -35,7 +35,8 @@ EFFICIENCY_STAMP_DATE, else today.
 
 WHAT `check` ENFORCES on merge-base(base, HEAD)..HEAD (a tip commit carrying an
 `Efficiency-Stamp:` trailer is the queue's, and the work tip is its parent):
-a change to a shipped path needs a valid fragment added; no work commit edits
+a change to a shipped path needs a valid fragment added; every fragment the
+branch holds is one the stamp can read, whatever it touches; no work commit edits
 VERSION, marketplace.json, plugin.json's version, a `## [` line of CHANGELOG.md
 or a `## N.` / `Added:` line of docs/verified-platform-behaviour.md; no commit
 but the tip carries the trailer; and inside the queue (EFFICIENCY_QUEUE_HOLDER
@@ -307,25 +308,26 @@ def check(root=".", base="main", in_queue=None):
     if added(MEASUREMENTS, r"^## \d+\.|^Added:"):
         red.append("a work commit numbers a measurement section or adds an `Added:` line; the queue numbers them")
 
+    # Every fragment, whatever the branch touches: the stamp reads them all, and one it cannot parse
+    # is refused there, after the whole wait of a delivery.
+    valid = set()
+    for p in filter(is_fragment_path, git(root, "ls-tree", "-r", "-z", "--name-only", work, "changes/").split("\0")):
+        tmp = tempfile.mkdtemp()
+        try:
+            f = os.path.join(tmp, "f.md")
+            with open(f, "w", encoding="utf-8") as fh:
+                fh.write(show(work, p))
+            parse(f)
+            valid.add(p)
+        except FragmentError as e:
+            red.append("fragment %s invalid: %s" % (p, str(e).split(": ", 1)[-1]))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
     changed = [p for p in git(root, "diff", "--name-only", mb, work).splitlines() if p]
     if any(is_shipped(p) for p in changed):
-        new = [p for p in git(root, "diff", "--name-only", "--diff-filter=A", mb, work).splitlines()
-               if is_fragment_path(p)]
-        good = 0
-        for p in new:
-            tmp = tempfile.mkdtemp()
-            try:
-                f = os.path.join(tmp, "f.md")
-                with open(f, "w", encoding="utf-8") as fh:
-                    fh.write(show(work, p))
-                try:
-                    parse(f)
-                    good += 1
-                except FragmentError as e:
-                    red.append("fragment %s invalid: %s" % (p, str(e).split(": ", 1)[-1]))
-            finally:
-                shutil.rmtree(tmp, ignore_errors=True)
-        if not good:
+        new = git(root, "diff", "--name-only", "--diff-filter=A", mb, work).splitlines()
+        if not valid.intersection(new):
             red.append("a shipped path changed and no valid changes/*.md fragment was added")
 
     if in_queue and queue_stamp_declared(root) and fragment_files(root):
@@ -522,6 +524,21 @@ def selftest():
              lambda r: commit(r, {"hooks/a.py": "print(2)\n", "changes/f.md": frag("patch")}), 0)
         case("shipped change with an invalid fragment is red",
              lambda r: commit(r, {"hooks/a.py": "print(2)\n", "changes/f.md": "### no bump\n"}), 1)
+        headless = "bump: none\n\nNo heading here.\n"
+        case("a docs-only branch with a valid fragment is green",
+             lambda r: commit(r, {"docs/x.md": "y\n", "changes/f.md": frag("none")}), 0)
+        case("a docs-only branch with a fragment the stamp cannot read is red",
+             lambda r: commit(r, {"docs/x.md": "y\n", "changes/f.md": headless}), 1)
+        case("a bad fragment beside a good one is red",
+             lambda r: commit(r, {"hooks/a.py": "print(2)\n", "changes/f.md": frag("patch"),
+                                  "changes/sub/\u00e8.md": headless}), 1)
+
+        def mended(r):
+            commit(r, {"docs/x.md": "y\n", "changes/f.md": headless})
+            commit(r, {"changes/f.md": frag("none")})
+        case("a fragment mended by a later commit is green", mended, 0)
+        case("a pending section is not a fragment",
+             lambda r: commit(r, {"changes/sections/NEW-x.md": "## NEW-x. X\n"}), 0)
         case("a work commit edits VERSION", lambda r: commit(r, {"VERSION": "0.40.2\n"}), 1)
         case("a work commit edits marketplace.json",
              lambda r: commit(r, {".claude-plugin/marketplace.json": MARKET + " "}), 1)
