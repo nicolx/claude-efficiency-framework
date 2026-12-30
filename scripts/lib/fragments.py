@@ -112,8 +112,6 @@ def parse(path):
 
 
 WIDTH = 100    # .markdownlint.json's line_length
-_ITEM = re.compile(r"^(\s*)(?:[-*+]|\d+[.)])\s+")
-_BLOCK = re.compile(r"\s*(?:[-*+]\s|\d+[.)]\s|#|>|\||```|~~~|=+\s*$|-+\s*$)")
 
 
 def tidy(body):
@@ -121,58 +119,33 @@ def tidy(body):
 
     Layout is the stamp's to write, like the number: a delivery used to go red at the end of its
     wait over a line of 101 characters, and the commit that fixed it asked for a new review. Only
-    layout: code, tables and quotes stay as they are, a paragraph with no line too long is not
-    touched, and one that cannot be wrapped without a line reading as something else is left for
-    the gate to name."""
-    out, block, fence, in_list = [], [], "", False
-
-    def flush():
-        if block and any(len(l) > WIDTH for l in block):
-            item = _ITEM.match(block[0])
-            first = item.group(0) if item else re.match(r"\s*", block[0]).group(0)
-            rest = " " * len(first)
-            text = " ".join([block[0][len(first):]] + [l.strip() for l in block[1:]])
-            wrapped = textwrap.wrap(text, WIDTH, initial_indent=first, subsequent_indent=rest,
-                                    break_long_words=False, break_on_hyphens=False)
-            hard_break = any(l.endswith(("  ", "\\")) for l in block[:-1])
-            if not hard_break and not any(_BLOCK.match(l) for l in wrapped[1:]):
-                block[:] = wrapped
-        out.extend(block)
-        block.clear()
-
-    def gap():
-        flush()
-        if out and out[-1].strip():
+    the lines hooks/integrate.py is sure are a paragraph's are wrapped; for the rest, and for a wrap
+    that would read as something else, the gate still says so."""
+    sys.path.insert(0, os.path.join(HERE, "..", "..", "hooks"))
+    from integrate import _ITEM, paragraphs, prose
+    out, in_list, after_head = [], False, False
+    for kind, lines in paragraphs(body.strip("\n")):
+        head = kind == "line" and re.match(r"#{1,6} ", lines[0])
+        item = kind != "code" and _ITEM.match(lines[0])
+        if out and out[-1].strip() and lines[0].strip() and (head or after_head or item and not in_list):
             out.append("")
-    for line in body.split("\n"):
-        mark = re.match(r"\s*(```|~~~)", line)
-        if fence or mark:
-            flush()
-            out.append(line)
-            if mark and (not fence or fence == mark.group(1)):
-                fence = "" if fence else mark.group(1)
-        elif not line.strip():
-            flush()
-            out.append(line)
-        elif re.match(r"#{1,6}\s", line):
-            gap()
-            out.extend([line, ""])
-            in_list = False
-        elif _ITEM.match(line):
-            if not in_list:
-                gap()
-            flush()
-            block.append(line)
+        out += lines
+        after_head = head
+        if item:
             in_list = True
-        elif re.match(r"\s*[|>]", line):
-            flush()
-            out.append(line)
-        else:
-            if in_list and not block and not line.startswith(" "):
-                in_list = False
-            block.append(line)
-    flush()
-    return re.sub(r"(?m)(^#{1,6}\s.*\n\n)\n+", r"\1", "\n".join(out)).strip("\n") + "\n"
+        elif kind != "code" and lines[0].strip() and not lines[0].startswith(" "):
+            in_list = False
+    done = []
+    for kind, lines in paragraphs("\n".join(out)):
+        if kind == "text" and any(len(l) > WIDTH for l in lines):
+            first = (_ITEM.match(lines[0]) or re.match(" *", lines[0])).group(0)
+            text = prose("\n".join(lines))[len(first):]
+            wrapped = textwrap.wrap(text, WIDTH, initial_indent=first, subsequent_indent=" " * len(first),
+                                    break_long_words=False, break_on_hyphens=False)
+            if prose("\n".join(wrapped)) == prose("\n".join(lines)):
+                lines = wrapped
+        done += lines
+    return "\n".join(done) + "\n"
 
 
 def next_version(base, bumps):
@@ -494,6 +467,11 @@ def selftest():
                  "### A\n\n%s\n%send\n" % (("word " * 20).strip(), "word " * 10)),
                 ("code is not text", "### A\n\n```\n# x\n%s\n- y\n```\n" % long.strip(), None),
                 ("nor a table", "### A\n\n| a |\n|---|\n| %s |\n" % long, None),
+                ("blank lines in code", "### A\n\n```python\n# x\n\n\ny\n```\n", None),
+                ("indented code", "### A\n\n    run %s\n" % long, None),
+                ("a table with no outer pipes", "### A\n\na | b\n--- | ---\n%s | c\nd | e\n" % long, None),
+                ("a fence in a fence", "### A\n\n````\n```\n# x\ny\n```\n````\n", None),
+                ("a fence on an item's line", "### A\n\n- ```\n  # x\n  %s\n  ```\n" % long.strip(), None),
                 ("a wrap that would start a list", "### A\n\n%s- %s\n" % ("word " * 20, "word " * 5 + "x"), None),
                 ("nothing to do", "### A\n\n- one\n  two, short\n  lines\n\n  a second paragraph\n", None)]:
             expect("tidy: " + name, tidy(body), want or body)

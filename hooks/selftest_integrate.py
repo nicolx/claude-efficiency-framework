@@ -2570,17 +2570,75 @@ def case_review_outlives_layout_and_release_notes():
         r.done()
 
 
+def case_review_id_from_a_subdirectory():
+    """Git names the changed files from the top and reads names from where it stands: same-named
+    files in the two places made the id of a change hold only one of them."""
+    r = Repo(policy_extra='  review_skip: ["changes/**"]\ntiers:\n  critical: ["pkg/src/**"]\n')
+    try:
+        wt, br = review_lane(r, files={"a.json": "1\n", "pkg/a.json": "1\n", "pkg/src/pay.py": "x = 1\n",
+                                       "changes/n.md": "a note\n"})
+        sub = os.path.join(wt, "pkg")
+        r.review(sub)
+
+        def tried(name, text):
+            with open(os.path.join(wt, name), "w") as fh:
+                fh.write(text)
+            r.git("commit", "-qam", "after", cwd=wt)
+            code = subprocess.run([sys.executable, INTEGRATE, "submit", br, "--lane", "k", "--no-run"], cwd=sub,
+                                  env=r.env, capture_output=True, text=True).returncode
+            r.git("reset", "-q", "--hard", "HEAD^", cwd=wt)
+            return code == 0
+        code_kept = tried("pkg/src/pay.py", "x = 2\n")
+        note_kept = tried("changes/n.md", "another\n")
+        check("from a subdirectory too, code is reviewed again and a note is not",
+              (code_kept, note_kept) == (False, True), "code kept=%s note kept=%s" % (code_kept, note_kept))
+    finally:
+        r.done()
+
+
+def case_review_id_when_a_file_cannot_be_read():
+    r = Repo(policy_extra='  review_skip: ["changes/**"]\n')
+    try:
+        wt, br = review_lane(r, files={"code.py": "x\n", "changes/n.md": "a note\n"})
+        with open(os.path.join(wt, "latin.md"), "wb") as fh:
+            fh.write(b"perch\xe9\n")
+        r.git("add", "-A", cwd=wt)
+        r.git("commit", "-qm", "latin", cwd=wt)
+        r.review(wt)
+        own = submit_critical(r)[0]
+        os.remove(os.path.join(r.dir, ".git", "efficiency", "queue", "entry-%s.json" % br))
+        with open(os.path.join(wt, "changes", "n.md"), "w") as fh:
+            fh.write("another\n")
+        r.git("commit", "-qam", "reword", cwd=wt)
+        check("a change that cannot be read keeps its PASS on itself, and only there",
+              own == 0 and submit_critical(r)[0] != 0)
+    finally:
+        r.done()
+
+
 def case_prose_joins_paragraphs_only():
     sys.path.insert(0, HERE)
     import integrate
+    f = "`" * 3
     same = [("a b\nc d", "a b c\nd"), ("- a b\n  c", "- a\n  b c"), ("a\nb\n\nc", "a b\n\nc"),
-            ("1. a\n   b", "1. a b"), ("> q\n\na\nb", "> q\n\na b")]
+            ("1. a\n   b", "1. a b"), ("> q\n\na\nb", "> q\n\na b"), ("- a\n  - b\n    c", "- a\n  - b c"),
+            (f + "\nx\n" + f + "\n\na\nb", f + "\nx\n" + f + "\n\na b"), ("---\nk: 1\n---\n\na\nb", "---\nk: 1\n---\n\na b")]
     differ = [("a  \nb", "a b"), ("a\\\nb", "a\\ b"), ("a\n\nb", "a b"), ("a\n\n    b\n    c", "a\n\n    b c"),
               ("> a\nb\nc", "> a\nb c"), ("a\n# b", "a # b"), ("a\n- b", "a - b"), ("a\n---\nb", "a ---\nb"),
               ("a | b\nc", "a | b c"), ("```\na\nb\n```", "```\na b\n```"), ("- ```\n  a\n  b\n  ```", "- ```\n  a b\n  ```"),
               ("````\n```\na\nb\n````", "````\n```\na b\n````"), ("```\na\nb", "```\na b"), ("<div>\na\nb\n</div>", "<div>\na b\n</div>"),
               ("<pre>\n\na\nb\n</pre>", "<pre>\n\na b\n</pre>"), ("---\na: 1\nb: 2\n---", "---\na: 1 b: 2\n---"),
-              ("[x]: http://a\nb", "[x]: http://a b"), ("a b", "a  b"), ("a\n1. b", "a 1. b")]
+              ("[x]: http://a\nb", "[x]: http://a b"), ("a b", "a  b"), ("a\n1. b", "a 1. b"),
+              # code that looks like a list, a table's rows with no pipe, blocks on an item's own line
+              ("x\n\n    - run: x\n      with: y", "x\n\n    - run: x\n    with: y"),
+              ("x\n\n    - run: x\n      with: y", "x\n\n    - run: x with: y"),
+              ("|a|\n|-|\nc\nd", "|a|\n|-|\nc d"), ("- # h\n  t", "- # h t"), ("- <div>\n  a\n  b", "- <div>\n  a b"),
+              ("-     code\n      more", "-     code more"), ("- a\n  - > q\n    r", "- a\n  - > q r"),
+              # fences that are not, before one that is; one that its list item ends
+              ("%sx%s is a literal\n\n%s\nif a:\n  b\n%s" % (f, f, f, f), "%sx%s is a literal\n\n%s\nif a: b\n%s" % (f, f, f, f)),
+              ("x\n\n    %s\n\n%s\nif a:\n  b\n%s" % (f, f, f), "x\n\n    %s\n\n%s\nif a: b\n%s" % (f, f, f)),
+              ("- a\n  %s\n  c\nb\n\n%s\nif a:\n  b\n%s" % (f, f, f), "- a\n  %s\n  c\nb\n\n%s\nif a: b\n%s" % (f, f, f)),
+              ("a  \r\nb", "a b"), ("a\\\r\nb", "a\\ b"), ("-\ta\n\tb", "-\ta b")]
     bad = [p for p in same if integrate.prose(p[0]) != integrate.prose(p[1])]
     bad += [p for p in differ if integrate.prose(p[0]) == integrate.prose(p[1])]
     check("prose joins the lines of a paragraph and touches nothing whose whitespace means something",
@@ -4267,6 +4325,7 @@ CASES = [case_options_before_the_command_runs, case_two_lanes_integrate_in_order
          case_no_stamp_declared, case_stamp_commits_once, case_gate_skip, case_gate_is_proportional, case_one_deploy_for_the_whole_queue, case_the_question_survives_the_wait, case_steps_put_off_are_never_lost, case_a_rolled_back_deploy_freezes, case_quick_gate_on_the_other_two_paths, case_stamp_fails, case_gate_red_after_stamp,
          case_stamp_without_changes, case_resubmit_with_no_new_work_is_a_noop, case_stamp_base_moved_during_resume,
          case_two_stamped_lanes_either_order, case_review_survives_a_clean_rebase, case_review_outlives_layout_and_release_notes,
+         case_review_id_from_a_subdirectory, case_review_id_when_a_file_cannot_be_read,
          case_prose_joins_paragraphs_only,
          case_review_refused_when_the_patch_changed,
          case_review_refusal_says_why,

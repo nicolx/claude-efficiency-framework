@@ -461,50 +461,83 @@ def patch_id(cwd, base, tip, paths=()):
     return fields[0] if pid.returncode == 0 and fields else None
 
 
-_FENCE = re.compile(r"\s*(?:(?:[-*+]|\d+[.)])\s+)*(`{3,}|~{3,})")
-_RAW_HTML = re.compile(r"<(?:!--|pre|script|style|textarea)", re.I)
-# A line that is not the text of a paragraph, or that starts something of its own.
-_OWN_LINE = re.compile(r"\s*(?:#|>|<|\[[^\]]+\]:|[=\s]+$|(?:[-*_]\s*){2,}$)|.*\|")
-_MARKER = re.compile(r"\s*(?:[-*+]|\d+[.)])(?:\s|$)")
+# Constructs that hold lines the blank-line rule below would misread, tabs and CR included.
+_OPAQUE = re.compile(r"[\r\t]|<(?:[!?]|pre|script|style|textarea)", re.I)
+_FENCE = re.compile(r"( {0,3})(`{3,}(?=[^`]*$)|~{3,})")
+_ITEM = re.compile(r" *(?:[-*+]|\d+[.)])(?: +|$)")
+# What makes a line, or the content of a list item, something else than the text of a paragraph.
+_NOT_TEXT = re.compile(r"$|[#<>=]|:::|\[[^\]]*\]:|(?:[-*_] *){2,}$|" + _ITEM.pattern)
+
+
+def paragraphs(text):
+    """Markdown as [(kind, lines)]: "text" for the lines of one paragraph or list item, whose breaks
+    mean nothing; "line" for one line of anything else, blank ones included; "code" for a line where
+    all whitespace may matter.
+
+    It only has to be right when it says "text". So a block between two blank lines that holds one
+    line of a table, a heading, a quote or HTML is "line" throughout, one that starts four spaces in
+    is "code", and a file with a construct this does not follow to its end is "code" from top to
+    bottom."""
+    lines = text.split("\n")
+    opaque = [("code", [l]) for l in lines]
+    if _OPAQUE.search(text):
+        return opaque
+    out, block, fence, start = [], [], None, 0
+
+    def close():
+        if not block:
+            return
+        items = [_ITEM.match(l) for l in block]
+        said = [l[m.end():] if m else l.strip() for l, m in zip(block, items)]
+        if block[0].startswith("    "):
+            out.extend(("code", [l]) for l in block)
+        elif any("|" in l or _NOT_TEXT.match(t) or m and len(m.group(0)) - len(m.group(0).rstrip()) > 4
+                 for l, t, m in zip(block, said, items)):
+            out.extend(("line", [l]) for l in block)
+        else:
+            for line, item in zip(block, items):
+                if out_block and not item and not out_block[-1][1][-1].endswith(("  ", "\\")):
+                    out_block[-1][1].append(line)
+                else:
+                    out_block.append(("text", [line]))
+            out.extend(out_block)
+            out_block.clear()
+        block.clear()
+    out_block = []
+    if lines[0].rstrip() == "---":      # frontmatter
+        start = next((i + 1 for i, l in enumerate(lines[1:], 1) if l.rstrip() in ("---", "...")), 0)
+        if not start:
+            return opaque
+        out.extend(opaque[:start])
+    for line in lines[start:]:
+        if fence:
+            out.append(("code", [line]))
+            if line.strip() and not line.startswith(fence[0]):
+                return opaque            # the list item it was in has ended, and the fence with it
+            if re.match(r" {0,3}%s+ *$" % re.escape(fence[1]), line):
+                fence = None
+            continue
+        mark = _FENCE.match(line)
+        if mark:
+            close()
+            fence = mark.groups()
+            out.append(("code", [line]))
+        elif "```" in line or "~~~" in line:
+            return opaque
+        elif not line.strip():
+            close()
+            out.append(("line", [line]))
+        else:
+            block.append(line)
+    close()
+    return out
 
 
 def prose(text):
-    """Markdown with each paragraph on one line: equal for two texts that differ only in where the
-    lines of a paragraph break. All that whitespace can change the meaning of stays as it is:
-    frontmatter, code, tables, quotes, HTML, headings, list markers with their indent, hard breaks."""
-    if _RAW_HTML.search(text):
-        return text
-    out, fence, front, joinable = [], "", False, False
-    for i, line in enumerate(text.split("\n")):
-        if front or (i == 0 and line.rstrip() == "---"):
-            front = i == 0 or line.rstrip() not in ("---", "...")
-            out.append(line)
-            continue
-        mark = _FENCE.match(line)
-        if fence:
-            if mark and mark.group(1).startswith(fence) and not line.strip().strip(fence[0]):
-                fence = ""
-            out.append(line)
-            joinable = False
-        elif mark:
-            fence, joinable = mark.group(1), False
-            out.append(line)
-        elif not line.strip() or _OWN_LINE.match(line):
-            out.append(line)
-            # What follows a line of HTML or a quote belongs to it, up to the next blank line.
-            joinable = None if line.strip() and (joinable is None or line.lstrip()[:1] in "<>") else False
-        elif joinable is None:
-            out.append(line)
-        elif _MARKER.match(line):
-            out.append(line)
-            joinable = True
-        elif joinable and not out[-1].endswith(("  ", "\\")):
-            out[-1] = out[-1].rstrip() + " " + line.lstrip()
-        else:
-            # Indented four or more with no paragraph open: code.
-            joinable = joinable or not re.match(r" {4}| {0,3}\t", line)
-            out.append(line)
-    return "\n".join(out)
+    """The text with each paragraph on one line: equal for two that differ only in where the lines
+    of a paragraph break."""
+    return "\n".join(" ".join([ls[0].rstrip() if len(ls) > 1 else ls[0]] + [l.strip() for l in ls[1:-1]]
+                              + ([ls[-1].lstrip()] if len(ls) > 1 else [])) for _kind, ls in paragraphs(text))
 
 
 def review_id(cwd, project, base, tip):
@@ -520,6 +553,10 @@ def review_id(cwd, project, base, tip):
         critical = lanes.tier_patterns(project, "critical")
         skip = lanes.policy_list(project, "queue", "review_skip")
         skipped = [lanes.strict_glob(p) for p in skip]
+        # Git names files from the top and reads the names it is given from where it stands.
+        code, cwd = git("rev-parse", "--show-toplevel", cwd=cwd)
+        if code != 0 or not cwd:
+            return None
         code, mb = git("merge-base", base, tip, cwd=cwd)
         if code != 0 or not mb:
             return None
@@ -568,10 +605,10 @@ def review_proof(d, tip, base=None, cwd=None, project=None):
     if rec and rec.get("sha") == tip:
         if rec.get("verdict") != "PASS" or (rec.get("base") and base and rec["base"] != base):
             return None
-        if rec.get("patch_id"):
+        if rec.get("patch_id") or rec.get("review_id"):
             # A newer verdict on the same patch withdraws this one, whatever commit it was
             # given on: the branch may have been put back to this tip after it.
-            newest = newest_verdict(d, rec["patch_id"], rec.get("review_id"), rec.get("base"))
+            newest = newest_verdict(d, rec.get("patch_id"), rec.get("review_id"), rec.get("base"))
             if newest and newest.get("verdict") != "PASS":
                 return None
         return rec
