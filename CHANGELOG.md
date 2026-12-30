@@ -15,11 +15,26 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.59.4] — 2026-12-30
+
 ### Fixed
 
 - **`fragments.py check` reads every fragment a branch holds**, not only on a branch that touches a
   shipped path. One the stamp could not parse passed the gate on the others, and was refused only at
   the end of the delivery.
+
+- The queue's stamp lays out this repo's release fragments itself, blank lines and wrapping, instead
+  of the gate refusing a delivery over them.
+
+### Changed
+
+- **One critical task no longer doubles the whole run.** Its own ceiling is already four times a
+  standard one, so it counted twice: $320 for the task, and twice the room for every other. It is
+  $160 again, in a run whose size follows the number of tasks, or how many are hard and critical
+  when most are.
+- **A PASS outlives a reworded release note.** A critical branch needed a new review for it. A
+  policy can now name such paths in `queue.review_skip`; a critical path and the policy itself never
+  count as one, and any other change still needs its review.
 
 ## [0.59.3] — 2026-12-30
 
