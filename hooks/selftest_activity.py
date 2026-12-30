@@ -21,6 +21,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import activity                    # noqa: E402
 import selftest_integrate as si    # noqa: E402
+from selftest_lanes import refuses_what_it_does_not_know  # noqa: E402
 import ship                        # noqa: E402
 
 ACTIVITY = os.path.join(HERE, "activity.py")
@@ -118,6 +119,21 @@ class Repo(si.Repo):
 def slow_gate(root):
     """A gate that writes its pid, waits while `hold` exists, and is green."""
     return ("echo $$ > %s/gate.pid; while [ -f %s/hold ]; do sleep 0.2; done; true" % (root, root))
+
+
+def case_options_before_the_command_runs():
+    r = Repo()
+    try:
+        os.makedirs(os.path.join(r.dir, ".git", "efficiency", "queue"), exist_ok=True)
+        paused = os.path.join(r.dir, ".git", "efficiency", "queue", "paused.json")
+        refuses_what_it_does_not_know(check, activity, r)
+        r.act("stop", "--everwhere")
+        check("a mistyped `stop --everywhere` pauses nothing", not os.path.exists(paused))
+        r.act("stop")
+        r.act("resume", "--help")
+        check("`resume --help` leaves a paused queue paused", os.path.exists(paused))
+    finally:
+        r.done()
 
 
 def case_stop_during_the_gate():
@@ -669,7 +685,7 @@ def case_an_old_session_does_not_downgrade_the_tools():
         r.done()
 
 
-CASES = [case_one_full_gate_on_the_machine, case_the_turn_only_delays,
+CASES = [case_options_before_the_command_runs, case_one_full_gate_on_the_machine, case_the_turn_only_delays,
          case_waiting_behind_one_that_waits, case_every_full_gate_takes_the_turn,
          case_an_old_session_does_not_downgrade_the_tools, case_exclude_keeps_the_last_rule, case_in_place_waits_for_the_resume, case_everywhere_both_ways,
          case_stop_spares_a_deploy_beside_a_dead_runners_entry, case_second_stop_spares_the_rebase,

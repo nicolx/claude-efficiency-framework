@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """lanes.py — parallel lanes, and the team signature on every commit.
 
-    python3 .efficiency/lanes.py open <name> --model <m> -- "<brief>"
-    python3 .efficiency/lanes.py status
+    python3 .efficiency/lanes.py open <name> --model <m> [--critical] -- "<brief>"
+    python3 .efficiency/lanes.py status [--all]
     python3 .efficiency/lanes.py watch [--once] [--all]
     python3 .efficiency/lanes.py report [--peek|--sent]
     python3 .efficiency/lanes.py resume <name>
-    python3 .efficiency/lanes.py close <name>
+    python3 .efficiency/lanes.py close <name> [--abandon]
+    python3 .efficiency/lanes.py integrate [<name>] [--wait] [--no-run] [--reviewed] [-m "<subject>"]
+    python3 .efficiency/lanes.py level [<path>...]
     python3 .efficiency/lanes.py install-git-hook
+    python3 .efficiency/lanes.py --help
 
 A **team** is a Claude session. A **lane** is a background session the team
 opens in its own worktree — `claude --bg --worktree <name>`, native since 2.1.341
@@ -1903,6 +1906,75 @@ def fail(msg):
     return 1
 
 
+# ── the command line ─────────────────────────────────────────────────────────
+#
+# Shared by integrate.py, activity.py and scripts/lib/remeasure.py. It lives here because
+# this file is the one that must work with nothing beside it (.git/hooks).
+
+HELP = ("--help", "-h")
+
+
+def option_fault(args, options):
+    """Why `args` must not run: "" when they may, "--help" when help is asked for, else what is wrong.
+
+    `options`: "--flag", "--name=value" (the value may be empty, never start with `-`) or
+    "-m=text" (the next word is the text, whatever it is). Nothing after `--` is looked at."""
+    takes = dict(o.partition("=")[::2] for o in options.split())
+    why, i = "", 0
+    while i < len(args) and args[i] != "--":
+        a, i = args[i], i + 1
+        if a in HELP:
+            return HELP[0]
+        if a.startswith("-") and a not in takes:
+            why = why or "unexpected option `%s`" % a
+        elif takes.get(a):
+            if i < len(args) and (takes[a] == "text" or not args[i].startswith("-")):
+                i += 1
+            else:
+                why = why or "`%s` needs a value" % a
+    return why
+
+
+def usage(tool, doc, why):
+    """Every form: on stdout when asked for (0), on stderr after what is wrong (2)."""
+    asked = why == HELP[0]
+    out = sys.stdout if asked else sys.stderr
+    if not asked:
+        print("%s: %s; nothing was run\n" % (tool, why), file=out)
+    print(doc.split("\n\n")[1], file=out)
+    return 0 if asked else 2
+
+
+def dispatch(argv, doc, commands, default=""):
+    """Run `argv`'s subcommand, only once every option before `--` is one it knows: an option
+    that is ignored is a command run by someone who asked for something else."""
+    name = argv[1] if len(argv) > 1 else default
+    run, options = commands.get(name, (None, ""))
+    if name in HELP:
+        why = HELP[0]
+    elif not run:
+        why = "unknown command `%s`" % name if name else "no command"
+    else:
+        why = option_fault(argv[2:], options)
+    if why:
+        return usage(os.path.basename(argv[0]), doc, why)
+    return run(os.getcwd(), argv[2:])
+
+
+# Each subcommand, and the options it reads (`option_fault` says how they are written).
+COMMANDS = {
+    "open": (cmd_open, "--model=value --critical"),
+    "status": (cmd_status, "--all"),
+    "watch": (cmd_watch, "--once --all"),
+    "resume": (cmd_resume, ""),
+    "close": (cmd_close, "--abandon"),
+    "integrate": (cmd_integrate, "--no-run --wait --reviewed -m=text"),
+    "report": (cmd_report, "--sent --peek"),
+    "level": (cmd_level, ""),
+    "install-git-hook": (cmd_install_git_hook, ""),
+}
+
+
 def main(argv):
     if os.path.basename(argv[0]) == "prepare-commit-msg":
         return git_hook(argv[1] if len(argv) > 1 else "", argv[2] if len(argv) > 2 else "")
@@ -1914,13 +1986,7 @@ def main(argv):
         sys.path.insert(0, HERE)
         import selftest_lanes
         return selftest_lanes.run()
-    commands = {"open": cmd_open, "status": cmd_status, "watch": cmd_watch, "resume": cmd_resume,
-                "close": cmd_close, "integrate": cmd_integrate, "report": cmd_report, "level": cmd_level,
-                "install-git-hook": cmd_install_git_hook}
-    if len(argv) < 2 or argv[1] not in commands:
-        print(__doc__.split("\n\n")[1], file=sys.stderr)
-        return 2
-    return commands[argv[1]](os.getcwd(), argv[2:])
+    return dispatch(argv, __doc__, COMMANDS)
 
 
 if __name__ == "__main__":

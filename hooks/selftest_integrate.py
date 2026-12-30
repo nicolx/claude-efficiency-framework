@@ -1018,6 +1018,38 @@ def case_no_push_to_base_beside_the_queue():
         r.done()
 
 
+def case_options_before_the_command_runs():
+    sys.path.insert(0, HERE)
+    import integrate
+    from selftest_lanes import refuses_what_it_does_not_know
+    r = Repo()
+    try:
+        r.lane("opt", {"opt.txt": "x\n"})
+        r.q("submit", "worktree-opt", "--no-run")
+        queue = os.path.join(r.dir, ".git", "efficiency", "queue")
+        with open(os.path.join(queue, "frozen.json"), "w") as fh:
+            json.dump({"entry": "worktree-gone", "step": "push"}, fh)
+        refuses_what_it_does_not_know(check, integrate, r)
+        r.q("thaw", "--rety")
+        check("a mistyped `thaw --retry` thaws nothing", r.frozen())
+        os.remove(os.path.join(queue, "frozen.json"))
+        r.q("run", "--help")
+        r.q("drop", "worktree-opt", "--help")
+        check("with the queue free, `run --help` and `drop <branch> --help` leave the entry queued",
+              r.entry("worktree-opt").get("status") == "queued", r.entry("worktree-opt"))
+        r.q("exclusive", "--label", "--", "touch", "ran.txt")
+        check("`exclusive --label` without its value runs nothing", not os.path.exists(os.path.join(r.dir, "ran.txt")))
+        code, out = r.q("exclusive", "--label", "x", "--", "echo", "got", "--help")
+        check("after `--` the command keeps its own --help", code == 0 and "got --help" in out, out)
+        code, out = r.q("prune", "--after-session", "", "--project", r.dir)
+        check("the framework's own `prune --after-session` with an empty value is accepted", code == 0, out)
+        p = subprocess.run([sys.executable, INTEGRATE, "--hook", "stop"], input="garbage", cwd=r.dir, env=r.env,
+                           capture_output=True, text=True, timeout=60)
+        check("a hook given garbage still exits 0, silent", (p.returncode, p.stdout, p.stderr) == (0, "", ""), p)
+    finally:
+        r.done()
+
+
 def case_exclusive_waits_for_the_lock():
     r = Repo(policy_extra="  exclusive_wait: 1\n")
     try:
@@ -4074,7 +4106,7 @@ def case_in_place_grant_during_delivery():
         t.done()
 
 
-CASES = [case_two_lanes_integrate_in_order, case_lock, case_conflict_starts_a_fix_and_moves_on,
+CASES = [case_options_before_the_command_runs, case_two_lanes_integrate_in_order, case_lock, case_conflict_starts_a_fix_and_moves_on,
          case_red_gate, case_freeze_and_thaw, case_after_step_failure_freezes, case_notifications_on_landing_and_on_freeze, case_wait_reports_a_stop,
          case_dirty_main_checkout_pauses, case_critical_integrates_without_a_person,
          case_resume_after_merge, case_uncommitted_lane_is_refused, case_lane_integrates_itself,

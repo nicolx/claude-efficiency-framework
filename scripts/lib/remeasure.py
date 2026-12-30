@@ -6,6 +6,8 @@
     python3 scripts/lib/remeasure.py --only plugin-reach   # only the due sections naming that probe
     python3 scripts/lib/remeasure.py --check     # every probe declares how it is re-run
     python3 scripts/lib/remeasure.py --selftest
+    python3 scripts/lib/remeasure.py --help
+    also: [--max-usd N] [--probe-usd N] [--timeout SECONDS] [--jobs N] [--retries N] [--root DIR]
 
 `check-measurement-age.py` says which sections of `docs/verified-platform-behaviour.md` were measured
 on another Claude Code than the one installed. Until this file existed the answer was a list of
@@ -38,7 +40,7 @@ What each outcome does to the document:
 
 A section that cannot be re-measured here stays due, which is honest: the gate keeps naming it.
 
-Exit codes: 0 nothing left due, 3 something left due and nothing changed, 4 a behaviour changed.
+Exit codes: 0 nothing left due, 2 an argument it does not know (nothing was run), 3 something left due and nothing changed, 4 a behaviour changed.
 """
 
 import concurrent.futures
@@ -56,6 +58,9 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(ROOT, "hooks"))
+import lanes   # noqa: E402 — option_fault and usage, shared with the hooks' own commands
+
 HEADER = re.compile(r"^#\s*remeasure:\s*(.*)$", re.M)
 LINE = re.compile(r"^(Verified: )(\S+)( · Claude Code )(\S+)( · .+)$", re.M)
 
@@ -442,16 +447,54 @@ def selftest():
     if "calendar only" not in why_manual({"how": "manual"}):
         failures.append("a bare `manual` lost its default reason")
 
+    # An argument it does not know starts nothing: this is the one script here that spends money.
+    tmp = tempfile.mkdtemp()
+    try:
+        os.makedirs(os.path.join(tmp, "docs"))
+        os.makedirs(os.path.join(tmp, "scripts", "probes"))
+        with open(os.path.join(tmp, "scripts", "probes", "p.sh"), "w") as fh:
+            fh.write("#!/bin/bash\n%s\ntouch '%s/RAN'; echo 'VERDICT holds'\n" % (ok_head, tmp))
+        with open(os.path.join(tmp, "docs", "verified-platform-behaviour.md"), "w") as fh:
+            fh.write(SELFTEST_DOC % "p.sh")
+        for args, want in ((["--help"], 0), (["-h"], 0), (["--dryrun"], 2), (["--only"], 2), (["p.sh"], 2),
+                           (["--"], 2), (["--max-usd", "--dry-run"], 2)):
+            p = subprocess.run([sys.executable, os.path.abspath(__file__), "--root", tmp] + args,
+                               capture_output=True, text=True, timeout=60)
+            said = p.stderr if want else p.stdout
+            if p.returncode != want or "remeasure.py --only" not in said or os.path.exists(os.path.join(tmp, "RAN")) \
+                    or (want and args[0] not in said.splitlines()[0]):
+                failures.append("%s: exit %d, ran=%s: %s" % (args, p.returncode, os.path.exists(
+                    os.path.join(tmp, "RAN")), (p.stdout + p.stderr)[:200]))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
     if failures:
         for f in failures:
             print("selftest FAIL " + f, file=sys.stderr)
         return 1
-    print("selftest: 16 case(s), each reaching the outcome it should")
+    print("selftest: 23 case(s), each reaching the outcome it should")
     return 0
+
+
+OPTIONS = ("--dry-run --check --selftest --only=value --root=value --max-usd=value --probe-usd=value "
+           "--timeout=value --jobs=value --retries=value")
+
+
+def fault(argv):
+    """What is wrong with the command line, or "". Checked before anything else, because a run
+    started by mistake spends money: a bare word is refused too, being a forgotten `--only`."""
+    why = lanes.option_fault(argv, OPTIONS)
+    takes = [o.partition("=")[0] for o in OPTIONS.split() if "=" in o]
+    stray = [a for i, a in enumerate(argv)
+             if (a == "--" or not a.startswith("-")) and (i == 0 or argv[i - 1] not in takes)]
+    return why or ("unexpected argument `%s`" % stray[0] if stray else "")
 
 
 def main():
     argv = sys.argv[1:]
+    why = fault(argv)
+    if why:
+        return lanes.usage("remeasure.py", __doc__, why)
     if "--selftest" in argv:
         return selftest()
     if "--check" in argv:

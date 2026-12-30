@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
 """integrate.py — the integration queue: integrate lanes into the base branch, one at a time, under one lock.
 
-    python3 .efficiency/integrate.py submit <branch> [--lane <name>] [--reviewed] [--wait]   # when the work is done
+    python3 .efficiency/integrate.py submit <branch> [--lane <name>] [--reviewed] [--wait] [--no-run]   # when the work is done
     python3 .efficiency/integrate.py run                               # drain the queue (started detached by submit)
-    python3 .efficiency/integrate.py status
+    python3 .efficiency/integrate.py status [--all]
     python3 .efficiency/integrate.py exclusive --label release -- <cmd>   # a release/deploy, never beside an integration
     python3 .efficiency/integrate.py approve <branch>   # put an entry that stopped back in the queue
-    python3 .efficiency/integrate.py thaw [--retry]     # a post-merge failure is dealt with; --retry pushes again
+    python3 .efficiency/integrate.py thaw [--retry [--wait]]   # a post-merge failure is dealt with; --retry pushes again
     python3 .efficiency/integrate.py drop <branch>      # take an entry out
     python3 .efficiency/integrate.py prune              # remove landed worktrees nobody is in (the runner does it too;
                                                         # so do the ExitWorktree and SessionEnd hooks, once the session is out)
                                                         # and settle an entry whose branch and worktree were both removed
+    python3 .efficiency/integrate.py --help
+    Run by the framework itself: prune --after-session <worktree> --project <dir>; gate-proof;
+    deliver-inplace --session <id> [--auto] [-m "<subject>"]
 
 Lanes (hooks/lanes.py) work in parallel; integrating them must not. This is a
 queue with one runner at a time, holding a lock in the repository's common git
@@ -2615,6 +2618,20 @@ def fail(msg):
     return 1
 
 
+COMMANDS = {   # the options are written as lanes.option_fault reads them
+    "submit": (cmd_submit, "--lane=value --no-run --wait --reviewed"),
+    "run": (cmd_run, ""),
+    "status": (cmd_status, "--all"),
+    "approve": (cmd_approve, ""),
+    "thaw": (cmd_thaw, "--retry --wait"),
+    "drop": (cmd_drop, ""),
+    "exclusive": (cmd_exclusive, "--label=value"),
+    "gate-proof": (cmd_gate_proof, ""),
+    "prune": (cmd_prune, "--after-session=value --project=value"),
+    "deliver-inplace": (cmd_deliver_inplace, "--session=value --auto -m=text"),
+}
+
+
 def main(argv):
     if argv[1:2] == ["--selftest"]:
         import selftest_integrate
@@ -2637,13 +2654,7 @@ def main(argv):
         except Exception:   # never fatal for its own defects (CLAUDE.md rule 2)
             pass
         return 0
-    commands = {"submit": cmd_submit, "run": cmd_run, "status": cmd_status, "approve": cmd_approve,
-                "thaw": cmd_thaw, "drop": cmd_drop, "exclusive": cmd_exclusive,
-                "gate-proof": cmd_gate_proof, "prune": cmd_prune, "deliver-inplace": cmd_deliver_inplace}
-    if len(argv) < 2 or argv[1] not in commands:
-        print(__doc__.split("\n\n")[1], file=sys.stderr)
-        return 2
-    return commands[argv[1]](os.getcwd(), argv[2:])
+    return lanes.dispatch(argv, __doc__, COMMANDS)
 
 
 if __name__ == "__main__":

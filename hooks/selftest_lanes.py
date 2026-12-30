@@ -150,6 +150,78 @@ class Repo:
         shutil.rmtree(self.root, ignore_errors=True)
 
 
+def tree(top):
+    """Everything under `top`, by content: what "it did nothing" is checked against."""
+    found = {}
+    for base, _, names in os.walk(top):
+        for n in names:
+            with open(os.path.join(base, n), "rb") as fh:
+                found[os.path.relpath(os.path.join(base, n), top)] = fh.read()
+    return found
+
+
+def refuses_what_it_does_not_know(check, module, repo):
+    """Every subcommand of `module`, asked for help or given an option it has not: nothing happens.
+
+    Shared by the selftests of the three scripts that dispatch through lanes.dispatch."""
+    script, state = module.__file__, os.path.join(repo.dir, ".git", "efficiency")
+    tool = os.path.basename(script)
+
+    def call(*args):
+        p = subprocess.run([sys.executable, script] + list(args), cwd=repo.dir, env=repo.env,
+                           capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+        return p.returncode, p.stdout, p.stderr
+
+    text = module.__doc__.split("\n\n")[1]
+    before, refs = tree(state), repo.git("for-each-ref")
+    bad = []
+    for args in [["--help"], ["-h"]] + [[name, "--help"] for name in module.COMMANDS]:
+        code, out, err = call(*args)
+        if code or err or out.strip("\n") != text.strip("\n"):
+            bad.append((args, code, out[:80], err[:80]))
+    check("%s: --help prints the usage on stdout and exits 0, at every level" % tool, not bad, str(bad))
+    bad = []
+    wrong = [("--nope", [name, "--nope"]) for name in module.COMMANDS] + [("nope", ["nope"])]
+    for name, (_, options) in module.COMMANDS.items():
+        for o in [o.partition("=")[0] for o in options.split() if "=" in o]:
+            wrong.append((o, [name, o]))
+            if o != "-m":   # a message is taken whatever it is
+                wrong += [(o, [name, o, "--", "x"]), (o, [name, o, "--nope"])]
+    for named, args in wrong:
+        code, out, err = call(*args)
+        if code != 2 or out or named not in (err.splitlines() or [""])[0] or text.strip("\n") not in err:
+            bad.append((args, code, out[:80], err[:80]))
+    check("%s: an unknown or incomplete option is named on stderr, exit 2" % tool, not bad, str(bad))
+    after = tree(state)
+    check("%s: neither runs the subcommand" % tool,
+          after == before and str(repo.git("for-each-ref")) == str(refs),
+          str([k for k in set(after) | set(before) if after.get(k) != before.get(k)]))
+    missing = [w for name, (_, options) in module.COMMANDS.items()
+               for w in [name] + [o.partition("=")[0] for o in options.split()] if w not in text]
+    check("%s: the usage names every subcommand and option" % tool, not missing, str(missing))
+
+
+def case_options_before_the_command_runs():
+    sys.path.insert(0, HERE)
+    import lanes
+    r = Repo()
+    r.open_lane()
+    refuses_what_it_does_not_know(check, lanes, r)
+    calls = open(r.log).read()
+    r.lanes("close", "alpha", "--help")
+    check("`close <lane> --help` leaves the lane open", r.record("alpha")["status"] == "open", r.record("alpha"))
+    r.lanes("open", "beta", "--model", "sonnet", "--help")
+    check("`open <lane> --help` opens nothing", r.record("beta") is None and open(r.log).read() == calls)
+    r.lanes("open", "beta", "--model", "sonnet", "--", "--help")
+    check("…and after `--` it is the brief", r.record("beta") and r.record("beta")["brief"] == "--help", r.record("beta"))
+    r.done()
+    for args, why in ((["-m", "--help"], ""), (["-m", "-x fix", "--wait"], ""), (["-m", ""], ""),
+                      (["-m", "a", "--help"], "--help"), (["-m"], "`-m` needs a value")):
+        check("a message is taken as it is: %r" % args,
+              lanes.option_fault(args, lanes.COMMANDS["integrate"][1]) == why, lanes.option_fault(
+                  args, lanes.COMMANDS["integrate"][1]))
+
+
 def case_open():
     r = Repo()
     code, out = r.open_lane()
@@ -1476,7 +1548,7 @@ def case_bash_waits_for_a_running_setup():
     r.done()
 
 
-CASES = [case_open, case_waiting_and_status_line, case_close, case_close_after_the_queue_deleted_the_branch, case_watch_shows_tasks_progress_and_eta,
+CASES = [case_options_before_the_command_runs, case_open, case_waiting_and_status_line, case_close, case_close_after_the_queue_deleted_the_branch, case_watch_shows_tasks_progress_and_eta,
          case_reused_lane_name_is_not_landed, case_hint_marks_nothing_until_sent,
          case_waiting_raises_a_notification, case_final_report_once_when_every_lane_finished,
          case_final_report_reaches_the_session_at_its_prompt, case_last_lane_tells_an_idle_session, case_status_line_carries_the_observer_form, case_watch_blocked_says_for_what, case_watch_last_action_and_landed, case_watch_number_key_attaches, case_abandon, case_git_hook,

@@ -7,6 +7,7 @@
 # remeasure: usd=0.05 args="after" serial expect='carried out: yes'
 # remeasure: usd=0.05 args="identity" serial expect='Bash sees CLAUDE_CODE_SESSION_ID = the session.s id: yes[\s\S]*PARENT.s session id: yes[\s\S]*LANE.s own session id: yes'
 # remeasure: usd=0.05 args="waiting" serial expect='shows a lane waiting on a permission: yes[\s\S]*Notification hook fires: yes'
+# remeasure: usd=0.05 args="idle" serial expect='with a background command running is told from one that asks: yes'
 # remeasure: usd=0.05 args="forkbg" serial expect='keeps the context: yes[\s\S]*new session id: yes'
 # parallel-lanes.sh — the platform facts parallel lanes rest on (§ 26).
 #
@@ -20,6 +21,8 @@
 #   bash scripts/probes/parallel-lanes.sh subagent   # cwd and CLAUDE_PROJECT_DIR in an isolation: worktree subagent
 #   bash scripts/probes/parallel-lanes.sh identity   # CLAUDE_CODE_SESSION_ID in Bash: main, subagent, lane (§ 27)
 #   bash scripts/probes/parallel-lanes.sh waiting    # a lane stuck on a permission: agents --json, Notification (§ 27)
+#   bash scripts/probes/parallel-lanes.sh idle       # a turn ended on a question, and one ended with a command still
+#                                                    # running: what does Notification say of each? (§ 27)
 #   bash scripts/probes/parallel-lanes.sh forkbg     # --bg --resume --fork-session from a lane's worktree (§ 28)
 #
 # Run it from the root of a checkout Claude Code already trusts: background
@@ -62,6 +65,14 @@ p = json.load(sys.stdin)
 row = {"t": round(time.time(), 1), "ev": p.get("hook_event_name"), "sid": p.get("session_id"),
        "cwd": p.get("cwd"), "pdir": os.environ.get("CLAUDE_PROJECT_DIR"),
        "tool": p.get("tool_name"), "agent": p.get("agent_id"), "prompt": (p.get("prompt") or "")[:400]}
+if row["ev"] in ("Notification", "Stop"):
+    row["said"] = {k: v for k, v in p.items() if k not in ("session_id", "cwd", "transcript_path", "hook_event_name")}
+    try:   # what Claude Code's own session file says at that instant
+        own = os.path.expanduser("~/.claude/sessions")
+        row["live"] = [s.get("status") for s in (json.load(open(os.path.join(own, n))) for n in os.listdir(own)
+                       if n.endswith(".json")) if s.get("sessionId") == row["sid"]]
+    except (OSError, ValueError):
+        row["live"] = None
 with open(os.environ["LANES_LOG"], "a") as f:
     f.write(json.dumps(row) + "\n")
 # notify mode: swallow a SUCCESSFUL notification whose output file carries the marker.
@@ -322,6 +333,23 @@ print('VERDICT agents --json shows a lane waiting on a permission:', 'yes' if x.
         || echo "VERDICT rm right after stop on a blocked lane leaves its worktree: no (this time)"
     git -C "$MAIN" worktree remove -f -f "$MAIN/.claude/worktrees/probe-lane-w" 2>/dev/null
     git -C "$MAIN" branch -D worktree-probe-lane-w >/dev/null 2>&1 || true
+    ;;
+idle)
+    settings ""
+    ASK=$(lane probe-lane-q "Use no tool. Ask me which of two colours, red or blue, I prefer, and end your turn there."); LANES+=("$ASK")
+    RUN=$(lane probe-lane-r "Make one Bash call with run_in_background true: sleep 110 . Do not check on it. Reply: launched."); LANES+=("$RUN")
+    wait_for "$ASK" Notification 1 100
+    wait_for "$RUN" Notification 1 20
+    python3 - "$LOG" "$ASK" "$RUN" <<'EOF'
+import json, sys
+rows = [json.loads(l) for l in open(sys.argv[1])]
+seen = {}
+for name, sid in (("asks", sys.argv[2]), ("runs", sys.argv[3])):
+    mine = [r for r in rows if (r["sid"] or "").startswith(sid) and r["ev"] in ("Stop", "Notification")]
+    for r in mine:
+        print(" ", name, r["t"], r["ev"], "live=%s" % r["live"], json.dumps(r["said"])[:900])
+    seen[name] = [r for r in mine if r["ev"] == "Notification"]
+EOF
     ;;
 forkbg)
     # The integration queue starts a lane's fix this way: a forked resume of the

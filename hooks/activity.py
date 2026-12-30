@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """activity.py — what is working out of sight right now, and the one command that stops it.
 
-    python3 .efficiency/activity.py                       # every adopting project on this machine
+    python3 .efficiency/activity.py [show]                # every adopting project on this machine
     python3 .efficiency/activity.py stop [--everywhere]   # this project's queue, or every one
     python3 .efficiency/activity.py resume [--everywhere]
+    python3 .efficiency/activity.py --help
 
 Work that lands by itself is the framework's purpose; work nobody can see is not. The queue, the
 shipping diary and Claude Code's own background commands each had a reader, and none answered
@@ -405,16 +406,18 @@ def cmd_resume(cwd, args):
     return 0
 
 
+COMMANDS = {   # the options are written as lanes.option_fault reads them
+    "show": (cmd_show, ""),
+    "stop": (cmd_stop, "--everywhere"),
+    "resume": (cmd_resume, "--everywhere"),
+}
+
+
 def main(argv):
     if argv[1:2] == ["--selftest"]:
         import selftest_activity
         return selftest_activity.run()
-    commands = {"show": cmd_show, "stop": cmd_stop, "resume": cmd_resume}
-    name = argv[1] if len(argv) > 1 else "show"
-    if name not in commands:
-        print(__doc__.split("\n\n")[1], file=sys.stderr)
-        return 2
-    return commands[name](os.getcwd(), argv[2:])
+    return lanes.dispatch(argv, __doc__, COMMANDS, default="show")
 
 
 if __name__ == "__main__":
