@@ -1833,8 +1833,35 @@ def _():
           untouched and priv.get("continuations_used") == 8 and priv.get("spend_max") == 4_000_000
           and priv.get("task_started_at") == "2000-01-01T00:00:00Z" and priv.get("same_task_blocks") == 3
           and priv.get("fingerprint") != old
+          and priv.get("progress_open_sig") == priv.get("task_key") != old
           and priv.get("owner") == {"session": "mine", "fingerprint": priv.get("fingerprint")},
           "bystander left it alone=%s, state=%s" % (untouched, priv))
+    return p
+
+
+@case("escalation: mid-turn, before any Stop has migrated the state, the owner is still the owner")
+def _():
+    # The PreToolUse half can be the first to run after an upgrade. Unmigrated, the owner's stamp
+    # matches nothing, the run looks like nobody's, and another session's tool calls are refused
+    # against a ceiling that is not theirs. In memory only: the Stop hook owns the file.
+    import hashlib
+    p = tier_run("- [ ] T1 [standard] x  model=sonnet")
+    old = hashlib.sha256("T1 x  model=sonnet".encode()).hexdigest()
+    state = {"fingerprint": old, "task_key": old, "open_tasks_sig": old,
+             "owner": {"session": "mine", "fingerprint": old},
+             "continuations_used": 1, "continuations_max": 40, "gate_retries": 0,
+             "gate_retries_max": 2, "spend_max": 1000, "task_started_at": "2000-01-01T00:00:00Z",
+             "same_task_blocks": 0, "blocked": False, "blocked_reason": ""}
+    path = os.path.join(p.dir, ".efficiency", "autopilot.json")
+    with open(path, "w") as fh:
+        json.dump(state, fh)
+    spend(p, 1_000_000)
+    _c, theirs = p.invoke_pretool(session="theirs")
+    _c, mine = p.invoke_pretool(session="mine")
+    check("escalation: mid-turn, before any Stop has migrated the state, the owner is still the owner",
+          theirs == {} and "ceiling" in json.dumps(mine) and "deny" in json.dumps(mine)
+          and p.private() == state,
+          "theirs=%s mine=%s untouched=%s" % (theirs, mine, p.private() == state))
     return p
 
 
