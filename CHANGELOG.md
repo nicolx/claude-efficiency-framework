@@ -15,6 +15,20 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+## [0.59.2] — 2026-12-30
+
+### Fixed
+
+- **A long turn that goes nowhere is stopped at `idle_usd`, not at the ceiling.** The idle check
+  ($10 with no task closed and no file changed) was read only when a turn ended, so inside one
+  long turn the first limit was the task's ceiling, $40 or more. Now the calls are refused once
+  the figure is reached, except edits, the turn ends, and the supervisor judges the work there.
+  With `supervisor: off` nothing changes.
+- **Progress is dated at when the work moved, not at when the hook looked.** A turn that changed a
+  file in its first minute and then spent $30 going nowhere was never judged. A run may therefore
+  meet the supervisor earlier than before. What a subagent changes in a worktree of its own counts.
+- A `converging` verdict restarts the idle clock whatever asked for it, the ceiling included.
+
 ## [0.59.1] — 2026-12-30
 
 ### Fixed
