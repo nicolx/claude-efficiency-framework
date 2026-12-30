@@ -184,12 +184,12 @@ _ENTRY = re.compile(r"^### ", re.M)
 def by_heading(blocks):
     """The blocks with what stands under the same `###` heading put together, in order of first use:
     two notes that both say `### Fixed` are fine alone and a duplicate heading in one section."""
-    found, fence = {}, ""          # {heading line: its bodies}
-    for block in blocks:
-        head = ""
+    found, head = {}, ""           # {heading line: its bodies}
+    for block in blocks:           # text before a block's first heading stays where it was
+        fence = ""
         found.setdefault(head, []).append([])
         for line in block.split("\n"):
-            mark = re.match(r"\s*(?:[-*+] +|\d+[.)] +)?(`{3,}|~{3,})", line)
+            mark = re.match(r"\s*(?:[-*+] +|\d+[.)] +)?(`{3,}(?=[^`]*$)|~{3,})", line)
             if fence:
                 fence = "" if mark and mark.group(1).startswith(fence) and line.strip() == mark.group(1) else fence
             elif mark:
@@ -522,6 +522,10 @@ def selftest():
         expect("one heading each", "\n\n".join(by_heading(
             ["### Fixed\n\n- a", "### Changed\n\n- b\n\n```\n### Fixed\n```\n\n### Fixed\n\n- c", "### Fixed — d\n\ne"])),
             "### Fixed\n\n- a\n\n- c\n\n### Changed\n\n- b\n\n```\n### Fixed\n```\n\n### Fixed — d\n\ne")
+        expect("code that starts a line is no fence", by_heading(["### A\n\n```x``` is", "### B\n\n- b", "### A\n\n- c"]),
+               ["### A", "```x``` is", "- c", "### B", "- b"])
+        expect("text before a heading stays", by_heading(["### A\n\n- a", "Intro.\n\n### B\n\n- b"]),
+               ["### A", "- a", "Intro.", "### B", "- b"])
         for base, bumps, want in [("0.40.1", ["patch"], "0.40.2"), ("0.40.1", ["patch", "minor"], "0.41.0"),
                                   ("0.40.1", ["major"], "0.41.0"), ("1.2.3", ["major"], "2.0.0"),
                                   ("1.2.3", ["minor", "patch"], "1.3.0"),
