@@ -57,7 +57,8 @@ colleague who has not heard this conversation:
 The lane starts in the permission mode the policy names under `lanes.lane_permission_mode`
 (default `auto`, whose classifier approves safe actions; in `acceptEdits` a lane stopped on the first
 improvised command with a `$` in it, § 27). A lane that still stops on a
-permission shows on the status line as **waiting for you**, and `claude attach <id>` answers it.
+permission shows on the status line as **waiting for you**, and `claude attach <id>` answers it. So
+does one that asks a question, or that has sat idle beside a command of its own for half an hour.
 
 ## Sessions the developer opens by hand
 

@@ -218,17 +218,33 @@ def session_plans(main, session):
 
 
 def session_file(session):
-    """What Claude Code's own session file says of `session` now, or {}."""
+    """What Claude Code's own session file says of `session` now, or {}.
+
+    A session that crashed and was resumed can have two, and the dead one still says what it was
+    doing: the file of a live process wins, whatever order they are listed in."""
     d = os.environ.get("EFFICIENCY_SESSIONS_DIR") or os.path.expanduser("~/.claude/sessions")
     try:
         names = os.listdir(d)
     except OSError:
         return {}
+    stale = {}
     for n in names:
         s = read(os.path.join(d, n)) if n.endswith(".json") else None
         if s and s.get("sessionId") == session:
-            return s
-    return {}
+            if process_alive(s.get("pid")):
+                return s
+            stale = s
+    return stale
+
+
+def process_alive(pid):
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except PermissionError:   # someone else's, and running
+        return True
+    except (OSError, TypeError, ValueError):
+        return False
 
 
 def session_process(session):
@@ -803,9 +819,16 @@ def by_session(cwd, sid):
     return None
 
 
+COMMAND_PATIENCE = 30 * 60
+
+
 def waiting(record):
     """What the lane waits on, or ''. A Notification marks it; any later
-    activity in the lane's transcript clears it, with no hook needed for that."""
+    activity in the lane's transcript clears it, with no hook needed for that.
+
+    A lane idle beside its own command (`command`) waits for nobody, until COMMAND_PATIENCE has
+    passed in silence: the command may be a server that never ends, and no other notification
+    comes to say that the lane had asked something."""
     at = record.get("waiting_at")
     if not at or record.get("status") != "open":
         return ""
@@ -815,6 +838,9 @@ def waiting(record):
             return ""
     except OSError:
         pass
+    if record.get("waiting") == "command":
+        quiet = time.time() - at
+        return "" if quiet < COMMAND_PATIENCE else "idle beside its own command for %d min" % (quiet // 60)
     return record.get("waiting") or "input"
 
 
@@ -1414,23 +1440,19 @@ def transcript_candidates(r):
     return [p for p in found if p and os.path.isfile(p)]
 
 
-def last_action(r):
-    """The lane's last tool call (tool and file or command), read from the end of its transcript.
+def last_blocks(path):
+    """The content blocks the model wrote at the end of a transcript, oldest first.
 
     Measured (§ 39): the transcript is appended a row at a time, so the last
-    64 KB holds it; the file is never read whole."""
-    paths = transcript_candidates(r)
-    if not paths:
-        return ""
-    path = max(paths, key=os.path.getmtime)
+    64 KB holds them; the file is never read whole."""
     try:
         size = os.path.getsize(path)
         with open(path, "rb") as fh:
             fh.seek(max(0, size - 65536))
             tail = fh.read().decode("utf-8", "replace").splitlines()
-    except OSError:
-        return ""
-    last = ""
+    except (OSError, TypeError):
+        return []
+    blocks = []
     for line in tail:
         try:
             row = json.loads(line)
@@ -1438,10 +1460,29 @@ def last_action(r):
             continue
         msg = row.get("message")
         if row.get("type") == "assistant" and isinstance(msg, dict) and isinstance(msg.get("content"), list):
-            for b in msg["content"]:
-                if isinstance(b, dict) and b.get("type") == "tool_use":
-                    last = tool_label(b)
-    return last
+            blocks += [b for b in msg["content"] if isinstance(b, dict)]
+    return blocks
+
+
+def last_action(r):
+    """The lane's last tool call (tool and file or command)."""
+    paths = transcript_candidates(r)
+    calls = [b for b in last_blocks(max(paths, key=os.path.getmtime)) if b.get("type") == "tool_use"] if paths else []
+    return tool_label(calls[-1]) if calls else ""
+
+
+# A question mark that ends a sentence: not the one of a URL's query, nor the shell's `$?`.
+QUESTION = re.compile(r"(?<!\$)[?？](?=[\s\"'”’»)*_]|$)")
+
+
+def ends_on_a_question(path):
+    """Does the last paragraph of the lane's closing message ask something? Text a tool call
+    follows closed nothing. A question put any other way is COMMAND_PATIENCE's to catch."""
+    blocks = [b for b in last_blocks(path) if b.get("type") in ("text", "tool_use")]
+    if not blocks or blocks[-1]["type"] != "text":
+        return False
+    paragraphs = re.split(r"\n\s*\n", (blocks[-1].get("text") or "").strip())
+    return bool(QUESTION.search(paragraphs[-1]))
 
 
 GLYPH = {"done": "✅ DONE", "doing": "🔄 IN PROGRESS", "waiting": "⏳ WAITING", "blocked": "⛔ BLOCKED"}
@@ -1684,18 +1725,10 @@ def session_alive(session):
     guess."""
     d = os.environ.get("EFFICIENCY_SESSIONS_DIR") or os.path.expanduser("~/.claude/sessions")
     try:
-        names = os.listdir(d)
+        os.listdir(d)
     except OSError:
         return True
-    for n in names:
-        s = read(os.path.join(d, n)) if n.endswith(".json") else None
-        if s and s.get("sessionId") == session:
-            try:
-                os.kill(int(s.get("pid")), 0)
-                return True
-            except (OSError, TypeError, ValueError):
-                return False
-    return False
+    return process_alive(session_file(session).get("pid"))
 
 
 def dirty_paths(wt):
@@ -1888,9 +1921,10 @@ def git_hook(msgfile, source=""):
 def notification_hook():
     """A lane waits on a permission or for input: mark it in the registry.
 
-    Not a lane whose turn ended with a command of its own still running: the platform sends it the
-    same idle notification, word for word, and only its session file tells the two apart (`shell`,
-    § 27). The command's end opens its next turn; if that one ends on a question, this fires again."""
+    A lane whose turn ended with a command of its own still running gets the same idle notification,
+    word for word, and only its session file tells the two apart (`shell`, § 27). It waits for the
+    developer when its closing message asks something. Otherwise it is marked `command`, with no
+    banner: the command's end opens its next turn, and `waiting` speaks up if that never comes."""
     try:
         p = json.load(sys.stdin)
     except ValueError:
@@ -1901,15 +1935,18 @@ def notification_hook():
         return 0
     msg = (p.get("message") or "").lower()
     permission = "permission" in msg
-    if not permission and session_file(p.get("session_id")).get("status") == "shell":
-        return 0
-    r.update(waiting="permission" if permission else "input",
-             waiting_at=time.time(), transcript=p.get("transcript_path") or r.get("transcript"))
+    transcript = p.get("transcript_path") or r.get("transcript")
+    own = (not permission and session_file(p.get("session_id")).get("status") == "shell"
+           and not ends_on_a_question(transcript))
+    r.update(waiting="permission" if permission else "command" if own else "input",
+             waiting_at=time.time(), transcript=transcript)
     path = r.pop("_path")
     try:
         write(path, r)
     except OSError:
         pass
+    if own:
+        return 0
     notify(cwd, "efficiency · lane %s needs you" % r["name"],
            "waiting for you: %s" % r.get("waiting"))
     return 0

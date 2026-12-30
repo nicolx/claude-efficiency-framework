@@ -444,7 +444,7 @@ def case_a_lane_running_its_own_command_waits_for_nobody():
         r.notify("LANE-alpha", message, "/nonexistent")
         return r.record("alpha").get("waiting")
 
-    check("a lane idle while its own command runs is not waiting for the developer", told("shell") is None,
+    check("a lane idle while its own command runs is not waiting for the developer", told("shell") == "command",
           r.record("alpha"))
     check("…nor does the status line say so", "waiting for you" not in r.statusline(), r.statusline())
     check("a permission is, whatever else runs", told("shell", "Claude needs your permission") == "permission",
@@ -453,6 +453,76 @@ def case_a_lane_running_its_own_command_waits_for_nobody():
     os.remove(os.path.join(own, "1.json"))
     r.notify("LANE-alpha", idle, "/nonexistent")
     check("a session file that is not there hides nothing", r.record("alpha").get("waiting") == "input")
+    r.done()
+
+
+def case_a_question_beside_a_running_command_is_heard():
+    """The command may never end (a server), and then no second notification ever comes."""
+    r = Repo()
+    r.open_lane()
+    r.env["EFFICIENCY_SESSIONS_DIR"] = own = os.path.join(r.root, "sessions")
+    os.makedirs(own)
+    log, fake = os.path.join(r.root, "notified.log"), os.path.join(r.root, "notifier.sh")
+    with open(fake, "w") as fh:
+        fh.write('#!/bin/sh\necho "$1 | $2" >> "%s"\n' % log)
+    os.chmod(fake, 0o755)
+    r.env.pop("EFFICIENCY_NO_NOTIFY", None)
+    r.env["EFFICIENCY_NOTIFIER"] = fake
+    transcript = os.path.join(r.root, "lane.jsonl")
+
+    def session(name, pid, status):
+        with open(os.path.join(own, name), "w") as fh:
+            json.dump({"pid": pid, "sessionId": "LANE-alpha", "status": status}, fh)
+
+    def told(*blocks):
+        with open(transcript, "w") as fh:
+            for b in blocks:
+                fh.write(json.dumps({"type": "assistant", "message": {"content": [b]}}) + "\n")
+        r.notify("LANE-alpha", "Claude is waiting for your input", transcript)
+        return r.record("alpha").get("waiting")
+
+    def text(words):
+        return {"type": "text", "text": words}
+
+    session("1.json", os.getpid(), "shell")
+    silent = [told(text("Launched.")),
+              told(text("Should it be red?\n\nI took red, and the build is running.")),
+              told(text("Serving http://localhost:3000/?page=2 now; it exits with $?")),
+              told(text("Which files?"), {"type": "tool_use", "name": "Bash", "input": {"command": "ls"}})]
+    check("a lane that asked nothing waits for its own command", silent == ["command"] * 4, silent)
+    time.sleep(0.5)
+    check("…with no banner", not os.path.exists(log))
+    path = os.path.join(r.dir, ".git", "efficiency", "lanes", "alpha.json")
+    fresh = r.statusline()
+    rec = r.record("alpha")
+    rec["waiting_at"] = time.time() - 31 * 60
+    with open(path, "w") as fh:
+        json.dump(rec, fh)
+    os.utime(transcript, (rec["waiting_at"] - 60,) * 2)
+    late = r.statusline()
+    check("…and shows on the status line only after half an hour of silence",
+          "waiting for you" not in fresh and "waiting for you: alpha (idle beside its own command for 31 min)" in late,
+          "fresh=%r late=%r" % (fresh, late))
+    os.utime(transcript)
+    check("…until the lane moves again", "waiting for you" not in r.statusline())
+    asked = [told(text("The server is up.\n\nWhich colour do you want, **red or blue?**")),
+             told(text("Rosso o blu? Aspetto la tua risposta."))]
+    check("a lane that asks beside a command that is still running waits for the developer",
+          asked == ["input"] * 2, asked)
+    for _ in range(50):
+        if os.path.exists(log):
+            break
+        time.sleep(0.1)
+    check("…and a banner says so", os.path.exists(log) and "lane alpha needs you" in open(log).read())
+
+    gone = subprocess.Popen([sys.executable, "-c", ""])
+    gone.wait()
+    seen = []
+    for dead, live in (("1.json", "2.json"), ("2.json", "1.json")):   # whichever is listed first
+        session(dead, gone.pid, "shell")
+        session(live, os.getpid(), "idle")
+        seen.append(told(text("Tell me which one you prefer.")))
+    check("the session file of a crashed process does not speak for the resumed one", seen == ["input"] * 2, seen)
     r.done()
 
 
@@ -1574,7 +1644,7 @@ def case_bash_waits_for_a_running_setup():
     r.done()
 
 
-CASES = [case_a_lane_running_its_own_command_waits_for_nobody, case_options_before_the_command_runs, case_open, case_waiting_and_status_line, case_close, case_close_after_the_queue_deleted_the_branch, case_watch_shows_tasks_progress_and_eta,
+CASES = [case_a_question_beside_a_running_command_is_heard, case_a_lane_running_its_own_command_waits_for_nobody, case_options_before_the_command_runs, case_open, case_waiting_and_status_line, case_close, case_close_after_the_queue_deleted_the_branch, case_watch_shows_tasks_progress_and_eta,
          case_reused_lane_name_is_not_landed, case_hint_marks_nothing_until_sent,
          case_waiting_raises_a_notification, case_final_report_once_when_every_lane_finished,
          case_final_report_reaches_the_session_at_its_prompt, case_last_lane_tells_an_idle_session, case_status_line_carries_the_observer_form, case_watch_blocked_says_for_what, case_watch_last_action_and_landed, case_watch_number_key_attaches, case_abandon, case_git_hook,
