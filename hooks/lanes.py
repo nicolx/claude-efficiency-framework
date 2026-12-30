@@ -217,19 +217,25 @@ def session_plans(main, session):
     return [(p, r) for p, r in others if process and r.get("process") == process]
 
 
-def session_process(session):
-    """`<pid> <start>` of the process running `session`, or "". `/clear`, which approving a
-    plan may do, gives the same process a new session id (§ 50)."""
+def session_file(session):
+    """What Claude Code's own session file says of `session` now, or {}."""
     d = os.environ.get("EFFICIENCY_SESSIONS_DIR") or os.path.expanduser("~/.claude/sessions")
     try:
         names = os.listdir(d)
     except OSError:
-        return ""
+        return {}
     for n in names:
         s = read(os.path.join(d, n)) if n.endswith(".json") else None
         if s and s.get("sessionId") == session:
-            return "%s %s" % (s.get("pid"), s.get("procStart") or "")
-    return ""
+            return s
+    return {}
+
+
+def session_process(session):
+    """`<pid> <start>` of the process running `session`, or "". `/clear`, which approving a
+    plan may do, gives the same process a new session id (§ 50)."""
+    s = session_file(session)
+    return "%s %s" % (s.get("pid"), s.get("procStart") or "") if s else ""
 
 
 def plan_granted(main, session, rel):
@@ -1879,7 +1885,11 @@ def git_hook(msgfile, source=""):
 
 
 def notification_hook():
-    """A lane waits on a permission or for input: mark it in the registry."""
+    """A lane waits on a permission or for input: mark it in the registry.
+
+    Not a lane whose turn ended with a command of its own still running: the platform sends it the
+    same idle notification, word for word, and only its session file tells the two apart (`shell`,
+    § 27). The command's end opens its next turn; if that one ends on a question, this fires again."""
     try:
         p = json.load(sys.stdin)
     except ValueError:
@@ -1889,7 +1899,10 @@ def notification_hook():
     if not r or r.get("status") != "open":
         return 0
     msg = (p.get("message") or "").lower()
-    r.update(waiting="permission" if "permission" in msg else "input",
+    permission = "permission" in msg
+    if not permission and session_file(p.get("session_id")).get("status") == "shell":
+        return 0
+    r.update(waiting="permission" if permission else "input",
              waiting_at=time.time(), transcript=p.get("transcript_path") or r.get("transcript"))
     path = r.pop("_path")
     try:

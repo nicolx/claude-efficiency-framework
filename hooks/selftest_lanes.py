@@ -431,6 +431,31 @@ def case_hint_marks_nothing_until_sent():
     r.done()
 
 
+def case_a_lane_running_its_own_command_waits_for_nobody():
+    r = Repo()
+    r.open_lane()
+    r.env["EFFICIENCY_SESSIONS_DIR"] = own = os.path.join(r.root, "sessions")
+    os.makedirs(own)
+    idle = "Claude is waiting for your input"   # word for word the same in both cases (§ 27)
+
+    def told(status, message=idle):
+        with open(os.path.join(own, "1.json"), "w") as fh:
+            json.dump({"pid": 1, "sessionId": "LANE-alpha", "status": status}, fh)
+        r.notify("LANE-alpha", message, "/nonexistent")
+        return r.record("alpha").get("waiting")
+
+    check("a lane idle while its own command runs is not waiting for the developer", told("shell") is None,
+          r.record("alpha"))
+    check("…nor does the status line say so", "waiting for you" not in r.statusline(), r.statusline())
+    check("a permission is, whatever else runs", told("shell", "Claude needs your permission") == "permission",
+          r.record("alpha"))
+    check("and so is a lane idle with nothing running", told("idle") == "input", r.record("alpha"))
+    os.remove(os.path.join(own, "1.json"))
+    r.notify("LANE-alpha", idle, "/nonexistent")
+    check("a session file that is not there hides nothing", r.record("alpha").get("waiting") == "input")
+    r.done()
+
+
 def case_waiting_raises_a_notification():
     r = Repo()
     r.open_lane()
@@ -1548,7 +1573,7 @@ def case_bash_waits_for_a_running_setup():
     r.done()
 
 
-CASES = [case_options_before_the_command_runs, case_open, case_waiting_and_status_line, case_close, case_close_after_the_queue_deleted_the_branch, case_watch_shows_tasks_progress_and_eta,
+CASES = [case_a_lane_running_its_own_command_waits_for_nobody, case_options_before_the_command_runs, case_open, case_waiting_and_status_line, case_close, case_close_after_the_queue_deleted_the_branch, case_watch_shows_tasks_progress_and_eta,
          case_reused_lane_name_is_not_landed, case_hint_marks_nothing_until_sent,
          case_waiting_raises_a_notification, case_final_report_once_when_every_lane_finished,
          case_final_report_reaches_the_session_at_its_prompt, case_last_lane_tells_an_idle_session, case_status_line_carries_the_observer_form, case_watch_blocked_says_for_what, case_watch_last_action_and_landed, case_watch_number_key_attaches, case_abandon, case_git_hook,

@@ -1645,6 +1645,14 @@ model, and a subagent's commit carries its parent's: the team is the session, as
 - The lane's own `Notification` hook fires, so the lane can write "I am waiting" somewhere a status
   line can read without shelling out.
 
+**`idle` — a lane waiting for its own command looks like one waiting for you.** Measured
+**2026-12-30** on **2.1.358**, one lane of each kind. About 60 s after a turn ends, `Notification`
+fires with `notification_type: idle_prompt` and the message `Claude is waiting for your input`,
+identical for a lane that asked a question and for one whose `run_in_background` command is still
+going. What differs is the `status` in the session's own file under `~/.claude/sessions` when the hook
+runs: `idle` for the first, `shell` for the second. A lane that asks a question *and* leaves a command
+running reads `shell` too, until that command ends.
+
 **A lane in `acceptEdits` stops; in `auto` it does not.** End to end on this repository, two Haiku
 lanes in `acceptEdits` given the same small brief both stopped on a permission at their first
 improvised command, `git check-ignore -v .efficiency/run.md; echo "exit=$?"`, whose `$?` no fence

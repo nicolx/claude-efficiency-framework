@@ -349,6 +349,11 @@ for name, sid in (("asks", sys.argv[2]), ("runs", sys.argv[3])):
     for r in mine:
         print(" ", name, r["t"], r["ev"], "live=%s" % r["live"], json.dumps(r["said"])[:900])
     seen[name] = [r for r in mine if r["ev"] == "Notification"]
+said = {n: [(r["said"].get("notification_type"), r["said"].get("message")) for r in v][:1] for n, v in seen.items()}
+print("VERDICT the two notifications say the same thing:", "yes" if said["asks"] and said["asks"] == said["runs"] else "NO")
+live = {n: [r["live"] for r in v][:1] for n, v in seen.items()}
+print("VERDICT a lane idle with a background command running is told from one that asks:",
+      "yes" if live == {"asks": [["idle"]], "runs": [["shell"]]} else "NO: %s" % live)
 EOF
     ;;
 forkbg)
