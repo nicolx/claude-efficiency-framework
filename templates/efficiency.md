@@ -95,7 +95,7 @@ budget:
   # supervisor below is asked whether the work is going anywhere: a percentage of
   # the task's own ceiling, by the model the plan gives it. The ceiling carries
   # the task's tier and the run's size, so a hard task in a long run has far more
-  # room than a rename. No model named: the widest. 1 to 90. A long turn is held
+  # room than a rename. No model named: Opus's share. 1 to 90. A long turn is held
   # to it too: at the figure it is ended, and judged there. For a figure in
   # dollars on top of it, add `idle_usd:`.
   idle_share: { haiku: 50, sonnet: 50, opus: 75 }
