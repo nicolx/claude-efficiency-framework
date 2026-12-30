@@ -493,11 +493,13 @@ the benefits are real or decorative:
 
 ### Calibrate the ceiling after a run or two
 
-The per-task ceiling ships at **$5.00** for a standard task and is switched on from the first day;
-`tier_multiplier` scales it for the other tiers, from half for mechanical work to twice for hard and
-sensitive work and four times for critical. Once `run-report` has shown you what a task really
-costs, put that period's worth in `basket_usd` and the base becomes 20% of a measurement instead of
-20% of a guess.
+The per-task ceiling is a safety net, wide on purpose. It ships at **$40.00** for a standard task and
+is switched on from the first day; `tier_multiplier` scales it for the other tiers, from half for
+mechanical work to twice for hard and sensitive work and four times for critical. `run_multiplier`
+then scales the ceilings and the continuations together: twice for a long run (6 tasks, or a critical
+one), four times for a very long one (16 tasks, or mostly hard and critical). Once `run-report` has
+shown you what a task really costs, put a period's worth in `basket_usd` and the base becomes 20% of
+a measurement instead of 20% of a guess.
 
 **`plan-run` is where your attention goes.** You approve a list once: each task with its criticality
 tier, its model, and acceptance criteria a reviewer can check. Everything after that is a
@@ -557,8 +559,8 @@ done is handed back to you exactly like one going nowhere. So with `budget.super
 the shipped policy does (`sonnet`), each of them holds a **checkpoint** instead: the hook asks a
 second model whether the work is converging. If it is, the guard grants one more tranche of the same
 size and the run goes on; if not, the run stops with the supervisor's reason. A fourth checkpoint
-fires on **spend without progress** — half a window spent since a task last closed or the working
-tree last changed — so a run going nowhere is stopped halfway to its ceiling rather than at it.
+fires on **spend without progress** — `idle_usd`, $10 as shipped, since a task last closed or the
+working tree last changed — so a run going nowhere is judged long before its ceiling.
 
 There is no cap on tranches, deliberately: a run that keeps producing keeps going. What bounds it:
 

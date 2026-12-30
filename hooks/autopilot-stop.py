@@ -143,15 +143,24 @@ DEFAULT_TIER_MULTIPLIER = {"mechanical": 0.5, "standard": 1.0,
 # than a decision, and a decision that large belongs in `task_usd` itself.
 MAX_TIER_MULTIPLIER = 10.0
 
+# How large a run is, and what that does to its ceilings: the shipped values of
+# `budget.run_multiplier`, `budget.run_size` (from how many tasks) and
+# `budget.idle_usd`. The per-task figure and the continuations are both
+# multiplied, once, when the run is captured (`run_size`, `scaled`).
+DEFAULT_RUN_MULTIPLIER = {"normal": 1.0, "long": 2.0, "very_long": 4.0}
+DEFAULT_RUN_SIZE = {"long": 6, "very_long": 16}
+DEFAULT_IDLE_USD = 10.0
+
 # The supervisor (hooks/lib/supervisor.py). A policy without `budget.supervisor`
 # gets this model; `off` restores the hard stops. A project with no policy at
 # all has not adopted the framework's defaults and keeps the hard stops too.
 DEFAULT_SUPERVISOR = "sonnet"
 SUPERVISOR_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._\[\]-]*$")
 
-# The idle checkpoint: this share of the window's ceiling spent since the last
+# The idle checkpoint: `budget.idle_usd` per task at work spent since the last
 # sign of progress — a task closing, or the working tree reaching a state it was
-# never in before — and the supervisor is asked early, before the ceiling.
+# never in before — and the supervisor is asked, long before the ceiling. Never
+# later than this share of the window, which decides only where ceilings are small.
 IDLE_PCT = 50
 
 # Checkpoints in a row with no progress between them, after which the run stops
@@ -405,6 +414,8 @@ class Private:
             "wave_history",
             # the per-task ceiling's tier scaling, captured with the plan
             "order", "tiers", "multipliers",
+            # how large the run was found to be, and the idle checkpoint's figure
+            "run_size", "run_factor", "idle_max",
             # the supervisor — see "checkpoints" below
             "supervisor", "base_head", "seen_states", "progress_open_sig",
             "progress_at", "progress_since_checkpoint", "barren_checkpoints",
@@ -747,22 +758,38 @@ def policy_tier_multipliers(project):
     A tier the map does not name, or names with something that is not a
     positive number, gets 1 on its own. Every value is capped.
     """
-    flat = dict((t, 1.0) for t in DEFAULT_TIER_MULTIPLIER)
-    front = policy_front(project)
+    found = _budget_value(policy_front(project), "tier_multiplier")
+    if found is None:
+        return dict(DEFAULT_TIER_MULTIPLIER)
+    return _multipliers(found, DEFAULT_TIER_MULTIPLIER)
+
+
+def _multipliers(found, names):
+    """One multiplier per name from a map `_budget_value` read; 1 where it says nothing usable."""
+    found = found if isinstance(found, dict) else {}
+    return dict((n, sane_multiplier(found[n]) if n in found else 1.0) for n in names)
+
+
+def _budget_value(front, key):
+    """`budget.<key>`: a dict for a map, a string for a scalar, None when the policy predates it.
+
+    "" when there is no policy at all, or it writes the key in a shape that cannot be read: not
+    None, because an unreadable value must never be answered with a default that enlarges anything.
+    """
     if front is None:
-        return flat
+        return ""
     try:
         start = next(i for i, l in enumerate(front) if re.match(r"budget:\s*(#.*)?$", l))
     except StopIteration:
-        return dict(DEFAULT_TIER_MULTIPLIER)
+        return None
     for i in range(start + 1, len(front)):
         line = front[i]
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         if not line[:1].isspace():
             break              # the block ended without naming the key
-        key, _, value = line.strip().partition(":")
-        if key.strip() != "tier_multiplier":
+        name, _, value = line.strip().partition(":")
+        if name.strip() != key:
             continue
         value = value.split("#", 1)[0].strip()
         if not value:
@@ -770,17 +797,83 @@ def policy_tier_multipliers(project):
         elif value.startswith("{") and value.endswith("}"):
             entries = [e.strip() for e in value[1:-1].split(",") if e.strip()]
         else:
-            return flat
+            return unquote(value)
         found = {}
         for entry in entries:
             if ":" not in entry:
-                return flat
-            tier, _, number = entry.partition(":")
-            found[unquote(tier.strip()).lower()] = unquote(number.strip())
-        if not found:
-            return flat
-        return dict((t, sane_multiplier(found[t]) if t in found else 1.0) for t in flat)
-    return dict(DEFAULT_TIER_MULTIPLIER)
+                return ""
+            name, _, number = entry.partition(":")
+            found[unquote(name.strip()).lower()] = unquote(number.strip())
+        return found or ""
+    return None
+
+
+def policy_run_multipliers(project):
+    """`budget.run_multiplier`: how much a run of each size scales its ceilings and continuations.
+    Read as `tier_multiplier` is: absent is the shipped default, unreadable is 1 for every size."""
+    found = _budget_value(policy_front(project), "run_multiplier")
+    if found is None:
+        return dict(DEFAULT_RUN_MULTIPLIER)
+    return _multipliers(found, DEFAULT_RUN_MULTIPLIER)
+
+
+def policy_run_sizes(project):
+    """`budget.run_size`: from how many tasks a run is long, and very long. A count that is not a
+    whole number above 0, or a map that cannot be read, never makes a run larger: None."""
+    found = _budget_value(policy_front(project), "run_size")
+    if found is None:
+        return dict(DEFAULT_RUN_SIZE)
+    if not isinstance(found, dict):
+        return dict((n, None) for n in DEFAULT_RUN_SIZE)
+    sizes = {}
+    for name, default in DEFAULT_RUN_SIZE.items():
+        value = found.get(name, str(default))
+        sizes[name] = int(value) if value.isdigit() and int(value) > 0 else None
+    return sizes
+
+
+def policy_idle_max(project):
+    """`budget.idle_usd` in micro-dollars. Anything that is not a positive number is the default:
+    the check has no off switch, and half the window bounds it from above whatever this says."""
+    try:
+        usd_max = float(_budget_value(policy_front(project), "idle_usd"))
+    except (TypeError, ValueError):
+        usd_max = DEFAULT_IDLE_USD
+    if not math.isfinite(usd_max) or usd_max <= 0:
+        usd_max = DEFAULT_IDLE_USD
+    return max(1, int(round(usd_max * 1000000)))
+
+
+def run_size(run, plan, project):
+    """(size, factor, why): how large the run is, from the whole list the developer approved.
+
+    A `size:` in the run file is their own choice and wins. Otherwise every task counts, ticked or
+    not: the fingerprint ignores the marks too, and a run whose first turn closed a task would
+    otherwise be one size to the PreToolUse hook and another at the first Stop. "Mostly" hard or
+    critical is more than half and at least two, or a single critical task would be a very long run.
+    """
+    factors = policy_run_multipliers(project)
+    named = re.sub(r"[\s-]+", "_", run.get("size").strip().lower())
+    if named in factors:
+        return named, factors[named], "declared"
+    limits = policy_run_sizes(project)
+    total = len(run.tasks())
+    tiers = [str(t).lower() for t in plan["tiers"].values()]
+    critical = tiers.count("critical")
+    heavy = critical + tiers.count("hard")
+    if (limits["very_long"] and total >= limits["very_long"]) or (heavy >= 2 and heavy * 2 > total):
+        size = "very_long"
+    elif (limits["long"] and total >= limits["long"]) or critical:
+        size = "long"
+    else:
+        size = "normal"
+    return size, factors[size], "%d tasks, %d hard or critical" % (total, heavy)
+
+
+def scaled(base, factor):
+    """`base` times `factor`, whole. 0 stays 0, a decision to have no ceiling; a positive base never
+    rounds down to it."""
+    return 0 if base <= 0 else max(1, int(round(base * factor)))
 
 
 def policy_supervisor(project):
@@ -1001,8 +1094,8 @@ def first_window_ceiling(run, project):
     """
     mode = run_mode(run)
     plan = task_plan(run, project)
-    return window_ceiling(run.get_int("task_spend_max_micro_usd", 0), mode,
-                          window_ids(run, plan, mode), plan)
+    per_task = scaled(run.get_int("task_spend_max_micro_usd", 0), run_size(run, plan, project)[1])
+    return window_ceiling(per_task, mode, window_ids(run, plan, mode), plan)
 
 
 def window_start(run):
@@ -1406,7 +1499,12 @@ def main():
         # the same way: they scale every window's ceiling, in either mode.
         mode = run_mode(run)
         plan = task_plan(run, project)
-        per_task = run.get_int("task_spend_max_micro_usd", 0)
+        # The run's size multiplies the approved figures here and nowhere else:
+        # what is stored is the result, so no later reader can forget the
+        # factor or apply it twice. The run file keeps the base ones, because
+        # a re-plan reads them again.
+        size, factor, size_why = run_size(run, plan, project)
+        per_task = scaled(run.get_int("task_spend_max_micro_usd", 0), factor)
         wave = current_wave(run, plan) if mode == "fast" else []
         priv.data = {
             "fingerprint": now,
@@ -1418,11 +1516,14 @@ def main():
             "task_durations": priv.get("task_durations"),
             "open_count": priv.get("open_count"),
             "continuations_used": 0,
-            "continuations_max": run.get_int("continuations_max", 0),
+            "continuations_max": scaled(run.get_int("continuations_max", 0), factor),
+            "run_size": size,
+            "run_factor": factor,
+            "idle_max": policy_idle_max(project),
             "gate_retries": 0,
             "gate_retries_max": run.get_int("gate_retries_max", 2),
             # `spend_max` is the ceiling of the window open NOW, which is what
-            # autopilot-pretool.py reads; `task_spend_max` is the approved
+            # autopilot-pretool.py reads; `task_spend_max` is the approved (and sized)
             # per-task figure it is computed from. In economy they are equal.
             "spend_max": window_ceiling(per_task, mode, window_ids(run, plan, mode), plan),
             "task_spend_max": per_task,
@@ -1468,6 +1569,10 @@ def main():
                 "continuations_tranche": priv.data["continuations_max"],
             })
         priv.save()
+        if run.get("status").upper() == "ACTIVE":
+            run.set("run_size", "%s x%g (%s)" % (size, factor, size_why))
+            run.set("continuations_ceiling", priv.get_int("continuations_max", 0))
+            run.save()
 
     # ── guard 0: the run file must actually declare its ceilings ────────────
     # Rule 2 of this project says an unmeasured ceiling is not a ceiling, and the
@@ -1654,9 +1759,11 @@ def main():
             priv.save()
         elif priv.get("supervisor"):
             # ── the idle checkpoint ───────────────────────────────────────────
-            # Spend since the last sign of progress, held against a share of
-            # the window. It is the one that saves money: a run going nowhere
-            # is stopped halfway to the ceiling instead of at it.
+            # Spend since the last sign of progress, held against a fixed
+            # figure per task at work. It is the one that saves money: the
+            # ceilings are wide, and a run going nowhere is judged long before
+            # them. Never later than half the window, for a policy whose
+            # ceilings are small.
             since = priv.get("progress_at") or started
             idle = spent if since <= started else measure_spend(
                 payload.get("transcript_path"), since)
@@ -1667,10 +1774,15 @@ def main():
                 allow_with_note("efficiency autopilot: stopped — spend could not be measured "
                                 "for %s." % spent_on)
             threshold = window_tranche(priv, run) * IDLE_PCT // 100
+            idle_max = priv.get_int("idle_max", 0)   # absent in a run captured before it existed
+            if idle_max > 0:
+                wave = priv.get("wave") if priv.get("mode") == "fast" else None
+                threshold = min(threshold,
+                                idle_max * max(1, len(wave) if isinstance(wave, list) else 1))
             if threshold > 0 and idle >= threshold:
                 checkpoint(priv, run, project, payload, "spend without progress",
                            "%s spent %s since the last task closed or the working tree last "
-                           "changed, %d%% of its window" % (spent_on, usd(idle), IDLE_PCT))
+                           "changed; the check is at %s" % (spent_on, usd(idle), usd(threshold)))
                 priv.set("progress_at", iso_now())
                 priv.save()
 
@@ -1700,7 +1812,9 @@ def main():
         used_max = used + max(1, priv.get_int("continuations_tranche", used_max))
         priv.set("continuations_max", used_max)
         priv.save()
-        run.set("continuations_max", used_max)
+        # Not `continuations_max`: that one is the approved base, and a re-plan
+        # would read the grown figure back and multiply it again.
+        run.set("continuations_ceiling", used_max)
         run.save()
 
     # ── guard 3: the gate ────────────────────────────────────────────────────

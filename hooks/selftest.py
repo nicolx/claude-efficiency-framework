@@ -1346,8 +1346,10 @@ WAVE3 = ("- [ ] T1 [standard] first  model=sonnet files=a.py\n"
 # `supervisor: off` in the policies of the ceiling cases: they test the hard
 # stop, which is what a project gets with the supervisor switched off. The
 # checkpoints have cases of their own, in section 6d.
+# A case about tiers, waves or modes holds the run's size still.
+ONE_SIZE = "  run_multiplier: { normal: 1, long: 1, very_long: 1 }\n"
 PARALLEL = ("---\nparallel:\n  default_mode: auto\n  min_wave: 3\n  max_agents: %d\n"
-            "budget:\n  supervisor: off\n---\n")
+            "budget:\n  supervisor: off\n" + ONE_SIZE + "---\n")
 
 
 def fast_run(tasks=WAVE3, mode="fast", max_agents=10):
@@ -1643,8 +1645,10 @@ def _():
     tasks = "".join("- [ ] T%d [standard] free  model=sonnet files=f%d.py\n" % (i, i)
                     for i in range(1, 13))
     wave, ceiling = first_wave(tasks, policy="---\ngate: \"make check\"\n---\n\n# Defaults\n")
+    # Twenty: ten tasks at $1.00, and twelve tasks are a long run, by the default of a policy
+    # that does not name `run_multiplier` either.
     check("fast mode: a policy from before 0.21, with no `parallel:` block, gets 10",
-          wave == ["T%d" % i for i in range(1, 11)] and ceiling == 10_000_000,
+          wave == ["T%d" % i for i in range(1, 11)] and ceiling == 20_000_000,
           "wave=%s max=%s" % (wave, ceiling))
 
 
@@ -1732,8 +1736,8 @@ def _():
 # multiplier — captured on first sight, like everything else that sizes a
 # ceiling, so neither a relabel nor a policy edit mid-run buys anything.
 
-NO_BUDGET = "---\ngate: \"make check\"\nbudget:\n  supervisor: off\n---\n"
-BUDGET = "---\nbudget:\n  task_usd: 1.00\n  tier_multiplier: %s\n  supervisor: off\n---\n"
+NO_BUDGET = "---\ngate: \"make check\"\nbudget:\n  supervisor: off\n" + ONE_SIZE + "---\n"
+BUDGET = "---\nbudget:\n  task_usd: 1.00\n  tier_multiplier: %s\n  supervisor: off\n" + ONE_SIZE + "---\n"
 
 
 def tier_run(tasks, policy=NO_BUDGET, mode=None):
@@ -1742,6 +1746,193 @@ def tier_run(tasks, policy=NO_BUDGET, mode=None):
     if policy is not None:
         p.write_policy(policy)
     return p
+
+
+def sized(tasks, budget="", size=None, spend_max=1_000_000, continuations=40, tier="standard"):
+    """What the hook captures for a run of `tasks` lines (or a count of `tier` ones)."""
+    if isinstance(tasks, int):
+        tasks = "\n".join("- [ ] T%d [%s] x" % (i, tier) for i in range(1, tasks + 1))
+    p = Project(tasks=tasks, spend_max=spend_max, used_max=continuations)
+    p.write_policy("---\nbudget:\n  supervisor: off\n%s---\n" % budget)
+    if size is not None:
+        text = p.raw().replace("status: ACTIVE\n", "status: ACTIVE\nsize: %s\n" % size, 1)
+        open(p.run_path, "w").write(text)
+    return p
+
+
+def capture(p):
+    spend(p, 1000)
+    p.invoke()
+    return p.private()
+
+
+@case("run size: from the number of tasks and how many are hard or critical")
+def _():
+    def lines(*tiers):
+        return "\n".join("- [ ] T%d [%s] x" % (i + 1, t) for i, t in enumerate(tiers))
+    s = "standard"
+    wanted = [(5, "normal"), (6, "long"), (15, "long"), (16, "very_long"),
+              (lines("critical"), "long"), (lines("hard"), "normal"), (lines("hard", "hard"), "very_long"),
+              (lines("hard", "critical", s), "very_long"), (lines("hard", "hard", s, s), "normal"),
+              (lines("hard", "hard", "hard", s, s, s), "long"), (lines(*["sensitive"] * 5), "normal")]
+    got = []
+    for tasks, _size in wanted:
+        p = sized(tasks)
+        got.append(capture(p).get("run_size"))
+        p.close()
+    check("run size: from the number of tasks and how many are hard or critical",
+          got == [w for _t, w in wanted], "got %s" % got)
+
+
+@case("run size: multiplies the ceiling and the continuations, once, and says so")
+def _():
+    p = sized(6)
+    under, over = held_at(p, 1_900_000, 2_100_000)
+    priv, st = p.private(), p.state()
+    check("run size: multiplies the ceiling and the continuations, once, and says so",
+          under == "ACTIVE" and over == "BLOCKED" and priv.get("spend_max") == 2_000_000
+          and priv.get("task_spend_max") == 2_000_000 and priv.get("continuations_max") == 80
+          and st["continuations_max"] == "40" and st["continuations_ceiling"] == "80"
+          and st["run_size"].startswith("long x2 (6 tasks"),
+          "at $1.90: %s, at $2.10: %s, state=%s run=%s" % (under, over, priv, st))
+    return p
+
+
+@case("run size: the mid-turn hook and the first Stop agree, a task already ticked")
+def _():
+    # Counting the open tasks only, the first turn's closure would make a long run normal.
+    got = {}
+    for mode in ("economy", "fast"):
+        p = sized("\n".join("- [ ] T%d [standard] x files=f%d.py" % (i, i) for i in range(1, 7)))
+        text = p.raw().replace("status: ACTIVE\n", "status: ACTIVE\nmode: %s\n" % mode, 1)
+        open(p.run_path, "w").write(text)
+        tick(p, "T1")
+        width = 1 if mode == "economy" else 5
+        spend(p, width * 1_900_000)
+        _c, under = p.invoke_pretool()
+        os.remove(os.path.join(p.dir, ".efficiency", "midturn-cache.json"))   # keyed by length
+        spend(p, width * 2_100_000)
+        _c, over = p.invoke_pretool()
+        spend(p, 1000)
+        p.invoke()
+        got[mode] = (p.decision(under), p.decision(over), p.private().get("spend_max") == width * 2_000_000)
+        p.close()
+    check("run size: the mid-turn hook and the first Stop agree, a task already ticked",
+          all(u != "deny" and o == "deny" and same for u, o, same in got.values()), "got %s" % got)
+
+
+@case("run size: the developer's `size:` wins at the start, and nothing edited later moves it")
+def _():
+    names = {}
+    for word in ("very long", "Very-Long", "very_long", "huge", ""):
+        q = sized(1, size=word)
+        names[word] = capture(q).get("run_size")
+        q.close()
+    p = sized(1, size="long")
+    before = capture(p)
+    text = p.raw().replace("size: long", "size: very_long", 1).replace("run_size: long x2", "run_size: very_long x4")
+    open(p.run_path, "w").write(text)
+    p.write_policy("---\nbudget:\n  supervisor: off\n  run_multiplier: { normal: 9, long: 9, very_long: 9 }\n---\n")
+    p.invoke()
+    after = p.private()
+    keys = ("run_size", "spend_max", "task_spend_max", "continuations_max")
+    check("run size: the developer's `size:` wins at the start, and nothing edited later moves it",
+          names == {"very long": "very_long", "Very-Long": "very_long", "very_long": "very_long",
+                    "huge": "normal", "": "normal"}
+          and [before[k] for k in keys] == ["long", 2_000_000, 2_000_000, 80]
+          and [after[k] for k in keys] == [before[k] for k in keys],
+          "names=%s before=%s after=%s" % (names, [before[k] for k in keys], [after[k] for k in keys]))
+    return p
+
+
+@case("run size: a re-plan starts from the approved base, never from a multiplied one")
+def _():
+    # The hook used to write the grown continuation budget over the approved one, in the file a
+    # re-plan reads. With a size on top, every re-plan would have multiplied the last result.
+    p = sup_run(tasks="\n".join("- [ ] T%d [standard] x" % i for i in range(1, 7)), spend_max=0,
+                used_max=2)
+    verdict(p, "converging")
+    for _ in range(5):          # captured at 4, granted once more on the fifth
+        p.invoke()
+    grown = p.private().get("continuations_max")
+    kept = p.state()["continuations_max"]
+    text = p.raw().replace("- [ ] T6 [standard] x", "- [ ] T6 [standard] x\n- [ ] T7 [standard] new")
+    open(p.run_path, "w").write(text)
+    p.invoke()
+    check("run size: a re-plan starts from the approved base, never from a multiplied one",
+          grown > 4 and kept == "2" and p.private().get("continuations_max") == 4,
+          "grown=%s, run file=%s, after the re-plan=%s"
+          % (grown, kept, p.private().get("continuations_max")))
+    return p
+
+
+@case("run size: 0 stays 0, nothing rounds to 0, a bad policy never enlarges a run")
+def _():
+    def got(budget, n=16, **kw):
+        p = sized(n, budget, **kw)
+        priv = capture(p)
+        p.close()
+        return priv.get("task_spend_max"), priv.get("continuations_max")
+    m = "  run_multiplier: %s\n"
+    results = {
+        "explicit zero": got("", spend_max=0, continuations=0) == (0, 0),
+        "tiny factor": got(m % "{ very_long: 0.000001 }") == (1, 1),
+        "capped": got(m % "{ very_long: 1000 }") == (10_000_000, 400),
+        "not a map": got(m % "lots") == (1_000_000, 40),
+        "no colon": got(m % "{ very_long 4 }") == (1_000_000, 40),
+        "negative": got(m % "{ very_long: -4 }") == (1_000_000, 40),
+        "block form": got("  run_multiplier:\n    very_long: 3   # ours\n") == (3_000_000, 120),
+        "sizes unreadable": got("  run_size: many\n") == (1_000_000, 40),
+        "sizes not numbers": got("  run_size: { long: x, very_long: 0 }\n") == (1_000_000, 40),
+        "sizes tuned": got("  run_size: { long: 2, very_long: 3 }\n", n=2) == (2_000_000, 80),
+        "one size named": got("  run_size: { long: 2 }\n") == (4_000_000, 160),
+    }
+    check("run size: 0 stays 0, nothing rounds to 0, a bad policy never enlarges a run",
+          all(results.values()), "wrong: %s" % [k for k, ok in results.items() if not ok])
+
+
+@case("run size: a run captured before sizes existed keeps its ceilings")
+def _():
+    p = Project(tasks="\n".join("- [ ] T%d open" % i for i in range(1, 8)), spend_max=5_000_000)
+    p.write_policy("---\nbudget:\n  supervisor: off\n---\n").seed_private(spend_max=5_000_000)
+    spend(p, 1000)
+    p.invoke()
+    tick(p, "T1")
+    p.invoke()
+    priv = p.private()
+    check("run size: a run captured before sizes existed keeps its ceilings",
+          priv.get("spend_max") == 5_000_000 and priv.get("continuations_max") == 40
+          and "run_size" not in priv, "state=%s" % priv)
+    return p
+
+
+@case("idle: judged at a fixed figure however wide the ceiling, per task of a wave")
+def _():
+    def asked(micro, spend_max=40_000_000, tasks="- [ ] T1 [standard] x", budget="", mode=None):
+        p = sup_run(tasks=tasks, spend_max=spend_max)
+        p.write_policy("---\nbudget:\n  supervisor: sonnet\n%s---\n" % budget)
+        if mode:
+            text = p.raw().replace("status: ACTIVE\n", "status: ACTIVE\nmode: %s\n" % mode, 1)
+            open(p.run_path, "w").write(text)
+        verdict(p, "converging")
+        spend(p, micro)
+        p.invoke()
+        n = calls(p)
+        p.close()
+        return n
+    wave = "\n".join("- [ ] T%d [standard] x files=f%d.py" % (i, i) for i in range(1, 4))
+    results = {
+        "standard": (asked(9_900_000), asked(10_100_000)),
+        "critical": (asked(9_900_000, tasks="- [ ] T1 [critical] x"),
+                     asked(10_100_000, tasks="- [ ] T1 [critical] x")),
+        "wave of 3": (asked(29_900_000, tasks=wave, mode="fast"), asked(30_100_000, tasks=wave, mode="fast")),
+        "small ceiling, half of it": (asked(1_900_000, spend_max=4_000_000), asked(2_100_000, spend_max=4_000_000)),
+        "tuned": (asked(2_900_000, budget="  idle_usd: 3\n"), asked(3_100_000, budget="  idle_usd: 3\n")),
+        "zero is not off": (asked(9_900_000, budget="  idle_usd: 0\n"), asked(10_100_000, budget="  idle_usd: 0\n")),
+        "text is not off": (asked(9_900_000, budget="  idle_usd: none\n"), asked(10_100_000, budget="  idle_usd: none\n")),
+    }
+    check("idle: judged at a fixed figure however wide the ceiling, per task of a wave",
+          all(r == (0, 1) for r in results.values()), "asked under / over: %s" % results)
 
 
 def held_at(p, under, over, ts="2026-01-01T00:00:00Z"):
@@ -1993,14 +2184,24 @@ def shipped_policies():
 
 def shipped_defaults_drift(policies):
     """[(label, what, read, hook default)] wherever a shipped policy disagrees."""
+    import re
     drift = []
     for label, text in sorted(policies.items()):
         p = Project(run_file=False).write_policy(text)
         try:
             tiers = HOOK_MODULE.policy_tier_multipliers(p.dir)
             agents = HOOK_MODULE.policy_max_agents(p.dir)
+            sizes = HOOK_MODULE.policy_run_multipliers(p.dir)
+            counts = HOOK_MODULE.policy_run_sizes(p.dir)
+            idle = HOOK_MODULE.policy_idle_max(p.dir)
         finally:
             p.close()
+        for what, read, default in (
+                ("run_multiplier", sizes, HOOK_MODULE.DEFAULT_RUN_MULTIPLIER),
+                ("run_size", counts, HOOK_MODULE.DEFAULT_RUN_SIZE),
+                ("idle_usd", idle, HOOK_MODULE.DEFAULT_IDLE_USD * 1000000)):
+            if read != default or not re.search(r"(?m)^  %s:" % what, text):
+                drift.append((label, what, read, default))
         if tiers != HOOK_MODULE.DEFAULT_TIER_MULTIPLIER:
             drift.append((label, "tier_multiplier", tiers,
                           HOOK_MODULE.DEFAULT_TIER_MULTIPLIER))
@@ -2013,6 +2214,7 @@ def shipped_defaults_drift(policies):
 def _():
     # The hook falls back to DEFAULT_TIER_MULTIPLIER and DEFAULT_MAX_AGENTS for a
     # policy that predates the keys; the template and init's skeleton write them
+    import re
     # out for a policy that does not. Three copies of one fact, and until this
     # case nothing compared them. The mutated copy proves the comparison bites.
     policies = shipped_policies()
@@ -2020,9 +2222,14 @@ def _():
     mutated = shipped_defaults_drift({
         "mutated template": policies["templates/efficiency.md"]
         .replace("critical: 4 }", "critical: 3 }", 1)
-        .replace("max_agents: 10", "max_agents: 9", 1)})
+        .replace("max_agents: 10", "max_agents: 9", 1)
+        .replace("very_long: 4 }", "very_long: 5 }", 1)
+        .replace("very_long: 16 }", "very_long: 17 }", 1)
+        .replace("idle_usd: 10.00", "idle_usd: 11.00", 1)})
+    bases = set(re.search(r"(?m)^  task_usd: (\S+)", t).group(1) for t in policies.values())
     check("tiers: the hook's fallbacks are the values the shipped policies write",
-          not drift and [d[1] for d in mutated] == ["tier_multiplier", "max_agents"],
+          not drift and len(bases) == 1 and [d[1] for d in mutated] == [
+              "run_multiplier", "run_size", "idle_usd", "tier_multiplier", "max_agents"],
           "drift: %s; mutated copy caught: %s" % (drift, mutated))
 
 
@@ -2035,7 +2242,10 @@ def _():
             "  tier_multiplier: { critical: 9 }\n---\n"),
     }
     check("tiers: a policy with no tier_multiplier gets the shipped defaults",
-          all(r == (DEFAULTS, int(DEFAULTS["critical"] * 1_000_000)) for r in results.values()), "got %s" % results)
+          results["no budget block"] == (DEFAULTS, int(DEFAULTS["critical"] * 1_000_000))
+          # and, with no `run_multiplier` either, the size a critical task gives by default
+          and results["budget without the key"] == (DEFAULTS, int(DEFAULTS["critical"] * 2_000_000)),
+          "got %s" % results)
 
 
 @case("tiers: a tier_multiplier that cannot be parsed scales by 1")
@@ -2044,7 +2254,7 @@ def _():
     results = {
         "not a map": captured_multipliers(BUDGET % "lots"),
         "no colon": captured_multipliers(BUDGET % "{ critical 4 }"),
-        "empty block": captured_multipliers("---\nbudget:\n  tier_multiplier:\n---\n"),
+        "empty block": captured_multipliers("---\nbudget:\n" + ONE_SIZE + "  tier_multiplier:\n---\n"),
         "no frontmatter": captured_multipliers("budget:\n  tier_multiplier: { critical: 4 }\n"),
         "no policy": captured_multipliers(None),
     }
@@ -2062,7 +2272,7 @@ def _():
 @case("tiers: a multiplier of 1000 is capped at 10, in either form")
 def _():
     flow = captured_multipliers(BUDGET % "{ critical: 1000 }")
-    block = captured_multipliers("---\nbudget:\n  task_usd: 1.00\n  tier_multiplier:\n"
+    block = captured_multipliers("---\nbudget:\n  task_usd: 1.00\n" + ONE_SIZE + "  tier_multiplier:\n"
                                  "    mechanical: 0.25   # cheap\n    critical: 1000\n"
                                  "gate: \"\"\n---\n")
     check("tiers: a multiplier of 1000 is capped at 10, in either form",
@@ -3758,6 +3968,14 @@ def _():
     own = policy(crit % ("sonnet", "none", ""), old_map.replace("critical: 4", "critical: 6"))
     if policy_upgrade.upgraded(own) != (own, []):
         bad.append("a value the developer chose was changed")
+    base = "budget:\n  task_usd: %s\nother:\n  task_usd: 5.00\n---\n\n  task_usd: 5.00\n"
+    for old, new in (("5.00", "40.00"), ("5.00             # ours", "40.00             # ours"),
+                     ("15.00", "15.00"), ("5.0", "5.0"), ("12.50", "12.50")):
+        if policy_upgrade.upgraded("---\n" + base % old)[0] != "---\n" + base % new:
+            bad.append("task_usd %r became %r" % (old, policy_upgrade.upgraded("---\n" + base % old)[0]))
+    declined = "---\nupgrades_declined: [wide_ceilings]\n" + base % "5.00"
+    if policy_upgrade.upgraded(declined)[0] != declined:
+        bad.append("a declined wide_ceilings was applied")
     kept = policy(crit % ("sonnet", "opus", ""),
                   extra="upgrades_declined: [critical_implement, hard_multiplier]\n")
     if policy_upgrade.upgraded(kept) != (kept, []):

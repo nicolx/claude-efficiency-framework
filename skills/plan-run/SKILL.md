@@ -120,10 +120,16 @@ From `budget` in `.efficiency/policy.md`:
   are read once, when the run starts, so a policy edited mid-run cannot widen a
   run already approved. A policy without the key gets the defaults `init`
   writes.
+- The run's size multiplies every ceiling **and** the continuations, by
+  `run_multiplier` (absent: normal 1, long 2, very long 4). `very_long` from
+  `run_size.very_long` tasks (absent: 16), or when more than half of them, two at
+  least, are `hard` or `critical`; `long` from `run_size.long` (absent: 6), or with
+  one `critical` task; otherwise `normal`. The hook works it out from the list by
+  this rule. Write the **base** figures in the run file: it does the multiplying.
 - In fast mode, a wave's ceiling is the sum of its tasks' ceilings.
 
-State the ceilings in dollars when you present the list — the base, and each
-tier's where the plan uses more than one. They decide how long a run can chase
+State the ceilings in dollars when you present the list — already multiplied by
+the size, and each tier's where the plan uses more than one. They decide how long a run can chase
 one problem before it stops and asks, and the developer should see them before
 approving.
 
@@ -163,9 +169,10 @@ where it can be approved, not at execution time.
 
 Show a compact table: task, tier, model (with the reason, for every hard task),
 review, acceptance criteria in brief — and in fast mode, the wave each task
-falls in. Underneath it, four lines: the gate command, the per-task ceiling, the
-continuation budget, and the mode:
+falls in. Underneath it, five lines: the gate command, the run's size with its
+reason, the per-task ceiling, the continuation budget, and the mode:
 
+> Size: **long** ×2 — 8 tasks, 1 critical · $80 a standard task, $320 the critical one · 80 continuations
 > Mode: **fast** — wide and long (~2 h serial) · 3 waves · widest 5 · premium: <estimate>
 
 The premium is an estimate and should be called one: no overhead per subagent has
@@ -178,7 +185,9 @@ Then ask for approval **once**, with the review question of section 2 inside it 
 the plan has one: never as a second exchange. Say plainly what approval means: the run will
 execute to the end and stop only for a reason in `stop_for`, and every autonomous
 decision will be written to the run log. Approving the plan approves the mode —
-in fast mode, the extra cost is part of what was agreed.
+in fast mode, the extra cost is part of what was agreed. If the developer wants
+another size, write it as `size: <normal | long | very_long>` in the run file's
+frontmatter; otherwise leave the line out, and never add it on your own.
 
 ## 7. Write the run file
 
@@ -189,13 +198,13 @@ Write `.efficiency/run.md`:
 status: ACTIVE
 gate: <the gate command from the policy>
 continuations_used: 0
-continuations_max: <from budget>
+continuations_max: <from budget, before the size>
 gate_retries: 0
 gate_retries_max: <from budget>
 current_task: T1
 task_started_at: <now, ISO-8601 UTC, e.g. 2026-09-05T14:02:11Z>
 task_spend_micro_usd: 0
-task_spend_max_micro_usd: <the ceiling in micro-dollars>
+task_spend_max_micro_usd: <the base ceiling in micro-dollars, before tier and size>
 blocked_reason:
 mode: <economy | fast>
 mode_reason: <one line — the override, the default, or width and duration>

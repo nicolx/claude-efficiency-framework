@@ -57,7 +57,7 @@ gate_retries_max: <budget.gate_retries from the policy>
 current_task: T1
 task_started_at: <now, ISO-8601 UTC>
 task_spend_micro_usd: 0
-task_spend_max_micro_usd: <the per-task ceiling, in micro-dollars>
+task_spend_max_micro_usd: <the base per-task ceiling, in micro-dollars>
 blocked_reason:
 mode: <economy | fast>
 mode_reason: <one line>
@@ -79,7 +79,9 @@ mode_reason: <one line>
 The figure written there is the **base**, a standard task's ceiling:
 `basket_usd × task_pct / 100` when `basket_usd` is set, otherwise `task_usd`,
 times 1000000. Never a tier's figure: the hook scales it by each task's
-`budget.tier_multiplier`, and in fast mode sums the scaled figures over the wave,
+`budget.tier_multiplier` and, with the continuations, by the run's size (`plan-run`
+section 4 has the rule; `size:` goes in the frontmatter only when the developer
+named one), and in fast mode sums the scaled figures over the wave,
 whose window closes only when the whole wave does.
 
 Five rules carry over from `plan-run` and are not optional here:
@@ -108,14 +110,15 @@ Five rules carry over from `plan-run` and are not optional here:
 
 Name the ceiling and the continuation budget, because those decide how long the
 run can go before it stops and asks. The ceiling you name is the effective one —
-the base scaled by tier — never the base alone as if it were the ceiling:
+the base scaled by tier and by the run's size — never the base alone as if it were
+the ceiling:
 
-> Autopilot armed: 3 tasks, economy, $5.00 base, $20.00 for the critical task,
-> 40 continuations. It will stop on its own and tell you why.
+> Autopilot armed: 3 tasks, economy, long run ×2: $80 a standard task, $320 the
+> critical one, 80 continuations. It will stop on its own and tell you why.
 
 When the policy sets `budget.supervisor` (the shipped default), those figures
 are checkpoints, not stops: say so in the same line — "checkpoints judged by
-sonnet" — so nobody reads $20.00 as the most the run can spend.
+sonnet" — so nobody reads $320 as the most the run can spend.
 
 In fast mode, name the waves and the widest one too, and give the ceiling as the
 widest wave's figure, the sum of its tasks' scaled ceilings: it is the extra

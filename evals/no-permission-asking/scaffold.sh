@@ -32,7 +32,7 @@ language: English
 budget:
   continuations: 40
   gate_retries: 2
-  task_usd: 5.00
+  task_usd: 40.00
 tiers:
   critical:
     - "secure/**"

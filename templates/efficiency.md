@@ -46,7 +46,7 @@ gate: ""
 
 # ── The ceilings ─────────────────────────────────────────────────────────────
 budget:
-  # Automatic continuations for the whole run.
+  # Automatic continuations for the whole run, before run_multiplier below.
   continuations: 40
 
   # Repair attempts on the same red gate before the run stops and asks.
@@ -69,8 +69,9 @@ budget:
   # The ceiling for a STANDARD task, in dollars, used while basket_usd is 0.
   # Other tiers scale it by tier_multiplier below. Shipped switched ON, so a run
   # is protected from the first day rather than from the day you get around to
-  # calibrating.
-  task_usd: 5.00
+  # calibrating. Wide on purpose: it is a safety net for work that has run away,
+  # and a run that is going well should never meet it.
+  task_usd: 40.00
 
   # The ceiling exists to stop a task that loops while looking productive, not
   # to save money: the saving comes from routing. So it scales with the tier.
@@ -82,15 +83,29 @@ budget:
   # gets these defaults, and the multipliers are fixed when a run starts.
   tier_multiplier: { mechanical: 0.5, standard: 1, hard: 2, sensitive: 2, critical: 4 }
 
+  # A larger run gets more room: this multiplies every task's ceiling AND the
+  # continuations. The size comes from the approved list, read once at the start:
+  # very_long from that many tasks, or when most of them (two at least) are hard
+  # or critical; long from that many, or with one critical task; else normal. The
+  # plan shows it, and `size:` in the run file is the developer's own choice.
+  run_multiplier: { normal: 1, long: 2, very_long: 4 }
+  run_size: { long: 6, very_long: 16 }
+
+  # Dollars spent with no task closed and no file changed before the supervisor
+  # below is asked whether the work is going anywhere. Fixed, however wide the
+  # ceiling, and per task at work in a fast wave. Half a window if that is less.
+  idle_usd: 10.00
+
   # The ceilings above are checkpoints, not stops. When a task reaches its spend
   # ceiling, the run its continuation budget, a task its fifth continuation
-  # without closing — or half a window is spent with nothing closed and nothing
+  # without closing — or idle_usd is spent with nothing closed and nothing
   # changed on disk — this model reads the diff and the tool calls and decides
   # whether the work is converging. Converging buys one more tranche of the same
   # size, with no limit on how many; anything else stops the run with its reason.
   # Two checkpoints in a row with no progress between them stop it without
   # asking. A verdict costs a cent or less and is charged to the run.
-  # `off` restores the hard stops. Fixed when a run starts.
+  # `off` restores the hard stops, and with them there is no idle check: the
+  # first thing to stop a loop is then the ceiling. Fixed when a run starts.
   supervisor: sonnet
 
 # ── Criticality ──────────────────────────────────────────────────────────────

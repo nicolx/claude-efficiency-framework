@@ -32,7 +32,7 @@ budget:
   gate_retries: 2
   basket_usd: 0
   task_pct: 20
-  task_usd: 5.00
+  task_usd: 40.00
   # The ceilings above are checkpoints judged by this model, not hard stops
   # (GOALS.md: recovery, bounded, over a stop). The shipped default.
   supervisor: sonnet

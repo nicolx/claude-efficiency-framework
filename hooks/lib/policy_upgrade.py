@@ -44,6 +44,9 @@ APPLY = [
      re.compile(r"^(\s+tier_multiplier:\s*\{\s*mechanical: 0\.5, standard: 1, )"
                 r"(sensitive: 2, critical: 4\s*\}\s*(?:#.*)?)$"),
      r"\1hard: 2, \2"),
+    # The developer's decision of 2026-12-30: the ceilings are a safety net, not an obstacle.
+    ("wide_ceilings", "after 0.58.0", "budget",
+     re.compile(r"^(\s+task_usd:\s*)5\.00(\s*(?:#.*)?)$"), r"\g<1>40.00\2"),
     ("sensitive_review", "0.50.0", "routing",
      re.compile(r"^(\s+sensitive:\s*\{\s*implement:\s*\w+,\s*)review: opus,\s*ask: "
                 r"(?:on_review_blocked|before_done)(\s*\})"),

@@ -47,6 +47,7 @@ reply).
 | `signals: off` absent and no `outputStyle` set | after 0.35.0 | section 3 sets the Signals style | Readable at first glance |
 | no `levels:` key | 0.50.0 | the `levels:` and `queue.gate_skip` section 1 proposes | Without a `quick_gate` a one-line change waits for the full gate, and a note does too without `gate_skip` |
 | `critical` routed to `implement: sonnet` | after 0.57.3 | `implement: opus` | Critical code is written by the model that can judge it, not only designed and reviewed by it. The developer who prefers the saving keeps `sonnet` and adds `critical_implement` to `upgrades_declined` |
+| `task_usd: 5.00` | after 0.58.0 | `task_usd: 40.00` | The ceiling is a safety net, not an obstacle: at $5 it stopped work that was going well. A project that chose 5.00 on purpose adds `wide_ceilings` to `upgrades_declined` |
 | `tier_multiplier` with no `hard` | after 0.57.3 | `hard: 2` | A hard task runs on Opus and needs the ceiling for it. Declined with `hard_multiplier` |
 | no `hard` row in `routing` | after 0.57.3 | add the row when the block is edited anyway | Not required: its absence is read as the shipped row, `implement: opus, review: none` |
 | `sensitive` routed to `review: opus` | 0.50.0 | `review: none, ask: never` | The full gate is its check; an agent on every sensitive change was most of the background load |
@@ -263,8 +264,9 @@ Show the developer, compactly:
 - the `deny` rules, if any survived *What a deny is for* — usually none — and
   the outward-facing commands you found and left to the permission mode
 - the spend ceiling: `task_usd` stays at its shipped value until a run has been
-  measured — say so rather than inventing a number. It is a standard task's;
-  `tier_multiplier` scales it for the other tiers
+  measured — say so rather than inventing a number. It is a safety net, wide on
+  purpose. It is a standard task's; `tier_multiplier` scales it for the other
+  tiers, and `run_multiplier` for a long or very long run
 - the `parallel` block, at its shipped values: it decides when a run trades
   cost for time by running a wave of independent tasks as parallel subagents.
   `default_mode: auto` lets each plan decide; `max_agents: 1` opts the project
@@ -303,8 +305,11 @@ budget:
   gate_retries: 2            # repair attempts on the same red gate
   basket_usd: 0              # a period's worth of usage; 0 until measured
   task_pct: 20               # per-task ceiling, as a share of the basket
-  task_usd: 5.00             # standard task's ceiling while basket_usd is 0
+  task_usd: 40.00            # standard task's ceiling while basket_usd is 0
   tier_multiplier: { mechanical: 0.5, standard: 1, hard: 2, sensitive: 2, critical: 4 }
+  run_multiplier: { normal: 1, long: 2, very_long: 4 }   # a larger run gets more, of both
+  run_size: { long: 6, very_long: 16 }                   # from this many tasks
+  idle_usd: 10.00            # spent with nothing closed or changed: is it going anywhere?
 
 parallel:
   default_mode: auto         # auto | economy | fast

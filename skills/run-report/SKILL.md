@@ -117,7 +117,9 @@ The first few reports have a second job: turning `basket_usd` from a guess into
 a measurement.
 
 Show the developer what this run cost per task, grouped by tier, against that
-tier's ceiling — the base × the tier's `tier_multiplier`. A single average
+tier's ceiling — the base × the tier's `tier_multiplier` × the run's size, which
+the hook wrote as `run_size:` in the run file (`continuations_ceiling:` is the
+continuations after the same multiplication). A single average
 across tiers hides exactly what the multipliers are for: a critical task near
 its ceiling and a mechanical one far under it. In fast mode, per task is a
 wave's spend divided by its width — an average, and say so; a mixed-tier wave
