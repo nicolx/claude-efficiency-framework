@@ -181,6 +181,31 @@ _VERSION_HEAD = re.compile(r"^## \[", re.M)
 _ENTRY = re.compile(r"^### ", re.M)
 
 
+def by_heading(blocks):
+    """The blocks with what stands under the same `###` heading put together, in order of first use:
+    two notes that both say `### Fixed` are fine alone and a duplicate heading in one section."""
+    found, fence = {}, ""          # {heading line: its bodies}
+    for block in blocks:
+        head = ""
+        found.setdefault(head, []).append([])
+        for line in block.split("\n"):
+            mark = re.match(r"\s*(?:[-*+] +|\d+[.)] +)?(`{3,}|~{3,})", line)
+            if fence:
+                fence = "" if mark and mark.group(1).startswith(fence) and line.strip() == mark.group(1) else fence
+            elif mark:
+                fence = mark.group(1)
+            elif line.startswith("### "):
+                head = line.rstrip()
+                found.setdefault(head, []).append([])
+                continue
+            found[head][-1].append(line)
+    out = []
+    for head, bodies in found.items():
+        texts = [t for t in ("\n".join(b).strip("\n") for b in bodies) if t]
+        out += ([head] if head else []) + texts
+    return out
+
+
 def fold(changelog_text, fragments, version, date):
     """CHANGELOG text with `fragments` (a list of bodies) folded in.
 
@@ -196,7 +221,7 @@ def fold(changelog_text, fragments, version, date):
     first = _ENTRY.search(section)
     prose = (section[:first.start()] if first else section).strip("\n")
     entries = section[first.start():].strip("\n") if first else ""
-    blocks = ([entries] if entries else []) + [b.strip("\n") for b in fragments]
+    blocks = by_heading(([entries] if entries else []) + [b.strip("\n") for b in fragments])
     out = changelog_text[:start.end()] + "\n\n"
     if prose:
         out += prose + "\n\n"
@@ -494,6 +519,9 @@ def selftest():
                 ("nothing to do", "### A\n\n- one\n  two, short\n  lines\n\n  a second paragraph\n", None)]:
             expect("tidy: " + name, tidy(body), want or body)
             expect("tidy twice: " + name, tidy(tidy(body)), want or body)
+        expect("one heading each", "\n\n".join(by_heading(
+            ["### Fixed\n\n- a", "### Changed\n\n- b\n\n```\n### Fixed\n```\n\n### Fixed\n\n- c", "### Fixed — d\n\ne"])),
+            "### Fixed\n\n- a\n\n- c\n\n### Changed\n\n- b\n\n```\n### Fixed\n```\n\n### Fixed — d\n\ne")
         for base, bumps, want in [("0.40.1", ["patch"], "0.40.2"), ("0.40.1", ["patch", "minor"], "0.41.0"),
                                   ("0.40.1", ["major"], "0.41.0"), ("1.2.3", ["major"], "2.0.0"),
                                   ("1.2.3", ["minor", "patch"], "1.3.0"),
