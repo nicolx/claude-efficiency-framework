@@ -1,6 +1,7 @@
 bump: minor
 
 ### Added
+
 - **Hard work goes to Opus, whatever file it touches.** Until now the model followed the risk of
   the path alone, so a difficult task outside the declared paths went to Sonnet. Difficulty is
   now judged apart: an unknown cause, a design choice or intricate logic is `hard` (`implement:
@@ -14,6 +15,7 @@ bump: minor
   lint or format red is fixed in place.
 
 ### Changed
+
 - **Critical code is written by Opus** (`critical: implement: opus`), no longer only designed
   and reviewed by it. A policy still holding the shipped line is upgraded at session start, and
   so is `tier_multiplier`, which gains `hard: 2`. To keep the old values, put
@@ -23,6 +25,7 @@ bump: minor
   is hard still reaches Opus.
 
 ### Fixed
+
 - **Changing `model=` or `review=` on a task line no longer resets the run.** It read as a new
   plan and put every counter and spend window back to zero. A run in flight across the upgrade
   keeps its counters and its owner.
