@@ -15,6 +15,12 @@ A consuming project pins this plugin by `ref` or `sha`, so a change to anything 
 Work that is committed and not yet inside any tag. `scripts/release.sh` refuses to cut a release
 while this section has content, so it can never again describe work consumers already have.
 
+### Fixed
+
+- **`fragments.py check` reads every fragment a branch holds**, not only on a branch that touches a
+  shipped path. One the stamp could not parse passed the gate on the others, and was refused only at
+  the end of the delivery.
+
 ## [0.59.3] — 2026-12-30
 
 ### Changed
