@@ -1908,61 +1908,100 @@ def _():
     return p
 
 
-@case("idle: judged at a fixed figure however wide the ceiling, per task of a wave")
-def _():
-    def asked(micro, spend_max=40_000_000, tasks="- [ ] T1 [standard] x", budget="", mode=None):
-        p = sup_run(tasks=tasks, spend_max=spend_max)
-        p.write_policy("---\nbudget:\n  supervisor: sonnet\n%s---\n" % budget)
-        if mode:
-            text = p.raw().replace("status: ACTIVE\n", "status: ACTIVE\nmode: %s\n" % mode, 1)
-            open(p.run_path, "w").write(text)
-        verdict(p, "converging")
-        spend(p, micro)
-        p.invoke()
-        n = calls(p)
-        p.close()
-        return n
-    wave = "\n".join("- [ ] T%d [standard] x files=f%d.py" % (i, i) for i in range(1, 4))
-    # A run captured before `idle_usd` existed keeps half its window; and the figure a run was
-    # captured with is the one that counts, whatever the policy says afterwards.
-    old = {}
-    for label, micro in (("under", 19_900_000), ("over", 20_100_000)):
-        p = sup_run(tasks="- [ ] T1 [standard] x", spend_max=40_000_000)
-        spend(p, 1000)
-        p.invoke()
-        state = p.private()
-        state.pop("idle_max", None)
-        with open(os.path.join(p.dir, ".efficiency", "autopilot.json"), "w") as fh:
-            json.dump(state, fh)
-        verdict(p, "converging")
-        spend(p, micro)
-        p.invoke()
-        old[label] = calls(p)
-        p.close()
-    p = sup_run(tasks="- [ ] T1 [standard] x", spend_max=40_000_000)
+def idle_figure(tasks="- [ ] T1 [standard] x  model=sonnet", budget="", mode=None, captured=None, edit=None,
+                front="", per_task=40_000_000):
+    """(on a fresh run, on a captured one): what may be spent idle, as each half computes it.
+    `captured` changes the state the run is found with, `edit` the project after the capture."""
+    p = sup_run(tasks=tasks, spend_max=per_task,
+                policy="---\n%sbudget:\n  supervisor: sonnet\n%s---\n" % (front, budget))
+    if mode:
+        text = p.raw().replace("status: ACTIVE\n", "status: ACTIVE\nmode: %s\n" % mode, 1)
+        open(p.run_path, "w").write(text)
+    state = os.path.join(p.dir, ".efficiency", "autopilot.json")
+    fresh = HOOK_MODULE.Private(state)
+    fresh.data = HOOK_MODULE.first_window(HOOK_MODULE.Run(p.run_path), p.dir)[0]
+    first = HOOK_MODULE.idle_threshold(fresh, HOOK_MODULE.Run(p.run_path))
     spend(p, 1000)
     p.invoke()
-    p.write_policy("---\nbudget:\n  supervisor: sonnet\n  idle_usd: 19\n---\n")
-    verdict(p, "converging")
-    spend(p, 10_100_000)
-    p.invoke()
-    edited = calls(p)
+    if captured:
+        data = p.private()
+        captured(data)
+        with open(state, "w") as fh:
+            json.dump(data, fh)
+    if edit:
+        edit(p)
+    later = HOOK_MODULE.idle_threshold(HOOK_MODULE.Private(state), HOOK_MODULE.Run(p.run_path))
     p.close()
-    results = {
-        "captured before it existed": (old["under"], old["over"]),
-        "raised mid-run": (0, edited),
-        "beyond a float": (asked(9_900_000, budget="  idle_usd: 1e308\n"), asked(10_100_000, budget="  idle_usd: 1e308\n")),
-        "standard": (asked(9_900_000), asked(10_100_000)),
-        "critical": (asked(9_900_000, tasks="- [ ] T1 [critical] x"),
-                     asked(10_100_000, tasks="- [ ] T1 [critical] x")),
-        "wave of 3": (asked(29_900_000, tasks=wave, mode="fast"), asked(30_100_000, tasks=wave, mode="fast")),
-        "small ceiling, half of it": (asked(1_900_000, spend_max=4_000_000), asked(2_100_000, spend_max=4_000_000)),
-        "tuned": (asked(2_900_000, budget="  idle_usd: 3\n"), asked(3_100_000, budget="  idle_usd: 3\n")),
-        "zero is not off": (asked(9_900_000, budget="  idle_usd: 0\n"), asked(10_100_000, budget="  idle_usd: 0\n")),
-        "text is not off": (asked(9_900_000, budget="  idle_usd: none\n"), asked(10_100_000, budget="  idle_usd: none\n")),
+    return first / 1e6, later / 1e6
+
+
+@case("idle: the figure follows the task's tier, its model and the size of the run")
+def _():
+    one = lambda tier, model: "- [ ] T1 [%s] x%s" % (tier, "  model=" + model if model else "")
+    wave = "- [ ] T1 [standard] x model=sonnet files=a.py\n- [ ] T2 [standard] y model=opus files=b.py"
+    wanted = {
+        "mechanical, haiku": (one("mechanical", "haiku"), None, 10),
+        "standard, sonnet": (one("standard", "sonnet"), None, 20),
+        "standard, opus": (one("standard", "opus"), None, 30),
+        "hard, opus": (one("hard", "opus"), None, 60),
+        "a full model id": (one("hard", "claude-opus-5-6"), None, 60),
+        "critical, opus: a long run": (one("critical", "opus"), None, 240),
+        "no model": (one("standard", ""), None, 30),
+        "a model nobody knows": (one("standard", "inherit"), None, 30),
+        "a wave, each its own": (wave, "fast", 50),
     }
-    check("idle: judged at a fixed figure however wide the ceiling, per task of a wave",
-          all(r == (0, 1) for r in results.values()), "asked under / over: %s" % results)
+    got = dict((n, idle_figure(tasks=t, mode=m)) for n, (t, m, _w) in wanted.items())
+    wrong = dict((n, got[n]) for n, (_t, _m, w) in wanted.items() if got[n] != (w, w))
+    check("idle: the figure follows the task's tier, its model and the size of the run",
+          not wrong, "(fresh, captured): %s" % wrong)
+
+
+@case("idle: what a policy can say of the share, and what it cannot")
+def _():
+    share = lambda v: "  idle_share: { sonnet: %s }\n" % v
+    wanted = {
+        "tuned": (dict(budget=share(25)), 10), "with a percent sign": (dict(budget=share("25%")), 10),
+        "another model's": (dict(budget="  idle_share: { opus: 10 }\n"), 20),
+        "zero is not off": (dict(budget=share(0)), 20), "nor is a negative": (dict(budget=share(-5)), 20),
+        "nor a word": (dict(budget=share("none")), 20), "nor a fraction": (dict(budget=share(0.5)), 20),
+        "a hundred is not off either": (dict(budget=share(100)), 36),
+        "unreadable is not the widest": (dict(tasks="- [ ] T1 [standard] x  model=opus",
+                                              budget="  idle_share: lots\n"), 20),
+        "a cap of the project's own": (dict(budget="  idle_usd: 3\n"), 3),
+        "a cap that is no figure": (dict(budget="  idle_usd: none\n"), 20),
+        "a cap beyond a float": (dict(budget="  idle_usd: 1e999\n"), 20),
+        "the shipped 10.00 is no cap": (dict(budget="  idle_usd: 10.00   # shipped\n"), 20),
+        "unless kept on purpose": (dict(budget="  idle_usd: 10.00\n", front="upgrades_declined: [idle_share]\n"), 10),
+        "or beside the share": (dict(budget="  idle_usd: 10.00\n" + share(50)), 10),
+    }
+    got = dict((n, idle_figure(**kw)) for n, (kw, _w) in wanted.items())
+    wrong = dict((n, got[n]) for n, (_k, w) in wanted.items() if got[n] != (w, w))
+    check("idle: what a policy can say of the share, and what it cannot", not wrong, "(fresh, captured): %s" % wrong)
+
+
+@case("idle: the figure is fixed when the run starts, and a run held to $10 is let go")
+def _():
+    def rewrite(p):
+        open(p.run_path, "w").write(p.raw_after.replace("model=sonnet", "model=opus"))
+        p.write_policy("---\nbudget:\n  supervisor: sonnet\n  idle_share: { sonnet: 90 }\n---\n")
+
+    def edited(p):
+        p.raw_after = open(p.run_path).read()
+        rewrite(p)
+
+    def older(cap):
+        def change(data):
+            data.pop("idle_share")
+            data["idle_max"] = cap
+        return change
+    got = {"edited mid-run": idle_figure(edit=edited)[1],
+           "a grown ceiling": idle_figure(captured=lambda d: d.update(spend_max=400_000_000))[1],
+           "held to the shipped 10": idle_figure(captured=older(10_000_000))[1],
+           "held to its own 3": idle_figure(captured=older(3_000_000))[1],
+           "a share nobody could write": idle_figure(captured=lambda d: d.update(idle_share={"T1": "all"}))[1]}
+    check("idle: the figure is fixed when the run starts, and a run held to $10 is let go",
+          got == {"edited mid-run": 20, "a grown ceiling": 20, "held to the shipped 10": 20,
+                  "held to its own 3": 3, "a share nobody could write": 20}, got)
 
 
 def held_at(p, under, over, ts="2026-01-01T00:00:00Z"):
@@ -2223,13 +2262,13 @@ def shipped_defaults_drift(policies):
             agents = HOOK_MODULE.policy_max_agents(p.dir)
             sizes = HOOK_MODULE.policy_run_multipliers(p.dir)
             counts = HOOK_MODULE.policy_run_sizes(p.dir)
-            idle = HOOK_MODULE.policy_idle_max(p.dir)
+            idle = HOOK_MODULE.policy_idle_shares(p.dir)
         finally:
             p.close()
         for what, read, default in (
                 ("run_multiplier", sizes, HOOK_MODULE.DEFAULT_RUN_MULTIPLIER),
                 ("run_size", counts, HOOK_MODULE.DEFAULT_RUN_SIZE),
-                ("idle_usd", idle, HOOK_MODULE.DEFAULT_IDLE_USD * 1000000)):
+                ("idle_share", idle, HOOK_MODULE.DEFAULT_IDLE_SHARE)):
             if read != default or not re.search(r"(?m)^  %s:" % what, text):
                 drift.append((label, what, read, default))
         if tiers != HOOK_MODULE.DEFAULT_TIER_MULTIPLIER:
@@ -2255,11 +2294,11 @@ def _():
         .replace("max_agents: 10", "max_agents: 9", 1)
         .replace("very_long: 4 }", "very_long: 5 }", 1)
         .replace("very_long: 16 }", "very_long: 17 }", 1)
-        .replace("idle_usd: 10.00", "idle_usd: 11.00", 1)})
+        .replace("opus: 75 }", "opus: 76 }", 1)})
     bases = set(re.search(r"(?m)^  task_usd: (\S+)", t).group(1) for t in policies.values())
     check("tiers: the hook's fallbacks are the values the shipped policies write",
           not drift and len(bases) == 1 and [d[1] for d in mutated] == [
-              "run_multiplier", "run_size", "idle_usd", "tier_multiplier", "max_agents"],
+              "run_multiplier", "run_size", "idle_share", "tier_multiplier", "max_agents"],
           "drift: %s; mutated copy caught: %s" % (drift, mutated))
 
 
@@ -2488,7 +2527,7 @@ def _():
 
 @case("checkpoint: spend without progress asks the supervisor before the ceiling")
 def _():
-    p = sup_run()
+    p = sup_run(tasks="- [ ] T1 do a thing  model=sonnet\n- [ ] T2 then another")
     verdict(p, "looping", why="nothing in the tree has changed")
     spend(p, 600_000)           # 60% of the window, no task closed, no repository
     p.invoke()
@@ -4003,6 +4042,14 @@ def _():
                      ("15.00", "15.00"), ("5.0", "5.0"), ("12.50", "12.50")):
         if policy_upgrade.upgraded("---\n" + base % old)[0] != "---\n" + base % new:
             bad.append("task_usd %r became %r" % (old, policy_upgrade.upgraded("---\n" + base % old)[0]))
+    base = "---\nbudget:\n  %s\nother:\n  idle_usd: 10.00\n---\n"
+    share = "idle_share: { haiku: 50, sonnet: 50, opus: 75 }"
+    for old, new in (("idle_usd: 10.00            # spent", share), ("idle_usd: 10.0", "idle_usd: 10.0"),
+                     ("idle_usd: 12.00", "idle_usd: 12.00"),
+                     ("idle_usd: 10.00\n  idle_share: { opus: 60 }", "idle_usd: 10.00\n  idle_share: { opus: 60 }")):
+        if policy_upgrade.upgraded(base % old)[0] != base % new:
+            bad.append("%r became %r" % (old, policy_upgrade.upgraded(base % old)[0]))
+    base = "budget:\n  task_usd: %s\nother:\n  task_usd: 5.00\n---\n\n  task_usd: 5.00\n"
     declined = "---\nupgrades_declined: [wide_ceilings]\n" + base % "5.00"
     if policy_upgrade.upgraded(declined)[0] != declined:
         bad.append("a declined wide_ceilings was applied")
@@ -4219,7 +4266,7 @@ def _():
 LONG_AGO, AHEAD = "2026-01-01T00:00:00Z", "2099-01-01T00:00:00Z"
 
 
-def wide_run(tasks="- [ ] T1 [standard] x", spend_max=40_000_000, captured=True, repo=False, policy=SUP):
+def wide_run(tasks="- [ ] T1 [standard] x  model=sonnet", spend_max=40_000_000, captured=True, repo=False, policy=SUP):
     p = sup_run(tasks=tasks, spend_max=spend_max, policy=policy)
     if repo:
         git_repo(p)
@@ -4245,7 +4292,7 @@ def _():
     results = {}
     for name, captured in (("first turn", False), ("captured", True)):
         p = wide_run(captured=captured)
-        under, over = refused(p, 9_900_000), refused(p, 10_100_000)
+        under, over = refused(p, 19_900_000), refused(p, 20_100_000)
         path = os.path.join(p.dir, ".efficiency", "autopilot.json")
         before = open(path).read() if captured else None
         p.invoke_pretool()
@@ -4264,18 +4311,18 @@ def _():
 @case("idle mid-turn: only with a supervisor, an open task and a figure that is reached")
 def _():
     p = wide_run(policy="---\nbudget:\n  supervisor: off\n---\n")
-    off = refused(p, 10_100_000)
+    off = refused(p, 20_100_000)
     p.close()
     p = wide_run()
     state = p.private()
-    state.pop("idle_max", None)
+    state.pop("idle_share"), state.pop("idle_max")
     with open(os.path.join(p.dir, ".efficiency", "autopilot.json"), "w") as fh:
         json.dump(state, fh)
     older = (refused(p, 19_900_000), refused(p, 20_100_000))
     p.close()
     p = wide_run()
     tick(p, "T1")
-    done = refused(p, 10_100_000, ts=AHEAD)
+    done = refused(p, 20_100_000, ts=AHEAD)
     p.close()
     check("idle mid-turn: only with a supervisor, an open task and a figure that is reached",
           (off, older, done) == (False, (False, True), False),
@@ -4285,12 +4332,12 @@ def _():
 @case("idle: a task closed inside a turn starts the clock, in both halves")
 def _():
     results = {}
-    wave = "\n".join("- [ ] T%d [standard] x files=f%d.py%s" % (i, i, " after=T1,T2" if i > 2 else "")
+    wave = "\n".join("- [ ] T%d [standard] x model=sonnet files=f%d.py%s" % (i, i, " after=T1,T2" if i > 2 else "")
                      for i in range(1, 6))
-    for name, tasks, closed, bar in (("economy", "- [ ] T1 [standard] x\n- [ ] T2 [standard] y", ["T1"], 10),
-                                     ("wave of 2, then of 3", wave, ["T1", "T2"], 30)):
+    for name, tasks, closed, bar in (("economy", "- [ ] T1 [standard] x model=sonnet\n- [ ] T2 [standard] y model=sonnet", ["T1"], 20),
+                                     ("wave of 2, then of 3", wave, ["T1", "T2"], 60)):
         p = sup_run(tasks=tasks, spend_max=40_000_000)
-        if bar == 30:
+        if bar == 60:
             text = p.raw().replace("status: ACTIVE\n", "status: ACTIVE\nmode: fast\n", 1)
             open(p.run_path, "w").write(text)
         verdict(p, "converging")
@@ -4313,8 +4360,8 @@ def _():
     import time
     p = wide_run(repo=True)
     open(os.path.join(p.dir, "a.py"), "w").write("x = 2\n")
-    productive = refused(p, 10_100_000)
-    idle = refused(p, 10_100_000, ts=AHEAD)
+    productive = refused(p, 20_100_000)
+    idle = refused(p, 20_100_000, ts=AHEAD)
     p.invoke()
     asked = calls(p)
     p.close()
@@ -4324,7 +4371,7 @@ def _():
     open(os.path.join(p.dir, "a.py"), "w").write("x = 2\n")
     time.sleep(2.1)
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    spend(p, 10_100_000, ts=now)
+    spend(p, 20_100_000, ts=now)
     time.sleep(1.1)
     p.invoke()
     stop_only = calls(p)
@@ -4337,14 +4384,14 @@ def _():
 @case("idle: what a run's first turn did counts as progress, in both halves")
 def _():
     results = {}
-    two = "- [ ] T1 [standard] x\n- [ ] T2 [standard] y"
+    two = "- [ ] T1 [standard] x model=sonnet\n- [ ] T2 [standard] y model=sonnet"
     for name, repo, act in (("a file changed", True, lambda p: open(os.path.join(p.dir, "a.py"), "w").write("x = 2\n")),
                             ("a task closed", False, lambda p: tick(p, "T1"))):
         row = []
         for ts in (LONG_AGO, AHEAD):          # the spend before the progress, then after it
             p = wide_run(tasks=two, captured=False, repo=repo)
             act(p)
-            row.append(refused(p, 10_100_000, ts=ts))
+            row.append(refused(p, 20_100_000, ts=ts))
             p.invoke()
             row += [calls(p), p.private().get("barren_checkpoints")]
             p.close()
@@ -4398,10 +4445,10 @@ def _():
     p.close()
 
     p = wide_run(repo=True)
-    works = refused(p, 10_100_000, ts=AHEAD)
+    works = refused(p, 20_100_000, ts=AHEAD)
     head = os.path.join(p.dir, ".git", "HEAD")
     os.rename(head, head + ".gone")
-    broken = refused(p, 10_100_000, ts=AHEAD)
+    broken = refused(p, 20_100_000, ts=AHEAD)
     p.close()
     check("idle mid-turn: what counts as a change, and git that does not answer",
           outside is None and all(moves.values()) and not own and not ahead and quiet and works and not broken,
@@ -4415,7 +4462,7 @@ def _():
         p = wide_run(repo=True)
         # Without an agent's work this is idle: the tree last moved before the window's spend.
         state = p.private()
-        spend(p, 10_100_000, ts=AHEAD)
+        spend(p, 20_100_000, ts=AHEAD)
         wt = os.path.join(p.dir, ".claude", "worktrees", "agent-a1")
         subprocess.run(["git", "worktree", "add", "-q", wt], cwd=p.dir, check=True, capture_output=True)
         p.subagent_transcript([("claude-opus-5", {"input_tokens": 0, "output_tokens": 0}, LONG_AGO)])
@@ -4427,13 +4474,13 @@ def _():
         priv = HOOK_MODULE.Private(os.path.join(p.dir, ".efficiency", "autopilot.json"))
         since = "2026-06-01T00:00:00Z"
         stamp = "2026-07-01T00:00:00Z"
-        spend(p, 10_100_000, ts=stamp)
-        idle = HOOK_MODULE.idle_spend(priv, p.dir, p.transcript, 10_100_000, 10_000_000, since)
+        spend(p, 20_100_000, ts=stamp)
+        idle = HOOK_MODULE.idle_spend(priv, p.dir, p.transcript, 20_100_000, 20_000_000, since)
         p.close()
         return bool(found), idle
     mine, other = tried("a1"), tried("b2")
     check("idle mid-turn: this session's agents at work in their own worktrees are progress",
-          mine == (True, 0) and other == (False, 10_100_000), "mine=%s another session's=%s" % (mine, other))
+          mine == (True, 0) and other == (False, 20_100_000), "mine=%s another session's=%s" % (mine, other))
 
 
 @case("idle mid-turn: git is not asked again until the figure can be reached, whatever the cache claims")
@@ -4448,12 +4495,12 @@ def _():
     path, saved = os.environ["PATH"], []
     os.environ["PATH"] = p.bin + os.pathsep + path
     try:
-        spend(p, 12_000_000)
+        spend(p, 24_000_000)
         for _i in range(3):
             p.invoke_pretool()
             saved.append(asked())
         cache = json.load(open(os.path.join(p.dir, ".efficiency", "midturn-cache.json")))
-        spend(p, 21_000_000, ts=AHEAD)
+        spend(p, 31_000_000, ts=AHEAD)
         cache.update(clear=10 ** 12, size=0)
         p.write_midturn_cache(**cache)
         forged = p.decision(p.invoke_pretool()[1])

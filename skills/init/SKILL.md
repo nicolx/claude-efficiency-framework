@@ -48,6 +48,7 @@ reply).
 | no `levels:` key | 0.50.0 | the `levels:` and `queue.gate_skip` section 1 proposes | Without a `quick_gate` a one-line change waits for the full gate, and a note does too without `gate_skip` |
 | `critical` routed to `implement: sonnet` | after 0.57.3 | `implement: opus` | Critical code is written by the model that can judge it, not only designed and reviewed by it. The developer who prefers the saving keeps `sonnet` and adds `critical_implement` to `upgrades_declined` |
 | `task_usd: 5.00` | after 0.58.0 | `task_usd: 40.00` | The ceiling is a safety net, not an obstacle: at $5 it stopped work that was going well. A project that chose 5.00 on purpose adds `wide_ceilings` to `upgrades_declined` |
+| `idle_usd: 10.00` | 0.59.3 | `idle_share: { haiku: 50, sonnet: 50, opus: 75 }` | How long a run may go without progress depends on the task and its model; a fixed $10 was tighter than the ceilings it sat under. A project that chose 10.00 on purpose adds `idle_share` to `upgrades_declined` |
 | `tier_multiplier` with no `hard` | after 0.57.3 | `hard: 2` | A hard task runs on Opus and needs the ceiling for it. Declined with `hard_multiplier` |
 | no `hard` row in `routing` | after 0.57.3 | add the row when the block is edited anyway | Not required: its absence is read as the shipped row, `implement: opus, review: none` |
 | `sensitive` routed to `review: opus` | 0.50.0 | `review: none, ask: never` | The full gate is its check; an agent on every sensitive change was most of the background load |
@@ -309,7 +310,7 @@ budget:
   tier_multiplier: { mechanical: 0.5, standard: 1, hard: 2, sensitive: 2, critical: 4 }
   run_multiplier: { normal: 1, long: 2, very_long: 4 }   # a larger run gets more, of both
   run_size: { long: 6, very_long: 16 }                   # from this many tasks
-  idle_usd: 10.00            # spent with nothing closed or changed: is it going anywhere?
+  idle_share: { haiku: 50, sonnet: 50, opus: 75 }        # % of the task's ceiling, by model, before asking if it goes anywhere
 
 parallel:
   default_mode: auto         # auto | economy | fast

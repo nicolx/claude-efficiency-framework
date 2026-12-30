@@ -114,6 +114,7 @@ SCHED_RE = re.compile(r"\s+(?:after|files)=\S+")
 ROUTE_RE = re.compile(r"\s+(?:model|review)=\S+")
 AFTER_RE = re.compile(r"(?:^|\s)after=(\S+)")
 FILES_RE = re.compile(r"(?:^|\s)files=(\S+)")
+MODEL_RE = re.compile(r"(?:^|\s)model=(\S+)")
 
 # Where `parallel.max_agents` lives. Read once per run, on first sight.
 POLICY_FILE = os.path.join(".efficiency", "policy.md")
@@ -144,12 +145,10 @@ DEFAULT_TIER_MULTIPLIER = {"mechanical": 0.5, "standard": 1.0,
 MAX_TIER_MULTIPLIER = 10.0
 
 # How large a run is, and what that does to its ceilings: the shipped values of
-# `budget.run_multiplier`, `budget.run_size` (from how many tasks) and
-# `budget.idle_usd`. The per-task figure and the continuations are both
+# `budget.run_multiplier` and `budget.run_size` (from how many tasks). The per-task figure and the continuations are both
 # multiplied, once, when the run is captured (`run_size`, `scaled`).
 DEFAULT_RUN_MULTIPLIER = {"normal": 1.0, "long": 2.0, "very_long": 4.0}
 DEFAULT_RUN_SIZE = {"long": 6, "very_long": 16}
-DEFAULT_IDLE_USD = 10.0
 
 # The supervisor (hooks/lib/supervisor.py). A policy without `budget.supervisor`
 # gets this model; `off` restores the hard stops. A project with no policy at
@@ -157,11 +156,16 @@ DEFAULT_IDLE_USD = 10.0
 DEFAULT_SUPERVISOR = "sonnet"
 SUPERVISOR_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._\[\]-]*$")
 
-# The idle checkpoint: `budget.idle_usd` per task at work spent since the last
-# sign of progress — a task closing, or the working tree reaching a state it was
-# never in before — and the supervisor is asked, long before the ceiling. Never
-# later than this share of the window, which decides only where ceilings are small.
-IDLE_PCT = 50
+# The idle checkpoint: what may be spent since the last sign of progress — a task
+# closing, or the working tree reaching a state it was never in before — before
+# the supervisor is asked. A share of the task's own ceiling, which already
+# carries its complexity and the size of the run; the share is the planned
+# model's, because the stronger one is given the work that takes longer to show.
+# A model that is not named, or not known here, has the widest.
+DEFAULT_IDLE_SHARE = {"haiku": 50, "sonnet": 50, "opus": 75}
+IDLE_PCT = 50        # where the share cannot be read, and for a run captured without one
+IDLE_PCT_MAX = 90    # past this the ceiling always comes first: off, without saying so
+OLD_IDLE_MAX = 10_000_000    # the fixed $10 shipped from 0.59.0 to 0.59.2; no run is held to it
 
 # Checkpoints in a row with no progress between them, after which the run stops
 # without asking. The supervisor judges the work; with no work to judge there
@@ -419,7 +423,7 @@ class Private:
             # the per-task ceiling's tier scaling, captured with the plan
             "order", "tiers", "multipliers",
             # how large the run was found to be, and the idle checkpoint's figure
-            "run_size", "run_factor", "idle_max",
+            "run_size", "run_factor", "idle_share", "idle_max",
             # the supervisor — see "checkpoints" below
             "supervisor", "base_head", "seen_states", "progress_open_sig",
             "progress_at", "progress_since_checkpoint", "barren_checkpoints",
@@ -684,6 +688,10 @@ def policy_front(project):
         text = open(os.path.join(project, POLICY_FILE), errors="replace").read()
     except OSError:
         return None
+    return front_lines(text)
+
+
+def front_lines(text):
     lines = text.split("\n")
     if not lines or lines[0].strip() != "---":
         return None
@@ -836,16 +844,48 @@ def policy_run_sizes(project):
     return sizes
 
 
+def policy_idle_shares(project):
+    """`budget.idle_share`: per model, the percentage of a task's ceiling that may go by idle.
+
+    What the policy does not name has the shipped share. What it names and cannot be read has
+    IDLE_PCT: a typo never widens the check, and nothing switches it off."""
+    found = _budget_value(policy_front(project), "idle_share")
+    if found is None:
+        return dict(DEFAULT_IDLE_SHARE)
+    if not isinstance(found, dict):
+        return dict((n, IDLE_PCT) for n in DEFAULT_IDLE_SHARE)
+    shares = {}
+    for name, default in DEFAULT_IDLE_SHARE.items():
+        value = re.match(r"([1-9][0-9]*)\s*%?$", found.get(name, str(default)))
+        shares[name] = min(int(value.group(1)[:9]), IDLE_PCT_MAX) if value else IDLE_PCT
+    return shares
+
+
+def task_idle_shares(run, project):
+    """{id: percentage}, from the model each task is planned for. Captured resolved, so neither an
+    edit of `model=` nor one of the policy moves a run that has started."""
+    shares, by_task = policy_idle_shares(project), {}
+    for _mark, text in run.tasks():
+        found = MODEL_RE.search(text)
+        model = found.group(1).lower() if found else ""
+        by_task[task_id(text)] = shares[next((n for n in shares if n in model), "opus")]
+    return by_task
+
+
 def policy_idle_max(project):
-    """`budget.idle_usd` in micro-dollars. Anything that is not a positive number is the default:
-    the check has no off switch, and half the window bounds it from above whatever this says."""
+    """`budget.idle_usd` in micro-dollars: a cap a project chose for itself, 0 for none.
+
+    Read from the policy as upgraded: the 10.00 that was shipped is no choice of the project's,
+    and stays in the file until a session delivers the rewrite."""
     try:
-        micro = float(_budget_value(policy_front(project), "idle_usd")) * 1000000
-    except (TypeError, ValueError):
-        micro = 0
-    if not math.isfinite(micro) or micro <= 0:
-        micro = DEFAULT_IDLE_USD * 1000000
-    return max(1, int(round(micro)))
+        with open(os.path.join(project, POLICY_FILE), errors="replace") as fh:
+            text = fh.read()
+        sys.path.insert(0, os.path.join(HERE, "lib"))
+        import policy_upgrade
+        micro = float(_budget_value(front_lines(policy_upgrade.upgraded(text)[0]), "idle_usd")) * 1000000
+    except (OSError, TypeError, ValueError):
+        return 0
+    return max(1, int(round(micro))) if math.isfinite(micro) and micro > 0 else 0
 
 
 def run_size(run, plan, project):
@@ -925,6 +965,7 @@ def task_plan(run, project):
             "max_agents": policy_max_agents(project),
             "order": [task_id(text) for _mark, text in run.tasks()],
             "tiers": task_tiers(run),
+            "idle_share": task_idle_shares(run, project),
             "multipliers": policy_tier_multipliers(project)}
 
 
@@ -1309,15 +1350,24 @@ def note_progress(priv, project, run, open_sig):
 def idle_threshold(priv, run):
     """What may be spent with no sign of progress before somebody asks.
 
-    A fixed figure per task at work, however wide the ceiling: it is the check that saves money.
-    Never later than half the window, for a policy whose ceilings are small.
+    Each task at work brings its own ceiling times its own share. Never from `spend_max`, which
+    grows with every tranche. `idle_usd` caps it only where a project wrote a figure of its own.
     """
-    threshold = window_tranche(priv, run) * IDLE_PCT // 100
-    idle_max = priv.get_int("idle_max", 0)   # absent in a run captured before it existed
-    if idle_max > 0:
-        wave = priv.get("wave") if priv.get("mode") == "fast" else None
-        threshold = min(threshold, idle_max * max(1, len(wave) if isinstance(wave, list) else 1))
-    return threshold
+    per_task = priv.get_int("task_spend_max", priv.get_int("spend_max", 0))
+    ids, shares, cap = window_tasks(priv, run), priv.get("idle_share"), priv.get_int("idle_max", 0)
+    if not isinstance(shares, dict):      # captured before the shares existed
+        shares, cap = {}, 0 if cap == OLD_IDLE_MAX else cap
+
+    def share(tid):
+        try:
+            return min(IDLE_PCT_MAX, max(1, int(shares.get(tid, IDLE_PCT))))
+        except (TypeError, ValueError):
+            return IDLE_PCT
+    threshold = sum(window_ceiling(per_task, "economy", [i], priv.data) * share(i) // 100 for i in ids) \
+        if ids else per_task * IDLE_PCT // 100
+    if per_task > 0:
+        threshold = max(1, threshold)
+    return min(threshold, cap * max(1, len(ids))) if cap > 0 else threshold
 
 
 def idle_spend(priv, project, transcript, spent, threshold, since):
@@ -1433,11 +1483,15 @@ def checkpoint(priv, run, project, payload, kind, situation):
 def window_tranche(priv, run):
     """One more window's worth of spend: the ceiling the open window started with."""
     per_task = priv.get_int("task_spend_max", priv.get_int("spend_max", 0))
-    if priv.get("mode") == "fast":
-        wave = priv.get("wave")
-        wave = [str(i) for i in wave] if isinstance(wave, list) else []
-        return window_ceiling(per_task, "fast", wave, priv.data)
-    return window_ceiling(per_task, "economy", first_open(run, priv.data), priv.data)
+    return window_ceiling(per_task, priv.get("mode"), window_tasks(priv, run), priv.data)
+
+
+def window_tasks(priv, run):
+    """The ids the open window is spent on, as captured: a wave, or one task."""
+    if priv.get("mode") != "fast":
+        return first_open(run, priv.data)
+    wave = priv.get("wave")
+    return [str(i) for i in wave] if isinstance(wave, list) else []
 
 
 # ── main ─────────────────────────────────────────────────────────────────────

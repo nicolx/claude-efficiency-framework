@@ -40,9 +40,10 @@ forbids. So when spend cannot be measured here, the call is permitted and the
 Stop hook does what it has always done: stop the run, fail closed, at the
 boundary. Nothing that was enforced before is enforced less.
 
-IT HOLDS THE IDLE CHECK TOO. $10 with no task closed and no file changed is
-judged by the supervisor at a turn's end, and one long turn could go four times
-as far before the ceiling stopped it. So once that figure is reached the calls
+IT HOLDS THE IDLE CHECK TOO. Spend with no task closed and no file changed is
+judged by the supervisor at a turn's end, and one long turn could go on to the
+ceiling with nobody asked. So once the figure is reached (a share of the task's
+ceiling, by the model it is planned for) the calls
 are refused, except the edits that would be the progress, and the turn ends
 where the Stop hook asks. Both halves measure with the Stop hook's `idle_spend`,
 and the last sign of progress is never dated earlier here than there, so a

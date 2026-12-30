@@ -47,6 +47,11 @@ APPLY = [
     # The developer's decision of 2026-12-30: the ceilings are a safety net, not an obstacle.
     ("wide_ceilings", "after 0.58.0", "budget",
      re.compile(r"^(\s+task_usd:\s*)5\.00(\s*(?:#.*)?)$"), r"\g<1>40.00\2"),
+    # The developer's decision of 2026-12-30: how long a run may go without progress depends on the
+    # task and on the model, and a fixed $10 was tighter than the ceilings it sat under.
+    ("idle_share", "0.59.3", "budget",
+     re.compile(r"^(\s+)idle_usd:\s*10\.00\s*(?:#.*)?$"),
+     r"\1idle_share: { haiku: 50, sonnet: 50, opus: 75 }"),
     ("sensitive_review", "0.50.0", "routing",
      re.compile(r"^(\s+sensitive:\s*\{\s*implement:\s*\w+,\s*)review: opus,\s*ask: "
                 r"(?:on_review_blocked|before_done)(\s*\})"),
@@ -54,6 +59,10 @@ APPLY = [
     ("large_lines", "0.53.0", "levels",
      re.compile(r"^\s+large_lines:"), None),
 ]
+
+# An APPLY row that does not touch a policy already holding this line: whoever wrote both lines
+# meant the old one.
+UNLESS = {"idle_share": re.compile(r"^\s+idle_share:")}
 
 # DUE rows: (key, since, what to bring in). The text is read by the session, so it says where the
 # value comes from, not what it means — the charter and init already say that.
@@ -114,7 +123,7 @@ def upgraded(text):
     done, drop = [], set()
     declined = _declined(lines, bounds)
     for rid, since, section, pattern, repl in APPLY:
-        if rid in declined:
+        if rid in declined or rid in UNLESS and any(UNLESS[rid].match(lines[i]) for i in range(*bounds)):
             continue
         for i in range(*bounds):
             if owner.get(i) != section or not pattern.search(lines[i]):

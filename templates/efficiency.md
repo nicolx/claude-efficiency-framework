@@ -91,15 +91,18 @@ budget:
   run_multiplier: { normal: 1, long: 2, very_long: 4 }
   run_size: { long: 6, very_long: 16 }
 
-  # Dollars spent with no task closed and no file changed before the supervisor
-  # below is asked whether the work is going anywhere. Fixed, however wide the
-  # ceiling, and per task at work in a fast wave. Half a window if that is less.
-  # A long turn is held to it too: at the figure it is ended, and judged there.
-  idle_usd: 10.00
+  # What may be spent with no task closed and no file changed before the
+  # supervisor below is asked whether the work is going anywhere: a percentage of
+  # the task's own ceiling, by the model the plan gives it. The ceiling carries
+  # the task's tier and the run's size, so a hard task in a long run has far more
+  # room than a rename. No model named: the widest. 1 to 90. A long turn is held
+  # to it too: at the figure it is ended, and judged there. For a figure in
+  # dollars on top of it, add `idle_usd:`.
+  idle_share: { haiku: 50, sonnet: 50, opus: 75 }
 
   # The ceilings above are checkpoints, not stops. When a task reaches its spend
   # ceiling, the run its continuation budget, a task its fifth continuation
-  # without closing — or idle_usd is spent with nothing closed and nothing
+  # without closing — or idle_share is spent with nothing closed and nothing
   # changed on disk — this model reads the diff and the tool calls and decides
   # whether the work is converging. Converging buys one more tranche of the same
   # size, with no limit on how many; anything else stops the run with its reason.

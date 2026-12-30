@@ -559,10 +559,11 @@ done is handed back to you exactly like one going nowhere. So with `budget.super
 the shipped policy does (`sonnet`), each of them holds a **checkpoint** instead: the hook asks a
 second model whether the work is converging. If it is, the guard grants one more tranche of the same
 size and the run goes on; if not, the run stops with the supervisor's reason. A fourth checkpoint
-fires on **spend without progress** — `idle_usd`, $10 as shipped, since a task last closed or the
-working tree last changed — so a run going nowhere is judged long before its ceiling. It is held
-inside a turn too: once the figure is reached only edits still pass, the turn ends, and the
-supervisor is asked there.
+fires on **spend without progress**, since a task last closed or the working tree last changed. It
+is a share of the task's own ceiling, `idle_share`: half as shipped, three quarters when the plan
+gives the task to Opus. So it grows with the task's tier and the run's size, and a run going nowhere
+is judged before its ceiling. It is held inside a turn too: once the figure is reached only edits
+still pass, the turn ends, and the supervisor is asked there.
 
 There is no cap on tranches, deliberately: a run that keeps producing keeps going. What bounds it:
 
