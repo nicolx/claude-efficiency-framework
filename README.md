@@ -496,10 +496,10 @@ the benefits are real or decorative:
 The per-task ceiling is a safety net, wide on purpose. It ships at **$40.00** for a standard task and
 is switched on from the first day; `tier_multiplier` scales it for the other tiers, from half for
 mechanical work to twice for hard and sensitive work and four times for critical. `run_multiplier`
-then scales the ceilings and the continuations together: twice for a long run (6 tasks, or a critical
-one), four times for a very long one (16 tasks, or mostly hard and critical). Once `run-report` has
-shown you what a task really costs, put a period's worth in `basket_usd` and the base becomes 20% of
-a measurement instead of 20% of a guess.
+then scales the ceilings and the continuations together: twice for a long run (6 tasks),
+four times for a very long one (16 tasks, or mostly hard and critical). Once `run-report` has shown
+you what a task really costs, put a period's worth in `basket_usd` and the base becomes 20% of a
+measurement instead of 20% of a guess.
 
 **`plan-run` is where your attention goes.** You approve a list once: each task with its criticality
 tier, its model, and acceptance criteria a reviewer can check. Everything after that is a

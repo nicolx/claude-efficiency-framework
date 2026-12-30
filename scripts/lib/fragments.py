@@ -29,7 +29,8 @@ WHAT `apply` WRITES, all or nothing: VERSION; "version" in plugin.json;
 plugins[0].source.ref (`v<version>`) and plugins[0].version in marketplace.json;
 a `## [X] — <date>` section in CHANGELOG.md holding the former [Unreleased]
 entries and then the fragment bodies in filename order; and it removes the
-fragments. [Unreleased] keeps its prose and loses its `###` entries, which is
+fragments. The bodies' layout (blank lines, wrapping) is `tidy`'s to put right.
+[Unreleased] keeps its prose and loses its `###` entries, which is
 what scripts/lib/check-changelog.py requires of a release. The date is
 EFFICIENCY_STAMP_DATE, else today.
 
@@ -54,6 +55,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BUMPS = ("none", "patch", "minor", "major")
@@ -107,6 +109,70 @@ def parse(path):
     if not re.search(r"^### \S", body, re.M):
         raise FragmentError("%s: no `### ` heading after the bump line" % path)
     return m.group(1), body.rstrip() + "\n"
+
+
+WIDTH = 100    # .markdownlint.json's line_length
+_ITEM = re.compile(r"^(\s*)(?:[-*+]|\d+[.)])\s+")
+_BLOCK = re.compile(r"\s*(?:[-*+]\s|\d+[.)]\s|#|>|\||```|~~~|=+\s*$|-+\s*$)")
+
+
+def tidy(body):
+    """The body as markdownlint wants it: blank lines around headings and lists, long lines wrapped.
+
+    Layout is the stamp's to write, like the number: a delivery used to go red at the end of its
+    wait over a line of 101 characters, and the commit that fixed it asked for a new review. Only
+    layout: code, tables and quotes stay as they are, a paragraph with no line too long is not
+    touched, and one that cannot be wrapped without a line reading as something else is left for
+    the gate to name."""
+    out, block, fence, in_list = [], [], "", False
+
+    def flush():
+        if block and any(len(l) > WIDTH for l in block):
+            item = _ITEM.match(block[0])
+            first = item.group(0) if item else re.match(r"\s*", block[0]).group(0)
+            rest = " " * len(first)
+            text = " ".join([block[0][len(first):]] + [l.strip() for l in block[1:]])
+            wrapped = textwrap.wrap(text, WIDTH, initial_indent=first, subsequent_indent=rest,
+                                    break_long_words=False, break_on_hyphens=False)
+            hard_break = any(l.endswith(("  ", "\\")) for l in block[:-1])
+            if not hard_break and not any(_BLOCK.match(l) for l in wrapped[1:]):
+                block[:] = wrapped
+        out.extend(block)
+        block.clear()
+
+    def gap():
+        flush()
+        if out and out[-1].strip():
+            out.append("")
+    for line in body.split("\n"):
+        mark = re.match(r"\s*(```|~~~)", line)
+        if fence or mark:
+            flush()
+            out.append(line)
+            if mark and (not fence or fence == mark.group(1)):
+                fence = "" if fence else mark.group(1)
+        elif not line.strip():
+            flush()
+            out.append(line)
+        elif re.match(r"#{1,6}\s", line):
+            gap()
+            out.extend([line, ""])
+            in_list = False
+        elif _ITEM.match(line):
+            if not in_list:
+                gap()
+            flush()
+            block.append(line)
+            in_list = True
+        elif re.match(r"\s*[|>]", line):
+            flush()
+            out.append(line)
+        else:
+            if in_list and not block and not line.startswith(" "):
+                in_list = False
+            block.append(line)
+    flush()
+    return re.sub(r"(?m)(^#{1,6}\s.*\n\n)\n+", r"\1", "\n".join(out)).strip("\n") + "\n"
 
 
 def next_version(base, bumps):
@@ -212,7 +278,7 @@ def apply(root="."):
         version = next_version(base, [b for b, _ in parsed])
         with open(os.path.join(root, CHANGELOG), encoding="utf-8") as fh:
             changelog = fh.read()
-        edits = {CHANGELOG: fold(changelog, [body for _, body in parsed], version, stamp_date())}
+        edits = {CHANGELOG: fold(changelog, [tidy(body) for _, body in parsed], version, stamp_date())}
         if version:
             edits.update(version_edits(root, version))
     except (FragmentError, OSError) as e:
@@ -418,6 +484,20 @@ def selftest():
     tmp = tempfile.mkdtemp()
     os.environ["EFFICIENCY_STAMP_DATE"] = "2026-01-02"
     try:
+        long = "word " * 30
+        for name, body, want in [
+                ("blank lines", "### A\n- one\n- two\n### B\ntext\n- item\n",
+                 "### A\n\n- one\n- two\n\n### B\n\ntext\n\n- item\n"),
+                ("a long item", "### A\n\n- %send\n  more.\n- short\n" % long,
+                 "### A\n\n- %s\n  %send more.\n- short\n" % (("word " * 19).strip(), "word " * 11)),
+                ("a long paragraph", "### A\n\n%send\n" % long,
+                 "### A\n\n%s\n%send\n" % (("word " * 20).strip(), "word " * 10)),
+                ("code is not text", "### A\n\n```\n# x\n%s\n- y\n```\n" % long.strip(), None),
+                ("nor a table", "### A\n\n| a |\n|---|\n| %s |\n" % long, None),
+                ("a wrap that would start a list", "### A\n\n%s- %s\n" % ("word " * 20, "word " * 5 + "x"), None),
+                ("nothing to do", "### A\n\n- one\n  two, short\n  lines\n\n  a second paragraph\n", None)]:
+            expect("tidy: " + name, tidy(body), want or body)
+            expect("tidy twice: " + name, tidy(tidy(body)), want or body)
         for base, bumps, want in [("0.40.1", ["patch"], "0.40.2"), ("0.40.1", ["patch", "minor"], "0.41.0"),
                                   ("0.40.1", ["major"], "0.41.0"), ("1.2.3", ["major"], "2.0.0"),
                                   ("1.2.3", ["minor", "patch"], "1.3.0"),

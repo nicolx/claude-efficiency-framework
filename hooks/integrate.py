@@ -72,7 +72,9 @@ The proof is keyed on the branch's own patch as well as on its tip: a clean
 rebase gives the same changes a new sha, and the queue must not ask for the same
 review again. A PASS recorded for a patch (`git patch-id --verbatim` of
 base...tip, same base) holds for any tip carrying that patch; a changed hunk, an
-added commit or a whitespace-only edit is another patch and has no proof. The
+added commit or a whitespace-only edit is another patch and has no proof, with
+one exception (`review_id`): the paths of `queue.review_skip` (release notes) and
+where the lines of a paragraph break in Markdown no critical pattern names. The
 proof is kept in the repository of the branch the reviewer's diffs end in, which
 is not always the one its session was in.
 """
@@ -289,7 +291,7 @@ def cmd_submit(cwd, args):
     proof = None
     if critical:
         tip = git("rev-parse", branch, cwd=cwd)[1]
-        proof = review_proof(d, tip, e["base"], cwd)
+        proof = review_proof(d, tip, e["base"], cwd, project)
         if not proof:
             return fail("%s is critical-tier work (a lane opened --critical, or it touches a path the "
                         "policy declares critical), so it integrates only after its own review, and "
@@ -297,7 +299,8 @@ def cmd_submit(cwd, args):
                         "is recorded for its current tip %s%s. Delegate to the efficiency:reviewer "
                         "agent, from this branch's worktree, with `git diff %s...%s` and the task's "
                         "acceptance criteria; fix what it asks for and commit (a changed diff needs a "
-                        "new review; a clean rebase keeps it); on PASS submit again. Nobody else needs to approve it.%s"
+                        "new review; a clean rebase, a re-wrapped paragraph or a queue.review_skip "
+                        "file keeps it); on PASS submit again. Nobody else needs to approve it.%s"
                         % (branch, tip[:8], " (--reviewed does not stand in for it)"
                            if "--reviewed" in args else "", e["base"], branch,
                            review_diagnosis(d, branch, tip, e["base"])))
@@ -431,22 +434,23 @@ def review_diagnosis(d, branch, tip, base):
         return OLD_HOOK
 
 
-def patch_id(cwd, base, tip):
+def patch_id(cwd, base, tip, paths=()):
     """The id of the patch `tip` adds to `base`, or None.
 
     Taken from the diff against the merge base, so a clean rebase of the same
     changes onto a moved base gives the same id and any other change does not.
     `--verbatim` keeps whitespace significant: without it an indentation-only edit
     (re-indented Python) would keep a PASS it never earned. The diff is spelled out
-    so no user config (prefixes, external diff, textconv) can change what is hashed."""
+    so no user config (prefixes, external diff, textconv) can change what is hashed.
+    With `paths`, only their part of it."""
     code, mb = git("merge-base", base, tip, cwd=cwd)
     if code != 0 or not mb:
         return None
     try:
         diff = subprocess.run(
-            ["git", "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "diff",
+            ["git", "--literal-pathspecs", "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "diff",
              "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--full-index",
-             "--binary", "-U3", mb, tip], cwd=cwd, capture_output=True, timeout=120)
+             "--binary", "-U3", mb, tip, "--"] + list(paths), cwd=cwd, capture_output=True, timeout=120)
         if diff.returncode != 0 or not diff.stdout.strip():
             return None
         pid = subprocess.run(["git", "patch-id", "--verbatim"], cwd=cwd, input=diff.stdout,
@@ -457,14 +461,105 @@ def patch_id(cwd, base, tip):
     return fields[0] if pid.returncode == 0 and fields else None
 
 
-def review_proof(d, tip, base=None, cwd=None):
+_FENCE = re.compile(r"\s*(?:(?:[-*+]|\d+[.)])\s+)*(`{3,}|~{3,})")
+_RAW_HTML = re.compile(r"<(?:!--|pre|script|style|textarea)", re.I)
+# A line that is not the text of a paragraph, or that starts something of its own.
+_OWN_LINE = re.compile(r"\s*(?:#|>|<|\[[^\]]+\]:|[=\s]+$|(?:[-*_]\s*){2,}$)|.*\|")
+_MARKER = re.compile(r"\s*(?:[-*+]|\d+[.)])(?:\s|$)")
+
+
+def prose(text):
+    """Markdown with each paragraph on one line: equal for two texts that differ only in where the
+    lines of a paragraph break. All that whitespace can change the meaning of stays as it is:
+    frontmatter, code, tables, quotes, HTML, headings, list markers with their indent, hard breaks."""
+    if _RAW_HTML.search(text):
+        return text
+    out, fence, front, joinable = [], "", False, False
+    for i, line in enumerate(text.split("\n")):
+        if front or (i == 0 and line.rstrip() == "---"):
+            front = i == 0 or line.rstrip() not in ("---", "...")
+            out.append(line)
+            continue
+        mark = _FENCE.match(line)
+        if fence:
+            if mark and mark.group(1).startswith(fence) and not line.strip().strip(fence[0]):
+                fence = ""
+            out.append(line)
+            joinable = False
+        elif mark:
+            fence, joinable = mark.group(1), False
+            out.append(line)
+        elif not line.strip() or _OWN_LINE.match(line):
+            out.append(line)
+            # What follows a line of HTML or a quote belongs to it, up to the next blank line.
+            joinable = None if line.strip() and (joinable is None or line.lstrip()[:1] in "<>") else False
+        elif joinable is None:
+            out.append(line)
+        elif _MARKER.match(line):
+            out.append(line)
+            joinable = True
+        elif joinable and not out[-1].endswith(("  ", "\\")):
+            out[-1] = out[-1].rstrip() + " " + line.lstrip()
+        else:
+            # Indented four or more with no paragraph open: code.
+            joinable = joinable or not re.match(r" {4}| {0,3}\t", line)
+            out.append(line)
+    return "\n".join(out)
+
+
+def review_id(cwd, project, base, tip):
+    """What a review of this change is about, as an id: `patch_id` less what needs no second look.
+
+    Left out: the paths of `queue.review_skip`, and in Markdown no critical pattern names, where a
+    paragraph's lines break. A re-wrapped paragraph and a reworded release note were each buying
+    the whole review again. The patterns come from the main checkout, and are part of the id: a
+    branch cannot exempt itself, nor a pattern added later reach back to an older PASS. None when
+    nothing reviewable is left, or on any doubt: then only `patch_id` counts."""
+    import fnmatch
+    try:
+        critical = lanes.tier_patterns(project, "critical")
+        skip = lanes.policy_list(project, "queue", "review_skip")
+        skipped = [lanes.strict_glob(p) for p in skip]
+        code, mb = git("merge-base", base, tip, cwd=cwd)
+        if code != 0 or not mb:
+            return None
+
+        def read_git(*args):
+            return subprocess.run(["git"] + list(args), cwd=cwd, capture_output=True, timeout=120,
+                                  check=True).stdout.decode("utf-8")
+
+        def words(sha, mode):
+            text = "absent" if mode == "000000" else "text " + prose(read_git("cat-file", "blob", sha))
+            return hashlib.sha256(text.encode("utf-8")).hexdigest()
+        fields = read_git("diff", "--raw", "-z", "--no-renames", "--no-abbrev", mb, tip).split("\0")
+        verbatim, rows = [], []
+        for row, path in zip(fields[::2], fields[1::2]):
+            old, new, old_sha, new_sha, _status = row.lstrip(":").split()
+            if path == lanes.POLICY or any(fnmatch.fnmatch(path, p) for p in critical):
+                verbatim.append(path)
+            elif any(p.match(path) for p in skipped):
+                continue
+            elif path.endswith(".md") and {old, new} <= {"000000", "100644", "100755"}:
+                rows.append([path, old, new, words(old_sha, old), words(new_sha, new)])
+            else:
+                verbatim.append(path)
+        rest = patch_id(cwd, base, tip, verbatim) if verbatim else ""
+        if rest is None or not (verbatim or rows):
+            return None
+        return hashlib.sha256(json.dumps([rest, rows, critical, skip]).encode("utf-8")).hexdigest()
+    except (OSError, subprocess.SubprocessError, ValueError, re.error):
+        return None
+
+
+def review_proof(d, tip, base=None, cwd=None, project=None):
     """The recorded PASS for this change, or None.
 
     A record for exactly this commit decides: a later verdict on the same commit
     replaces an earlier one. Failing that, a verdict recorded against the same
     patch on the same base counts (`via: "patch-id"`): a clean rebase makes a new
     tip of unchanged work, and three opus reviews per rebase were the cost of not
-    knowing it. The newest verdict for that patch is the one that counts, so a later
+    knowing it. So does one on the same `review_id` (`via: "review-id"`).
+    The newest verdict on either is the one that counts, so a later
     CHANGES REQUESTED withdraws an earlier PASS, on its own commit too. A record without a patch id (made
     before this existed) is good for its own commit only."""
     if not d or not tip:
@@ -476,21 +571,23 @@ def review_proof(d, tip, base=None, cwd=None):
         if rec.get("patch_id"):
             # A newer verdict on the same patch withdraws this one, whatever commit it was
             # given on: the branch may have been put back to this tip after it.
-            newest = newest_verdict(d, rec["patch_id"], rec.get("base"))
+            newest = newest_verdict(d, rec["patch_id"], rec.get("review_id"), rec.get("base"))
             if newest and newest.get("verdict") != "PASS":
                 return None
         return rec
     if not base or not cwd:
         return None
     pid = patch_id(cwd, base, tip)
-    newest = newest_verdict(d, pid, base) if pid else None
+    rid = review_id(cwd, project, base, tip) if project else None
+    newest = newest_verdict(d, pid, rid, base)
     if newest and newest.get("verdict") == "PASS":
-        return dict(newest, via="patch-id")
+        return dict(newest, via="patch-id" if pid and newest.get("patch_id") == pid else "review-id")
     return None
 
 
-def newest_verdict(d, pid, base):
-    """The latest recorded review, whatever its verdict, of this patch on this base."""
+def newest_verdict(d, pid, rid, base):
+    """The latest recorded review, whatever its verdict, of this patch or this `review_id` on this
+    base."""
     best = None
     try:
         names = os.listdir(reviews_dir(d))
@@ -500,7 +597,9 @@ def newest_verdict(d, pid, base):
         if not n.endswith(".json"):
             continue
         r = ship.read(os.path.join(reviews_dir(d), n))
-        if not isinstance(r, dict) or r.get("patch_id") != pid or r.get("base") != base:
+        if not isinstance(r, dict) or r.get("base") != base:
+            continue
+        if not (pid and r.get("patch_id") == pid or rid and r.get("review_id") == rid):
             continue
         try:
             at = float(r.get("at") or 0)
@@ -818,6 +917,9 @@ def hook_subagent_stop(payload):
         pid = patch_id(cwd, base, tip)
         if pid:
             record["patch_id"] = pid
+        rid = review_id(cwd, project, base, tip)
+        if rid:
+            record["review_id"] = rid
     ship.write(os.path.join(reviews_dir(d), tip + ".json"), record)
 
 

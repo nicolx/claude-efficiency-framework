@@ -2445,6 +2445,148 @@ def case_review_survives_a_clean_rebase():
         r.done()
 
 
+DOC = """---
+name: x
+tools:
+  - a
+---
+
+# Title
+
+A paragraph of words that
+goes on for two lines.
+
+- an item that also
+  goes on
+  - nested
+
+```yaml
+key:
+  sub: 1
+```
+
+| a | b |
+|---|---|
+"""
+
+
+def case_review_outlives_layout_and_release_notes():
+    """After a PASS, where a paragraph's lines break and a release note's words are not what was
+    reviewed. Everything else is, whitespace that means something included."""
+    extra = '  review_skip: ["changes/**"]\ntiers:\n  critical: ["code.py", "core/**", "changes/core.md"]\n'
+    r = Repo(policy_extra=extra)
+    try:
+        for n, text in (("old.md", DOC), ("core/rules.md", DOC), ("changes/core.md", "a note\n"),
+                        ("changes/gone.md", "x\n")):
+            os.makedirs(os.path.dirname(os.path.join(r.dir, n)), exist_ok=True)
+            r.write(n, text)
+        r.git("add", "-A")
+        r.git("commit", "-q", "-m", "docs")
+        files = {"code.py": "def f():\n    return 1\n", "new.md": DOC, "old.md": DOC + "\nMore.\n",
+                 "core/rules.md": DOC + "\nMore.\n", "changes/n.md": "a note\n", "changes/core.md": "a note, two\n"}
+        wt, br = review_lane(r, files=files)
+        r.review(wt)
+        t = r.git("rev-parse", br)
+        main_policy = open(os.path.join(r.dir, ".efficiency", "policy.md")).read()
+
+        def tried(edits, main=None):
+            """How the PASS on `t` covers `t` plus `edits`: the entry's `via`, or refused."""
+            r.git("reset", "-q", "--hard", t, cwd=wt)
+            for n, change in edits.items():
+                path = os.path.join(wt, n)
+                if change is None:
+                    os.remove(path)
+                    continue
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                old = open(path).read() if os.path.exists(path) else ""
+                new = change if isinstance(change, str) else old.replace(*change)
+                assert new != old, n
+                with open(path, "w") as fh:
+                    fh.write(new)
+            r.git("add", "-A", cwd=wt)
+            r.git("commit", "-q", "-m", "after the review", cwd=wt)
+            if main:
+                r.write(".efficiency/policy.md", main)
+            code, _out = submit_critical(r)
+            via = (r.entry(br).get("reviewed") or {}).get("via") if code == 0 else "refused"
+            r.write(".efficiency/policy.md", main_policy)
+            if code == 0:
+                os.remove(os.path.join(r.dir, ".git", "efficiency", "queue", "entry-%s.json" % br))
+            return via
+        wrap, item = ("words that\ngoes", "words\nthat goes"), ("also\n  goes on", "also goes\n  on")
+        wider = main_policy.replace('"changes/**"', '"changes/**", "app.txt"')
+        kept = {"a paragraph": {"old.md": wrap}, "a list item, in a new file": {"new.md": item},
+                "a note reworded": {"changes/n.md": "another\n"}, "a note added": {"changes/m.md": "x\n"},
+                "a note removed": {"changes/gone.md": None}}
+        got = dict((n, tried(e)) for n, e in kept.items())
+        check("a PASS outlives a re-wrapped paragraph and a release note",
+              all(v == "review-id" for v in got.values()), got)
+        lost = {"a word": {"old.md": ("two lines", "three lines")},
+                "frontmatter": {"old.md": ("tools:\n  - a", "tools:\n    - a")},
+                "code in a fence": {"old.md": ("  sub: 1", "    sub: 1")},
+                "a nested item's indent": {"old.md": ("  - nested", "- nested")},
+                "a table's row": {"old.md": ("| a | b |\n|", "| a | b | |")},
+                "a critical document re-wrapped": {"core/rules.md": wrap},
+                "a critical note": {"changes/core.md": "other\n"},
+                "code, beside a note": {"changes/n.md": "another\n", "code.py": "def f():\n\treturn 1\n"},
+                "a file nobody saw": {"app.txt": "four\n"},
+                "a branch that exempts itself": {".efficiency/policy.md": wider, "app.txt": "four\n"}}
+        got = dict((n, tried(e)) for n, e in lost.items())
+        got["a pattern added after the PASS"] = tried({"changes/n.md": "another\n", "app.txt": "four\n"}, main=wider)
+        check("…and nothing else", all(v == "refused" for v in got.values()), got)
+
+        # The newest verdict counts whichever id it matches, on the way back to the reviewed tip too.
+        r.git("reset", "-q", "--hard", t, cwd=wt)
+        with open(os.path.join(wt, "changes", "n.md"), "w") as fh:
+            fh.write("another\n")
+        r.git("commit", "-qam", "reword", cwd=wt)
+        r.review(wt, text="No.\n\n**CHANGES REQUESTED**")
+        set_at(r, t, 100)
+        set_at(r, r.git("rev-parse", br), 200)
+        there = submit_critical(r)[0]
+        r.git("reset", "-q", "--hard", t, cwd=wt)
+        check("a later CHANGES REQUESTED on the reworded change withdraws the PASS on the first",
+              there != 0 and submit_critical(r)[0] != 0)
+        # A record from a hook that knew no review id.
+        path = os.path.join(r.dir, ".git", "efficiency", "queue", "reviews", t + ".json")
+        for n in os.listdir(os.path.dirname(path)):
+            if n.endswith(".json") and n != t + ".json":
+                os.remove(os.path.join(os.path.dirname(path), n))
+        rec = json.load(open(path))
+        rec.pop("review_id")
+        json.dump(rec, open(path, "w"))
+        check("a record with no review id is good for its own change only", tried({"old.md": wrap}) == "refused")
+    finally:
+        r.done()
+    r = Repo(policy_extra=extra)
+    try:
+        wt, br = review_lane(r, files={"changes/n.md": "a note\n"})
+        r.review(wt)
+        with open(os.path.join(wt, "changes", "n.md"), "w") as fh:
+            fh.write("another\n")
+        r.git("commit", "-qam", "reword", cwd=wt)
+        check("a critical lane that is nothing but a note has nothing else to match on", submit_critical(r)[0] != 0)
+    finally:
+        r.done()
+
+
+def case_prose_joins_paragraphs_only():
+    sys.path.insert(0, HERE)
+    import integrate
+    same = [("a b\nc d", "a b c\nd"), ("- a b\n  c", "- a\n  b c"), ("a\nb\n\nc", "a b\n\nc"),
+            ("1. a\n   b", "1. a b"), ("> q\n\na\nb", "> q\n\na b")]
+    differ = [("a  \nb", "a b"), ("a\\\nb", "a\\ b"), ("a\n\nb", "a b"), ("a\n\n    b\n    c", "a\n\n    b c"),
+              ("> a\nb\nc", "> a\nb c"), ("a\n# b", "a # b"), ("a\n- b", "a - b"), ("a\n---\nb", "a ---\nb"),
+              ("a | b\nc", "a | b c"), ("```\na\nb\n```", "```\na b\n```"), ("- ```\n  a\n  b\n  ```", "- ```\n  a b\n  ```"),
+              ("````\n```\na\nb\n````", "````\n```\na b\n````"), ("```\na\nb", "```\na b"), ("<div>\na\nb\n</div>", "<div>\na b\n</div>"),
+              ("<pre>\n\na\nb\n</pre>", "<pre>\n\na b\n</pre>"), ("---\na: 1\nb: 2\n---", "---\na: 1 b: 2\n---"),
+              ("[x]: http://a\nb", "[x]: http://a b"), ("a b", "a  b"), ("a\n1. b", "a 1. b")]
+    bad = [p for p in same if integrate.prose(p[0]) != integrate.prose(p[1])]
+    bad += [p for p in differ if integrate.prose(p[0]) == integrate.prose(p[1])]
+    check("prose joins the lines of a paragraph and touches nothing whose whitespace means something",
+          not bad, bad)
+
+
 def case_review_refusal_says_why():
     """G-VERDICT-FIRST-LINE: the refusal used to blame an old hook whatever happened,
     while hook.log said the hook ran and read no verdict. Now it says which."""
@@ -4124,7 +4266,8 @@ CASES = [case_options_before_the_command_runs, case_two_lanes_integrate_in_order
          case_local_commits_are_not_the_queues_to_rebase,
          case_no_stamp_declared, case_stamp_commits_once, case_gate_skip, case_gate_is_proportional, case_one_deploy_for_the_whole_queue, case_the_question_survives_the_wait, case_steps_put_off_are_never_lost, case_a_rolled_back_deploy_freezes, case_quick_gate_on_the_other_two_paths, case_stamp_fails, case_gate_red_after_stamp,
          case_stamp_without_changes, case_resubmit_with_no_new_work_is_a_noop, case_stamp_base_moved_during_resume,
-         case_two_stamped_lanes_either_order, case_review_survives_a_clean_rebase,
+         case_two_stamped_lanes_either_order, case_review_survives_a_clean_rebase, case_review_outlives_layout_and_release_notes,
+         case_prose_joins_paragraphs_only,
          case_review_refused_when_the_patch_changed,
          case_review_refusal_says_why,
          case_merge_failure_leaves_lane_untouched, case_lane_untouched_on_every_failure,

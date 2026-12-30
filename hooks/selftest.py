@@ -1773,7 +1773,7 @@ def _():
         return "\n".join("- [ ] T%d [%s] x" % (i + 1, t) for i, t in enumerate(tiers))
     s = "standard"
     wanted = [(5, "normal"), (6, "long"), (15, "long"), (16, "very_long"),
-              (lines("critical"), "long"), (lines("hard"), "normal"), (lines("hard", "hard"), "very_long"),
+              (lines("critical"), "normal"), (lines("critical", s, s), "normal"), (lines("hard"), "normal"), (lines("hard", "hard"), "very_long"),
               (lines("hard", "critical", s), "very_long"), (lines("hard", "hard", s, s), "normal"),
               (lines("hard", "hard", "hard", s, s, s), "long"), (lines(*["sensitive"] * 5), "normal")]
     got = []
@@ -1945,7 +1945,7 @@ def _():
         "standard, opus": (one("standard", "opus"), None, 30),
         "hard, opus": (one("hard", "opus"), None, 60),
         "a full model id": (one("hard", "claude-opus-5-6"), None, 60),
-        "critical, opus: a long run": (one("critical", "opus"), None, 240),
+        "critical, opus": (one("critical", "opus"), None, 120),
         "no model": (one("standard", ""), None, 30),
         "a model nobody knows": (one("standard", "inherit"), None, 30),
         "a wave, each its own": (wave, "fast", 50),
@@ -2312,8 +2312,7 @@ def _():
     }
     check("tiers: a policy with no tier_multiplier gets the shipped defaults",
           results["no budget block"] == (DEFAULTS, int(DEFAULTS["critical"] * 1_000_000))
-          # and, with no `run_multiplier` either, the size a critical task gives by default
-          and results["budget without the key"] == (DEFAULTS, int(DEFAULTS["critical"] * 2_000_000)),
+          and results["budget without the key"] == (DEFAULTS, int(DEFAULTS["critical"] * 1_000_000)),
           "got %s" % results)
 
 

@@ -86,8 +86,8 @@ budget:
   # A larger run gets more room: this multiplies every task's ceiling AND the
   # continuations. The size comes from the approved list, read once at the start:
   # very_long from that many tasks, or when most of them (two at least) are hard
-  # or critical; long from that many, or with one critical task; else normal. The
-  # plan shows it, and `size:` in the run file is the developer's own choice.
+  # or critical; long from that many; else normal. The plan shows it, and `size:`
+  # in the run file is the developer's own choice.
   run_multiplier: { normal: 1, long: 2, very_long: 4 }
   run_size: { long: 6, very_long: 16 }
 
@@ -259,6 +259,10 @@ queue:
   # outside, or a stamp that writes outside, and it runs. `*` stays in one directory, `**`
   # crosses them; both sides of a rename count. Declare only what your gate truly ignores.
   gate_skip: []
+  # Path patterns whose changes after a review do not call for another one: release
+  # notes, for instance. Re-wrapping a paragraph of Markdown never does. A path
+  # that is critical, and this file, always do. Read from the main checkout.
+  review_skip: []
   # One full gate at a time on this machine, across every project: how long one waits for
   # another's, in seconds, before running anyway. 0: never wait. A quick gate never does.
   gate_wait: 1800

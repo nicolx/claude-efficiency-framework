@@ -123,9 +123,9 @@ From `budget` in `.efficiency/policy.md`:
 - The run's size multiplies every ceiling **and** the continuations, by
   `run_multiplier` (absent: normal 1, long 2, very long 4). `very_long` from
   `run_size.very_long` tasks (absent: 16), or when more than half of them, two at
-  least, are `hard` or `critical`; `long` from `run_size.long` (absent: 6), or with
-  one `critical` task; otherwise `normal`. The hook works it out from the list by
-  this rule. Write the **base** figures in the run file: it does the multiplying.
+  least, are `hard` or `critical`; `long` from `run_size.long` (absent: 6);
+  otherwise `normal`. The hook works it out from the list by this rule. Write the
+  **base** figures in the run file: it does the multiplying.
 - In fast mode, a wave's ceiling is the sum of its tasks' ceilings.
 
 State the ceilings in dollars when you present the list — already multiplied by

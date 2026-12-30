@@ -123,6 +123,8 @@ python3 .efficiency/integrate.py status
   `npm ci && npm test`).
 - A policy may declare `queue.gate_skip`, path patterns its gate never reads: a branch whose every
   changed file matches one lands without the gate, and `--wait` says `gate: skipped`.
+- After a critical branch's PASS, re-wrapping a paragraph of Markdown or changing a file that matches
+  `queue.review_skip` (release notes) keeps it. Any other change needs a new review.
 - **A conflict or a red gate** concerns only that lane. The queue moves on, and a forked resume of
   the lane's own session is started to fix it (§ 28) and to integrate again. The attempts are
   counted by the queue, not by the lane. Past `queue.fix_retries`, the entry stops and says why:

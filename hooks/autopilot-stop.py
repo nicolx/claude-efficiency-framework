@@ -895,6 +895,7 @@ def run_size(run, plan, project):
     not: the fingerprint ignores the marks too, and a run whose first turn closed a task would
     otherwise be one size to the PreToolUse hook and another at the first Stop. "Mostly" hard or
     critical is more than half and at least two, or a single critical task would be a very long run.
+    One critical task does not make a run longer: its own ceiling is already four times a standard one.
     """
     factors = policy_run_multipliers(project)
     named = re.sub(r"[\s-]+", "_", run.get("size").strip().lower())
@@ -903,11 +904,10 @@ def run_size(run, plan, project):
     limits = policy_run_sizes(project)
     total = len(run.tasks())
     tiers = [str(t).lower() for t in plan["tiers"].values()]
-    critical = tiers.count("critical")
-    heavy = critical + tiers.count("hard")
+    heavy = tiers.count("critical") + tiers.count("hard")
     if (limits["very_long"] and total >= limits["very_long"]) or (heavy >= 2 and heavy * 2 > total):
         size = "very_long"
-    elif (limits["long"] and total >= limits["long"]) or critical:
+    elif limits["long"] and total >= limits["long"]:
         size = "long"
     else:
         size = "normal"

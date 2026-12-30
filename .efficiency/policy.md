@@ -14,6 +14,7 @@ queue:
   # measurement sections get their numbers, release fragments (changes/*.md)
   # become the version and the CHANGELOG section (CLAUDE.md rule 6).
   queue_stamp: "python3 scripts/lib/new-sections.py apply && python3 scripts/lib/fragments.py apply"
+  review_skip: ["changes/**"]   # a release note reworded after the PASS is not a new review
 
 # What "delivered" means here. An integration whose stamp bumps VERSION releases
 # it — tag, push, verify on origin (CLAUDE.md rule 6) — and then brings the
