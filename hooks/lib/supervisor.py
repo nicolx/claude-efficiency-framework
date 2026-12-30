@@ -32,6 +32,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 
 # Set in the supervisor's environment, and read by the autopilot hooks, which
 # stand aside under it. The call already runs in an empty directory with no
@@ -116,6 +117,72 @@ def state_signature(project):
         except OSError:
             pass
     return h.hexdigest()
+
+
+def _touched(path):
+    """When the file last changed, its name and its presence included; for one that is gone, when
+    the nearest directory still there did. 0 when nothing says, or when it says the future."""
+    while not os.path.lexists(path) and os.path.dirname(path) != path:
+        path = os.path.dirname(path)
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return 0.0
+    now = time.time()
+    return max([t for t in (st.st_mtime, st.st_ctime) if t <= now] or [0.0])
+
+
+def last_change(project):
+    """When the work last moved: the newest changed or new file, or HEAD, as an epoch.
+
+    The *when* of `state_signature`, and cheap enough to ask between two tool calls. One
+    `status`, without the index refresh that could take the lock from the agent's own commit.
+    None outside a git repository; raises when a repository is there and git does not answer,
+    because "nothing changed" is not what that means.
+    """
+    if not is_repo(project):
+        here = os.path.realpath(project)
+        while here != os.path.dirname(here):
+            if os.path.lexists(os.path.join(here, ".git")):
+                raise RuntimeError("git does not answer in %s" % project)
+            here = os.path.dirname(here)
+        return None
+    top = _git(project, "rev-parse", "--show-toplevel")
+    log = _git(project, "rev-parse", "--git-path", "logs/HEAD")
+    out = _git(project, "--no-optional-locks", "status", "--porcelain", "-z", "--no-renames",
+               "--untracked-files=all", "--", ".", EXCLUDE)
+    if top is None or log is None or out is None:
+        raise RuntimeError("git does not answer in %s" % project)
+    top = top.rstrip("\n")
+    when = [_touched(os.path.join(top, entry[3:])) for entry in out.split("\0") if entry]
+    log = os.path.join(project, log.rstrip("\n"))
+    if os.path.exists(log):
+        when.append(_touched(log))
+    else:
+        stamp = (_git(project, "log", "-1", "--format=%ct") or "").strip()
+        when.append(float(stamp) if stamp.isdigit() and float(stamp) <= time.time() else 0.0)
+    return max(when)
+
+
+def agents_change(project, transcript):
+    """`last_change` over the worktrees this session's subagents work in, or 0.
+
+    A subagent with `isolation: worktree` moves nothing in the session's own tree. Its worktree
+    is `agent-<id>` and its transcript `<session>/subagents/agent-<id>.jsonl`, the same id (§ 26),
+    which is what tells this session's agents from another's.
+    """
+    base = transcript[:-len(".jsonl")] if (transcript or "").endswith(".jsonl") else ""
+    try:
+        mine = {n[:-len(".jsonl")] for n in os.listdir(os.path.join(base, "subagents"))
+                if n.endswith(".jsonl")} if base else set()
+    except OSError:
+        return 0.0
+    if not mine:
+        return 0.0
+    rows = (_git(project, "worktree", "list", "--porcelain", "-z") or "").split("\0")
+    trees = [r[len("worktree "):] for r in rows if r.startswith("worktree ")]
+    return max([last_change(t) or 0.0 for t in trees
+                if os.path.basename(t) in mine and os.path.isdir(t)] or [0.0])
 
 
 def diff_evidence(project, base):

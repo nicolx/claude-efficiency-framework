@@ -24,6 +24,7 @@ getting it wrong has a specific cost:
                    for the whole interval in which it can be exceeded
 """
 
+import datetime
 import json
 import os
 
@@ -4207,6 +4208,239 @@ def _():
     after = json.dumps(p.private(), sort_keys=True)
     check("mid-turn: the guard writes no counter and no ceiling of its own",
           before == after, "private state changed under a hook that must only read it")
+    return p
+
+
+# ── the idle check inside the turn ───────────────────────────────────────────
+#
+# A file's change time cannot be forged, so these cases move the spend instead: LONG_AGO is before
+# anything a case writes, AHEAD after all of it.
+
+LONG_AGO, AHEAD = "2026-01-01T00:00:00Z", "2099-01-01T00:00:00Z"
+
+
+def wide_run(tasks="- [ ] T1 [standard] x", spend_max=40_000_000, captured=True, repo=False, policy=SUP):
+    p = sup_run(tasks=tasks, spend_max=spend_max, policy=policy)
+    if repo:
+        git_repo(p)
+    verdict(p, "converging")
+    if captured:
+        spend(p, 1000)
+        p.invoke()
+    return p
+
+
+def refused(p, micro=None, ts=LONG_AGO, tool="Bash"):
+    if micro is not None:
+        spend(p, micro, ts=ts)
+        try:
+            os.remove(os.path.join(p.dir, ".efficiency", "midturn-cache.json"))   # keyed by length
+        except OSError:
+            pass
+    return p.decision(p.invoke_pretool(tool=tool)[1]) == "deny"
+
+
+@case("idle mid-turn: refused at the figure, far below the ceiling, and Stop then asks once")
+def _():
+    results = {}
+    for name, captured in (("first turn", False), ("captured", True)):
+        p = wide_run(captured=captured)
+        under, over = refused(p, 9_900_000), refused(p, 10_100_000)
+        path = os.path.join(p.dir, ".efficiency", "autopilot.json")
+        before = open(path).read() if captured else None
+        p.invoke_pretool()
+        untouched = before == (open(path).read() if os.path.exists(path) else None)
+        edit = refused(p, tool="Edit")
+        reason = p.invoke_pretool()[1]["hookSpecificOutput"]["permissionDecisionReason"] if over else ""
+        p.invoke()
+        results[name] = (under, over, untouched, edit, "end your turn" in reason, calls(p), refused(p))
+        p.close()
+    check("idle mid-turn: refused at the figure, far below the ceiling, and Stop then asks once",
+          all(r == (False, True, True, False, True, 1, False) for r in results.values()),
+          "(under, over, state untouched, edit refused, says so, asked, refused after the verdict) %s"
+          % results)
+
+
+@case("idle mid-turn: only with a supervisor, an open task and a figure that is reached")
+def _():
+    p = wide_run(policy="---\nbudget:\n  supervisor: off\n---\n")
+    off = refused(p, 10_100_000)
+    p.close()
+    p = wide_run()
+    state = p.private()
+    state.pop("idle_max", None)
+    with open(os.path.join(p.dir, ".efficiency", "autopilot.json"), "w") as fh:
+        json.dump(state, fh)
+    older = (refused(p, 19_900_000), refused(p, 20_100_000))
+    p.close()
+    p = wide_run()
+    tick(p, "T1")
+    done = refused(p, 10_100_000, ts=AHEAD)
+    p.close()
+    check("idle mid-turn: only with a supervisor, an open task and a figure that is reached",
+          (off, older, done) == (False, (False, True), False),
+          "supervisor off=%s captured before the figure existed=%s nothing open=%s" % (off, older, done))
+
+
+@case("idle: a task closed inside a turn starts the clock, in both halves")
+def _():
+    results = {}
+    wave = "\n".join("- [ ] T%d [standard] x files=f%d.py%s" % (i, i, " after=T1,T2" if i > 2 else "")
+                     for i in range(1, 6))
+    for name, tasks, closed, bar in (("economy", "- [ ] T1 [standard] x\n- [ ] T2 [standard] y", ["T1"], 10),
+                                     ("wave of 2, then of 3", wave, ["T1", "T2"], 30)):
+        p = sup_run(tasks=tasks, spend_max=40_000_000)
+        if bar == 30:
+            text = p.raw().replace("status: ACTIVE\n", "status: ACTIVE\nmode: fast\n", 1)
+            open(p.run_path, "w").write(text)
+        verdict(p, "converging")
+        spend(p, 1000)
+        p.invoke()
+        tick(p, *closed)
+        before = refused(p, bar * 1_000_000 + 100_000)          # spent before the closure
+        under = refused(p, bar * 1_000_000 - 100_000, ts=AHEAD)
+        over = refused(p, bar * 1_000_000 + 100_000, ts=AHEAD)
+        p.invoke()
+        results[name] = (before, under, over, calls(p))
+        p.close()
+    check("idle: a task closed inside a turn starts the clock, in both halves",
+          all(r == (False, False, True, 1) for r in results.values()),
+          "(spent before, under, over, asked) %s" % results)
+
+
+@case("idle: a change starts the clock when it was made, in both halves")
+def _():
+    import time
+    p = wide_run(repo=True)
+    open(os.path.join(p.dir, "a.py"), "w").write("x = 2\n")
+    productive = refused(p, 10_100_000)
+    idle = refused(p, 10_100_000, ts=AHEAD)
+    p.invoke()
+    asked = calls(p)
+    p.close()
+    # The turn that moved something first and then went nowhere: the Stop hook alone, whose clock
+    # used to start when it looked.
+    p = wide_run(repo=True)
+    open(os.path.join(p.dir, "a.py"), "w").write("x = 2\n")
+    time.sleep(2.1)
+    now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    spend(p, 10_100_000, ts=now)
+    time.sleep(1.1)
+    p.invoke()
+    stop_only = calls(p)
+    p.close()
+    check("idle: a change starts the clock when it was made, in both halves",
+          (productive, idle, asked, stop_only) == (False, True, 1, 1),
+          "refused before the edit=%s after=%s asked=%s, by Stop alone=%s" % (productive, idle, asked, stop_only))
+
+
+@case("idle mid-turn: a converging verdict at the ceiling starts the clock again")
+def _():
+    p = wide_run(spend_max=10_000_000)
+    spend(p, 10_100_000)
+    p.invoke()
+    check("idle mid-turn: a converging verdict at the ceiling starts the clock again",
+          calls(p) == 1 and not refused(p), "asked=%s" % calls(p))
+    return p
+
+
+@case("idle mid-turn: what counts as a change, and git that does not answer")
+def _():
+    sys.path.insert(0, os.path.join(HERE, "lib"))
+    import supervisor
+    import time
+    p = Project()
+    outside = supervisor.last_change(p.dir)
+    git_repo(p)
+    git = lambda *a: subprocess.run(["git"] + list(a), cwd=p.dir, check=True, capture_output=True)
+    os.makedirs(os.path.join(p.dir, "sub"))
+    for n in ("b.py", "sub/c d.py"):
+        open(os.path.join(p.dir, n), "w").write("x\n")
+    git("add", "b.py", "sub"), git("commit", "-qm", "more")
+    seen = [supervisor.last_change(p.dir)]
+
+    def after(act, where=p.dir):
+        time.sleep(0.02)
+        act()
+        seen.append(supervisor.last_change(where))
+        return seen[-1] > seen[-2]
+    write = lambda n: lambda: open(os.path.join(p.dir, n), "a").write("y\n")
+    moves = {"edit": after(write("b.py")), "new file": after(write("n.py")),
+             "commit": after(lambda: git("commit", "-qam", "again")),
+             "deletion": after(lambda: os.remove(os.path.join(p.dir, "sub", "c d.py"))),
+             "from a subdirectory": after(write("sub/e.py"), os.path.join(p.dir, "sub"))}
+    own = after(write(".efficiency/run.md"))
+    ahead = after(lambda: os.utime(os.path.join(p.dir, "n.py"), (4e9, 4e9))) and seen[-1] > time.time()
+    index = os.path.join(p.dir, ".git", "index")
+    at = os.stat(index).st_mtime_ns
+    supervisor.last_change(p.dir)
+    quiet = os.stat(index).st_mtime_ns == at
+    p.close()
+
+    p = wide_run(repo=True)
+    works = refused(p, 10_100_000, ts=AHEAD)
+    head = os.path.join(p.dir, ".git", "HEAD")
+    os.rename(head, head + ".gone")
+    broken = refused(p, 10_100_000, ts=AHEAD)
+    p.close()
+    check("idle mid-turn: what counts as a change, and git that does not answer",
+          outside is None and all(moves.values()) and not own and not ahead and quiet and works and not broken,
+          "outside=%s moves=%s run file=%s future=%s index untouched=%s refused=%s with git broken=%s"
+          % (outside, moves, own, ahead, quiet, works, broken))
+
+
+@case("idle mid-turn: this session's agents at work in their own worktrees are progress")
+def _():
+    def tried(agent):
+        p = wide_run(repo=True)
+        # Without an agent's work this is idle: the tree last moved before the window's spend.
+        state = p.private()
+        spend(p, 10_100_000, ts=AHEAD)
+        wt = os.path.join(p.dir, ".claude", "worktrees", "agent-a1")
+        subprocess.run(["git", "worktree", "add", "-q", wt], cwd=p.dir, check=True, capture_output=True)
+        p.subagent_transcript([("claude-opus-5", {"input_tokens": 0, "output_tokens": 0}, LONG_AGO)])
+        d = os.path.join(p.transcript[:-len(".jsonl")], "subagents")
+        os.rename(os.path.join(d, "agent-test.jsonl"), os.path.join(d, "agent-%s.jsonl" % agent))
+        sys.path.insert(0, os.path.join(HERE, "lib"))
+        import supervisor
+        found = supervisor.agents_change(p.dir, p.transcript)
+        priv = HOOK_MODULE.Private(os.path.join(p.dir, ".efficiency", "autopilot.json"))
+        since = "2026-06-01T00:00:00Z"
+        stamp = "2026-07-01T00:00:00Z"
+        spend(p, 10_100_000, ts=stamp)
+        idle = HOOK_MODULE.idle_spend(priv, p.dir, p.transcript, 10_100_000, 10_000_000, since)
+        p.close()
+        return bool(found), idle
+    mine, other = tried("a1"), tried("b2")
+    check("idle mid-turn: this session's agents at work in their own worktrees are progress",
+          mine == (True, 0) and other == (False, 10_100_000), "mine=%s another session's=%s" % (mine, other))
+
+
+@case("idle mid-turn: git is not asked again until the figure can be reached, whatever the cache claims")
+def _():
+    p = wide_run(repo=True)
+    log = os.path.join(p.dir, "bin", "git.log")
+    import shutil as sh
+    with open(os.path.join(p.bin, "git"), "w") as fh:
+        fh.write('#!/bin/sh\ncase "$*" in *status*) echo x >> "%s";; esac\nexec "%s" "$@"\n' % (log, sh.which("git")))
+    os.chmod(os.path.join(p.bin, "git"), 0o755)
+    asked = lambda: len(open(log).read().split()) if os.path.exists(log) else 0
+    path, saved = os.environ["PATH"], []
+    os.environ["PATH"] = p.bin + os.pathsep + path
+    try:
+        spend(p, 12_000_000)
+        for _i in range(3):
+            p.invoke_pretool()
+            saved.append(asked())
+        cache = json.load(open(os.path.join(p.dir, ".efficiency", "midturn-cache.json")))
+        spend(p, 21_000_000, ts=AHEAD)
+        cache.update(clear=10 ** 12, size=0)
+        p.write_midturn_cache(**cache)
+        forged = p.decision(p.invoke_pretool()[1])
+    finally:
+        os.environ["PATH"] = path
+    check("idle mid-turn: git is not asked again until the figure can be reached, whatever the cache claims",
+          saved == [1, 1, 1] and cache["window"] and forged == "deny", "status runs=%s forged=%s" % (saved, forged))
     return p
 
 

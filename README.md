@@ -560,7 +560,9 @@ the shipped policy does (`sonnet`), each of them holds a **checkpoint** instead:
 second model whether the work is converging. If it is, the guard grants one more tranche of the same
 size and the run goes on; if not, the run stops with the supervisor's reason. A fourth checkpoint
 fires on **spend without progress** — `idle_usd`, $10 as shipped, since a task last closed or the
-working tree last changed — so a run going nowhere is judged long before its ceiling.
+working tree last changed — so a run going nowhere is judged long before its ceiling. It is held
+inside a turn too: once the figure is reached only edits still pass, the turn ends, and the
+supervisor is asked there.
 
 There is no cap on tranches, deliberately: a run that keeps producing keeps going. What bounds it:
 

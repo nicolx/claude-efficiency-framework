@@ -40,13 +40,21 @@ forbids. So when spend cannot be measured here, the call is permitted and the
 Stop hook does what it has always done: stop the run, fail closed, at the
 boundary. Nothing that was enforced before is enforced less.
 
+IT HOLDS THE IDLE CHECK TOO. $10 with no task closed and no file changed is
+judged by the supervisor at a turn's end, and one long turn could go four times
+as far before the ceiling stopped it. So once that figure is reached the calls
+are refused, except the edits that would be the progress, and the turn ends
+where the Stop hook asks. Both halves measure with the Stop hook's `idle_spend`,
+and the last sign of progress is never dated earlier here than there, so a
+refusal is followed by a verdict unless the work moved in between.
+
 THE MODEL DOES NOT HOLD ITS OWN LEASH. This hook writes no counter and no
 ceiling. It reads the private state the Stop hook owns and never writes to it —
 deliberately, because a PreToolUse hook runs concurrently with itself (several
 tool calls can be in flight) and a careless write here could clobber counters
 that belong to the other hook. Its only writes go to a throttle cache of its
-own, whose worst possible corruption is one redundant measurement or one
-postponed by `CACHE_TTL_S` seconds.
+own, whose worst possible corruption is one redundant measurement, one
+postponed by `CACHE_TTL_S` seconds, or an idle check one threshold late.
 """
 
 import importlib.util
@@ -172,15 +180,27 @@ def read_cache(path, window, size):
     return spent
 
 
-def write_cache(path, window, size, spent):
+def read_clear(path, window):
+    """The window spend below which the idle check cannot fire, or 0 when nothing says."""
+    try:
+        with open(path, errors="replace") as fh:
+            cache = json.load(fh)
+        return int(cache.get("clear") or 0) if cache.get("window") == window else 0
+    except (OSError, ValueError, TypeError, AttributeError, OverflowError):
+        return 0
+
+
+def write_cache(path, window, size, spent, clear=None):
     """Best effort: a cache that cannot be written costs a measurement, nothing more."""
+    if clear is None:
+        clear = read_clear(path, window)
     try:
         d = os.path.dirname(path) or "."
         fd, tmp = tempfile.mkstemp(dir=d, prefix=".midturn-", suffix=".tmp")
         try:
             with os.fdopen(fd, "w") as fh:
                 json.dump({"window": window, "size": size,
-                           "spent": spent, "at": time.time()}, fh)
+                           "spent": spent, "at": time.time(), "clear": clear}, fh)
             os.replace(tmp, path)
         except BaseException:
             try:
@@ -189,6 +209,46 @@ def write_cache(path, window, size, spent):
                 pass
     except OSError:
         pass
+
+
+def idle_refusal(stop, priv, run, payload, project, spent, measured, cache_path, size):
+    """Why this call must be refused for spend without progress, or None.
+
+    `priv` is what the Stop hook captured, or what it would capture of a fresh run; it is changed
+    in memory and never saved. `spent` is the window's spend, `measured` the transcript's part.
+    """
+    if not priv.get("supervisor") or not run.open_tasks() or payload.get("tool_name") in EDIT_TOOLS:
+        return None
+    if priv.get("mode") == "fast":
+        wave = priv.get("wave")
+        if all(str(i) in stop.closed_ids(run) for i in (wave if isinstance(wave, list) else [])):
+            priv.set("wave", stop.current_wave(run, priv.data))   # the wave Stop will open
+    threshold = stop.idle_threshold(priv, run)
+    window = priv.get("task_started_at")
+    if threshold <= 0 or spent < threshold:
+        return None
+    # This runs before every call. Spend has to grow by what was missing at the last look before
+    # another one can find anything; a figure further away than that was not written here.
+    if spent < read_clear(cache_path, window) <= spent + threshold:
+        return None
+    moved = [stop.load_supervisor().last_change(project) or 0]
+    if priv.get("progress_open_sig") != stop.open_signature(run.open_tasks()):
+        moved.append(run.written_at)
+    transcript = payload.get("transcript_path")
+    since = stop.later(priv.get("progress_at") or window, *moved)
+    idle = stop.idle_spend(priv, project, transcript, spent, threshold, since)
+    if idle is None:
+        return None
+    if idle < threshold:
+        write_cache(cache_path, window, size, measured, spent + threshold - idle)
+        return None
+    return (
+        "%s spent since a task last closed or a file last changed, and the check is at %s. Stop "
+        "calling tools now: only edits still pass. If something is finished, record it; then say "
+        "what you found and what is left, and end your turn. At the turn boundary the supervisor "
+        "judges whether the work is going anywhere, and the run goes on if it is. If you are a "
+        "subagent, return what you have to whoever called you."
+        % (stop.usd(idle), stop.usd(threshold)))
 
 
 def ceiling_refusal(payload, project):
@@ -239,11 +299,11 @@ def ceiling_refusal(payload, project):
         # whose first turn dispatches the whole first wave, the sum of its tasks'.
         # The Stop hook owns the arithmetic, so the two cannot disagree about
         # the first window.
-        spend_max = stop.first_window_ceiling(run, project)
-        window = stop.window_start(run)
-    else:
-        spend_max = priv.get_int("spend_max", 0)
-        window = priv.get("task_started_at")
+        priv.data = dict(stop.first_window(run, project)[0],
+                         supervisor=stop.policy_supervisor(project),
+                         progress_open_sig=stop.open_signature(run.open_tasks()))
+    spend_max = priv.get_int("spend_max", 0)
+    window = priv.get("task_started_at")
 
     if spend_max <= 0 or not window:
         return None   # an explicit 0 is a decision, announced each turn by the Stop hook
@@ -267,11 +327,14 @@ def ceiling_refusal(payload, project):
 
     # The supervisor's verdicts are spend the transcript does not hold (§ 22);
     # the Stop hook records what it was charged in this window.
-    if not fresh:
-        spent += priv.get_int("supervisor_window_micro", 0)
+    measured = spent
+    spent += priv.get_int("supervisor_window_micro", 0)
 
     if spent < spend_max:
-        return None
+        try:
+            return idle_refusal(stop, priv, run, payload, project, spent, measured, cache_path, size)
+        except Exception:
+            return None   # blind to what changed: the ceiling still holds, and Stop still asks
 
     task = run.get("current_task") or "the current task"
     return (

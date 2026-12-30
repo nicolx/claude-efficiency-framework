@@ -287,6 +287,8 @@ if not sub:
 else:
     r = sub[0]
     print("VERDICT subagent cwd is its own worktree:", "yes" if "/.claude/worktrees/agent-" in (r["cwd"] or "") else "NO")
+    print("VERDICT the worktree is named after the agent's id:",
+          "yes" if (r["cwd"] or "").endswith("/agent-%s" % r["agent"]) else "NO: %s" % r["agent"])
     print("VERDICT subagent CLAUDE_PROJECT_DIR is the PARENT.s:", "yes" if r["pdir"] == sys.argv[2] else "NO: " + str(r["pdir"]))
 EOF
     git -C "$MAIN" worktree list | grep -q "/agent-" \

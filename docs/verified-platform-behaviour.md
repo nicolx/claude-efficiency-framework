@@ -1641,6 +1641,11 @@ the parent's run, which is right; anything kept per lane must be keyed by `agent
 directory. A subagent worktree with
 no changes is removed when the subagent ends.
 
+That `<id>` is the subagent's `agent_id`, and so the name of its transcript,
+`<session>/subagents/agent-<id>.jsonl`: measured **2026-12-30** on **2.1.358** by the same probe,
+and true of all 26 agent worktrees named in this machine's transcripts. `agents_change` in
+`hooks/lib/supervisor.py` tells a session's own agents from another's by it.
+
 **`after` — a step handed over on a success notification is carried out.** Instead of blocking a
 successful marked job, the hook returned `additionalContext` naming one declared step ("create
 `after-step.txt` containing *tidied*") as already approved. **2 of 2** sessions acted on it in the

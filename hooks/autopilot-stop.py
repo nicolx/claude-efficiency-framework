@@ -306,7 +306,11 @@ class Run:
         self.keys = []          # preserves order on write
         self.values = {}
         self.body = ""
-        text = open(path, errors="replace").read()
+        with open(path, errors="replace") as fh:
+            text = fh.read()
+            # When a box was last ticked, at the latest. Read here because this hook saves the file
+            # itself, before it asks.
+            self.written_at = os.fstat(fh.fileno()).st_mtime
         lines = text.split("\n")
         if lines and lines[0].strip() == "---":
             for i in range(1, len(lines)):
@@ -1084,18 +1088,32 @@ def window_ids(run, plan, mode):
     return current_wave(run, plan) if mode == "fast" else first_open(run, plan)
 
 
-def first_window_ceiling(run, project):
-    """The ceiling of a run's first window, before this hook has captured one.
+def first_window(run, project):
+    """What a run is held to from its first window on, as captured: figures, plan and wave.
 
-    For autopilot-pretool.py, which bounds the first turn from the run file
-    because nothing has been captured yet. In a fast run that turn dispatches
-    the whole first wave, so the per-task figure alone would refuse it early.
-    The same function sizes the window main() captures, so the two agree.
+    For main(), which captures it, and for autopilot-pretool.py, which bounds the first turn from
+    the run file because nothing has been captured yet. In a fast run that turn dispatches the
+    whole first wave, so the per-task figure alone would refuse it early.
+
+    The run's size multiplies the approved figures here and nowhere else: what is stored is the
+    result, so no later reader can forget the factor or apply it twice. The run file keeps the
+    base ones, because a re-plan reads them again.
     """
     mode = run_mode(run)
     plan = task_plan(run, project)
-    per_task = scaled(run.get_int("task_spend_max_micro_usd", 0), run_size(run, plan, project)[1])
-    return window_ceiling(per_task, mode, window_ids(run, plan, mode), plan)
+    size, factor, why = run_size(run, plan, project)
+    per_task = scaled(run.get_int("task_spend_max_micro_usd", 0), factor)
+    return dict(plan, **{
+        "mode": mode, "run_size": size, "run_factor": factor,
+        "idle_max": policy_idle_max(project),
+        # `spend_max` is the ceiling of the window open NOW, which is what
+        # autopilot-pretool.py reads; `task_spend_max` is the approved (and sized)
+        # per-task figure it is computed from. In economy they are equal.
+        "spend_max": window_ceiling(per_task, mode, window_ids(run, plan, mode), plan),
+        "task_spend_max": per_task,
+        "wave": current_wave(run, plan) if mode == "fast" else [],
+        "task_started_at": window_start(run),
+    }), why
 
 
 def window_start(run):
@@ -1192,6 +1210,29 @@ def iso_now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
+def instant(text):
+    """The epoch an ISO timestamp names, or None. Compared as numbers: as text, a fraction of a
+    second sorts before the whole one it follows."""
+    from datetime import datetime, timezone
+    try:
+        when = datetime.fromisoformat(str(text).strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return (when if when.tzinfo else when.replace(tzinfo=timezone.utc)).timestamp()
+
+
+def iso_at(epoch):
+    from datetime import datetime, timezone
+    return datetime.fromtimestamp(int(epoch), timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def later(iso, *epochs):
+    """`iso`, or the latest of `epochs` when that is after it; never after now."""
+    newest = min(max(epochs or (0,)), time.time())
+    known = instant(iso)
+    return iso_at(newest) if known is None or int(newest) > known else iso
+
+
 # ── checkpoints ──────────────────────────────────────────────────────────────
 #
 # Four guards used to stop a run on a count: the spend ceiling, the
@@ -1227,20 +1268,23 @@ def load_supervisor():
     return _SUPERVISOR
 
 
-def note_progress(priv, project, open_sig):
+def note_progress(priv, project, run, open_sig):
     """Record whether the work moved since the last invocation.
 
     A task closing counts, and so does the working tree reaching a state never
     seen in this run — never seen, not merely different, so an edit undone and
     redone is not progress twice. Only with a supervisor captured: without one,
     nothing reads it, and the git calls are not free.
+
+    Dated at when it happened, not at when this hook looked: a turn that changed a file in its
+    first minute and then went nowhere for an hour has been idle for an hour.
     """
     if not priv.get("supervisor"):
         return
-    progressed = False
+    moved = []
     if priv.get("progress_open_sig") != open_sig:
         priv.set("progress_open_sig", open_sig)
-        progressed = True
+        moved.append(run.written_at)
     sig = load_supervisor().state_signature(project)
     if sig:
         seen = priv.get("seen_states")
@@ -1248,11 +1292,45 @@ def note_progress(priv, project, open_sig):
         if sig not in seen:
             seen.append(sig)
             priv.set("seen_states", seen[-500:])
-            progressed = True
-    if progressed:
-        priv.set("progress_at", iso_now())
+            try:
+                moved.append(load_supervisor().last_change(project) or time.time())
+            except Exception:
+                moved.append(time.time())
+    if moved:
+        priv.set("progress_at", later(priv.get("progress_at") or priv.get("task_started_at"), *moved))
         priv.set("progress_since_checkpoint", True)
     priv.save()
+
+
+def idle_threshold(priv, run):
+    """What may be spent with no sign of progress before somebody asks.
+
+    A fixed figure per task at work, however wide the ceiling: it is the check that saves money.
+    Never later than half the window, for a policy whose ceilings are small.
+    """
+    threshold = window_tranche(priv, run) * IDLE_PCT // 100
+    idle_max = priv.get_int("idle_max", 0)   # absent in a run captured before it existed
+    if idle_max > 0:
+        wave = priv.get("wave") if priv.get("mode") == "fast" else None
+        threshold = min(threshold, idle_max * max(1, len(wave) if isinstance(wave, list) else 1))
+    return threshold
+
+
+def idle_spend(priv, project, transcript, spent, threshold, since):
+    """Micro-dollars spent since `since`, the last sign of progress; None when it cannot be measured.
+
+    One definition for both halves, the turn's end and the middle of it: a call refused there for
+    being idle has to find the supervisor asked here. `spent` is the open window's figure. What
+    this session's agents changed in worktrees of their own is looked up only when it decides.
+    """
+    def measured(since):
+        started = priv.get("task_started_at")
+        return spent if instant(since) == instant(started) else measure_spend(transcript, since)
+    idle = measured(since)
+    if idle is None or threshold <= 0 or idle < threshold:
+        return idle
+    moved = later(since, load_supervisor().agents_change(project, transcript))
+    return idle if moved == since else measured(moved)
 
 
 def checkpoint_stop(priv, run, kind, reason):
@@ -1339,6 +1417,10 @@ def checkpoint(priv, run, project, payload, kind, situation):
     if answer["verdict"] != "converging":
         checkpoint_stop(priv, run, kind, "%s. The supervisor judged the run %s: %s"
                                          % (situation, answer["verdict"], answer["why"]))
+    # Judged now, whatever asked: the idle clock starts again, or the next turn's first call would
+    # be refused over spend that has just been found worth it.
+    priv.set("progress_at", iso_now())
+    priv.save()
     _GRANTED = answer
     _NOTES.append("%s: converging — %s" % (kind, answer["why"]))
     return answer
@@ -1497,16 +1579,9 @@ def main():
         # `files=` or raising `max_agents` mid-run changes nothing the hook reads.
         # Every task's tier, and the policy's multiplier per tier, are captured
         # the same way: they scale every window's ceiling, in either mode.
-        mode = run_mode(run)
-        plan = task_plan(run, project)
-        # The run's size multiplies the approved figures here and nowhere else:
-        # what is stored is the result, so no later reader can forget the
-        # factor or apply it twice. The run file keeps the base ones, because
-        # a re-plan reads them again.
-        size, factor, size_why = run_size(run, plan, project)
-        per_task = scaled(run.get_int("task_spend_max_micro_usd", 0), factor)
-        wave = current_wave(run, plan) if mode == "fast" else []
-        priv.data = {
+        window, size_why = first_window(run, project)
+        factor = window["run_factor"]
+        priv.data = dict(window, **{
             "fingerprint": now,
             # Not a counter: who the run belongs to survives the re-plan that
             # resets everything else, because it was settled just above.
@@ -1517,24 +1592,8 @@ def main():
             "open_count": priv.get("open_count"),
             "continuations_used": 0,
             "continuations_max": scaled(run.get_int("continuations_max", 0), factor),
-            "run_size": size,
-            "run_factor": factor,
-            "idle_max": policy_idle_max(project),
             "gate_retries": 0,
             "gate_retries_max": run.get_int("gate_retries_max", 2),
-            # `spend_max` is the ceiling of the window open NOW, which is what
-            # autopilot-pretool.py reads; `task_spend_max` is the approved (and sized)
-            # per-task figure it is computed from. In economy they are equal.
-            "spend_max": window_ceiling(per_task, mode, window_ids(run, plan, mode), plan),
-            "task_spend_max": per_task,
-            "mode": mode,
-            "deps": plan["deps"],
-            "files": plan["files"],
-            "max_agents": plan["max_agents"],
-            "order": plan["order"],
-            "tiers": plan["tiers"],
-            "multipliers": plan["multipliers"],
-            "wave": wave,
             # Two keys that hold the same kind of hash and must NOT be collapsed
             # into one. `task_key` is the open-task set as of when the current
             # spend window opened, seeded with the real signature so a fresh run
@@ -1543,12 +1602,11 @@ def main():
             # empty so that first block counts as progress and the stall counter
             # starts at zero — the measured block-6 stop depends on it.
             "task_key": open_signature(run.open_tasks()),
-            "task_started_at": window_start(run),
             "same_task_blocks": 0,
             "open_tasks_sig": "",
             "blocked": False,
             "blocked_reason": "",
-        }
+        })
         # The supervisor is captured with the ceilings, like everything else a
         # checkpoint's outcome depends on: switching it off mid-run only makes
         # the run stricter, but pointing it at a weaker model would not.
@@ -1570,7 +1628,7 @@ def main():
             })
         priv.save()
         if run.get("status").upper() == "ACTIVE":
-            run.set("run_size", "%s x%g (%s)" % (size, factor, size_why))
+            run.set("run_size", "%s x%g (%s)" % (window["run_size"], factor, size_why))
             run.set("continuations_ceiling", priv.get_int("continuations_max", 0))
             run.save()
 
@@ -1705,7 +1763,7 @@ def main():
         priv.save()
     priv.set("open_count", len(remaining))
 
-    note_progress(priv, project, open_sig)
+    note_progress(priv, project, run, open_sig)
 
     # ── guard 1: spend on the current task ───────────────────────────────────
     spend_max = priv.get_int("spend_max", 0)
@@ -1759,32 +1817,24 @@ def main():
             priv.save()
         elif priv.get("supervisor"):
             # ── the idle checkpoint ───────────────────────────────────────────
-            # Spend since the last sign of progress, held against a fixed
-            # figure per task at work. It is the one that saves money: the
-            # ceilings are wide, and a run going nowhere is judged long before
-            # them. Never later than half the window, for a policy whose
-            # ceilings are small.
-            since = priv.get("progress_at") or started
-            idle = spent if since <= started else measure_spend(
-                payload.get("transcript_path"), since)
+            # Spend since the last sign of progress. The other half is in
+            # autopilot-pretool.py, which ends a turn that reaches the figure.
+            threshold = idle_threshold(priv, run)
+            try:
+                idle = idle_spend(priv, project, payload.get("transcript_path"), spent, threshold,
+                                  priv.get("progress_at") or started)
+            except Exception:   # an agent's worktree git cannot read: judged, not excused
+                idle = spent
             if idle is None:
                 priv.block_run(run, "spend since the last progress could not be measured, so "
                                     "the idle checkpoint was not enforced. The run stopped "
                                     "instead of continuing blind.")
                 allow_with_note("efficiency autopilot: stopped — spend could not be measured "
                                 "for %s." % spent_on)
-            threshold = window_tranche(priv, run) * IDLE_PCT // 100
-            idle_max = priv.get_int("idle_max", 0)   # absent in a run captured before it existed
-            if idle_max > 0:
-                wave = priv.get("wave") if priv.get("mode") == "fast" else None
-                threshold = min(threshold,
-                                idle_max * max(1, len(wave) if isinstance(wave, list) else 1))
             if threshold > 0 and idle >= threshold:
                 checkpoint(priv, run, project, payload, "spend without progress",
                            "%s spent %s since the last task closed or the working tree last "
                            "changed; the check is at %s" % (spent_on, usd(idle), usd(threshold)))
-                priv.set("progress_at", iso_now())
-                priv.save()
 
     # ── the turn ended because something is still at work ────────────────────
     # A subagent writing in this tree, or this session's own delivery: the platform wakes the session

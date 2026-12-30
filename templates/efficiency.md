@@ -94,6 +94,7 @@ budget:
   # Dollars spent with no task closed and no file changed before the supervisor
   # below is asked whether the work is going anywhere. Fixed, however wide the
   # ceiling, and per task at work in a fast wave. Half a window if that is less.
+  # A long turn is held to it too: at the figure it is ended, and judged there.
   idle_usd: 10.00
 
   # The ceilings above are checkpoints, not stops. When a task reaches its spend
