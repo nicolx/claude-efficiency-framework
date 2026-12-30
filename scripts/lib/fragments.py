@@ -114,8 +114,8 @@ def parse(path):
 WIDTH = 100    # .markdownlint.json's line_length
 _ITEM = re.compile(r" *(?:[-*+]|\d+[.)]) +")
 # Anything but headings, paragraphs and lists: code, tables, quotes, HTML, rules, link definitions.
-_OTHER = re.compile(r"[|\t\r]|```|~~~|(?m:^ *(?:[<>]|\[[^\]]*\]:|[-=*_+ ]+$))|\n\n {4}")
-_STARTS = re.compile(r"[-*+#>=<|]|\d+[.)]")
+_OTHER = re.compile(r"[|\t\r]|```|~~~|(?m:^ *(?:[<>]|\[[^\]]*\]:|[-=*_+ ]+$|(?:[-*+]|\d+[.)]) {5}))|\n\n {4}")
+_STARTS = re.compile(r"[#><]|(?:[-*+]|\d+[.)])(?: |$)|[-=*_ ]+$")
 
 
 def tidy(body):
@@ -129,6 +129,8 @@ def tidy(body):
         return body
     blocks, in_list = [], False    # each a heading, a paragraph, a list item or a blank line
     for line in body.strip("\n").split("\n"):
+        if line.startswith("    ") and not in_list:
+            return body            # code, or a paragraph's line that a blank one would make code
         last = blocks[-1][0] if blocks else ""
         head, item = re.match(r"#{1,6} ", line), _ITEM.match(line)
         if item and not in_list and last and not re.match(r" *(?:[-*+]|1[.)]) ", line):
@@ -150,7 +152,7 @@ def tidy(body):
             text = " ".join([lines[0][len(first):]] + [l.strip() for l in lines[1:]])
             wrapped = textwrap.wrap(text, WIDTH, initial_indent=first, subsequent_indent=" " * len(first),
                                     break_long_words=False, break_on_hyphens=False)
-            if not any(_STARTS.match(l.strip()) for l in wrapped[1:]):
+            if "  " not in text and not any(_STARTS.match(l.strip()) for l in wrapped[1:]):
                 lines = wrapped
         out += lines
     return "\n".join(out) + "\n"
@@ -482,6 +484,12 @@ def selftest():
                 ("a fence on an item's line", "### A\n\n- ```\n  # x\n  %s\n  ```\n" % long.strip(), None),
                 ("a dash in a table's first cell", "### A\n\nk | v\n--- | ---\n- | none\n", None),
                 ("a year that starts a line", "### A\n\nreleased in\n1986. It was\n", None),
+                ("code right under a heading", "### A\n    run %s\n" % long.strip(), None),
+                ("a dash far inside a paragraph", "### A\n\ntext\n    - b\n", None),
+                ("code on an item's own line", "### A\n\n-     run %s\n" % long.strip(), None),
+                ("two spaces in code", "### A\n\n%s`grep a  b` end\n" % ("word " * 18), None),
+                ("a wrap before bold", "### A\n\n%s**bold** end\n" % ("word " * 20),
+                 "### A\n\n%s\n**bold** end\n" % ("word " * 20).strip()),
                 ("a wrap that would start a list", "### A\n\n%s- %s\n" % ("word " * 20, "word " * 5 + "x"), None),
                 ("nothing to do", "### A\n\n- one\n  two, short\n  lines\n\n  a second paragraph\n", None)]:
             expect("tidy: " + name, tidy(body), want or body)
