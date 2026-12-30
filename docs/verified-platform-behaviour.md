@@ -888,10 +888,11 @@ that names `efficiency:run`. Both arms measured side by side on 2.1.358 with
 | without the line (the plugin at 0.57.2) | 2/5 | 0/5 |
 | with it | **5/5** | **5/5** |
 
-A question about the code asked while a run is open, `run-unrelated`, called no skill in 5 of 5, and is
-now one of the probe's controls. This also corrects the statement above that `UserPromptSubmit` never
-fires under `-p`: on this version it does, since the line is all that differs between the two arms. The
-other cases still measure the description alone, their project not having adopted the framework.
+A question about the code asked while a run is open, `run-unrelated`, called no skill in 5 of 5,
+and is now one of the probe's controls. This also corrects the statement above that
+`UserPromptSubmit` never fires under `-p`: on this version it does, since the line is all that
+differs between the two arms. The other cases still measure the description alone, their project
+not having adopted the framework.
 
 Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/skill-auto-invoke.sh`
 
