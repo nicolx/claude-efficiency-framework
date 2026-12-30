@@ -10,8 +10,8 @@
     "subscription and 5 minutes for subagents, and the transcript reports the split,",
     "so both rates are listed rather than assumed.",
     "",
-    "Cache reads are 0.1x input on most models, 0.05x on Claude Opus 5.5 and Claude",
-    "Sonnet 5.5, and 0.025x on Claude Fable 5.1 and Claude Mythos 5.1. There is no",
+    "Cache reads are 0.1x input on most models, 0.05x on Claude Opus and Sonnet",
+    "5.5 and 5.6, and 0.025x on Claude Fable and Mythos 5.1 and 5.2. There is no",
     "single ratio, which is why cache_read is listed per model and why the gate",
     "cannot check it the way it checks the cache-write ratios: a wrong number here",
     "is internally consistent. Two were, until 2026-10-10.",
@@ -27,23 +27,37 @@
     "rather than assumed: scripts/probes/model-ids.sh.",
     "",
     "Prices verified against platform.claude.com/docs/en/about-claude/pricing on",
-    "2026-10-10. Re-check on any model release: a stale table makes the spend ceiling",
+    "2026-12-30. Re-check on any model release: a stale table makes the spend ceiling",
     "lie in whichever direction the price moved."
   ],
-  "verified": "2026-10-10",
+  "verified": "2026-12-30",
   "default": "claude-fable-5-1",
   "_default_comment": "Unknown model ids fall back to the most expensive entry on purpose: an unknown model overestimates spend, so the ceiling fires early rather than late.",
   "resolved": {
     "_comment": "Measured with scripts/probes/model-ids.sh, one near-empty session per alias, reading the resolved id out of the stream-json init event.",
-    "measured": "2026-12-17",
-    "claude_code_version": "2.1.352",
+    "measured": "2026-12-30",
+    "claude_code_version": "2.1.358",
     "aliases": {
       "haiku": "claude-haiku-5-5",
-      "opus": "claude-opus-5-5",
-      "sonnet": "claude-sonnet-5-5"
+      "opus": "claude-opus-5-6",
+      "sonnet": "claude-sonnet-5-6"
     }
   },
   "models": {
+    "claude-fable-5-2": {
+      "input": 8.0,
+      "output": 40.0,
+      "cache_read": 0.2,
+      "cache_write_5m": 10.0,
+      "cache_write_1h": 16.0
+    },
+    "claude-mythos-5-2": {
+      "input": 8.0,
+      "output": 40.0,
+      "cache_read": 0.2,
+      "cache_write_5m": 10.0,
+      "cache_write_1h": 16.0
+    },
     "claude-fable-5-1": {
       "input": 10.0,
       "output": 50.0,
@@ -64,6 +78,13 @@
       "cache_read": 1.0,
       "cache_write_5m": 12.5,
       "cache_write_1h": 20.0
+    },
+    "claude-opus-5-6": {
+      "input": 4.0,
+      "output": 20.0,
+      "cache_read": 0.2,
+      "cache_write_5m": 5.0,
+      "cache_write_1h": 8.0
     },
     "claude-opus-5-5": {
       "input": 4.0,
@@ -99,6 +120,13 @@
       "cache_read": 0.5,
       "cache_write_5m": 6.25,
       "cache_write_1h": 10.0
+    },
+    "claude-sonnet-5-6": {
+      "input": 2.0,
+      "output": 10.0,
+      "cache_read": 0.1,
+      "cache_write_5m": 2.5,
+      "cache_write_1h": 4.0
     },
     "claude-sonnet-5-5": {
       "input": 2.0,

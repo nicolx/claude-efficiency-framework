@@ -3197,6 +3197,29 @@ def _():
     return p
 
 
+@case("an open run is named at the prompt with its skill, and only an open one")
+def _():
+    p = Project().write_policy()
+    path = os.path.join(p.dir, ".efficiency", "run.md")
+
+    def said(status, tasks, prompt="start the run"):
+        with open(path, "w") as fh:
+            fh.write("---\nstatus: %s\n---\n\n## Tasks\n%s\n" % (status, tasks))
+        payload = {"cwd": p.dir, "hook_event_name": "UserPromptSubmit", "prompt": prompt}
+        out = subprocess.run([sys.executable, PROMPT_REMINDER], input=json.dumps(payload), text=True,
+                             capture_output=True, env=dict(os.environ, CLAUDE_PROJECT_DIR=p.dir), timeout=30)
+        return "`efficiency:run` skill" in out.stdout
+
+    todo, done = "- [x] T1 a\n- [ ] T2 b", "- [x] T1 a"
+    got = [said("ACTIVE", todo), said("BLOCKED", todo), said("DONE", todo), said("ACTIVE", done),
+           said("ACTIVE", todo, "<task-notification>x</task-notification>")]
+    os.remove(path)
+    got.append("`efficiency:run` skill" in p.invoke_prompt())
+    check("an open run is named at the prompt with its skill, and only an open one",
+          got == [True, True, False, False, False, False], "got %r" % got)
+    return p
+
+
 # ── 8. confinement ───────────────────────────────────────────────────────────
 
 @case("the run log survives every rewrite of the state")

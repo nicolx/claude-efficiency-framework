@@ -875,7 +875,23 @@ apart. The two full-probe transcripts show the session reading `.efficiency/run.
 tasks itself, the same pattern as above. That is not harmless here: a run done without the skill
 skips its per-task model routing. `autopilot` and `fanout` in English were 0/3, as this section
 already decided to leave them. The probe's `expect` is **not** loosened, so it keeps reporting this
-until `run` is reached again or the framework stops relying on the description (in the backlog).*
+until `run` is reached again or the framework stops relying on the description.*
+
+### Changed 2026-12-30: `run` is carried by the prompt hook, like the autopilot
+
+While `.efficiency/run.md` holds an open run, `hooks/prompt-reminder.py` adds one line to the prompt
+that names `efficiency:run`. Both arms measured side by side on 2.1.358 with
+`ONLY=run-en,run-it TRIALS=5 scripts/probes/skill-auto-invoke.sh`, Haiku:
+
+| `run` cases | English | Italian |
+|---|---|---|
+| without the line (the plugin at 0.57.2) | 2/5 | 0/5 |
+| with it | **5/5** | **5/5** |
+
+A question about the code asked while a run is open, `run-unrelated`, called no skill in 5 of 5, and is
+now one of the probe's controls. This also corrects the statement above that `UserPromptSubmit` never
+fires under `-p`: on this version it does, since the line is all that differs between the two arms. The
+other cases still measure the description alone, their project not having adopted the framework.
 
 Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/skill-auto-invoke.sh`
 
@@ -1030,10 +1046,11 @@ all priced. `resolved` in the cost table updated to 2.1.303; no alias moved.*
 *Re-measured 2026-12-30 on Claude Code 2.1.358 by `scripts/probes/model-ids.sh`: **two aliases
 moved**. `haiku` is still `claude-haiku-5-5`; `sonnet` is now `claude-sonnet-5-6` and `opus`
 `claude-opus-5-6`. The cost table prices neither, so the meter charges both at the fallback rate,
-which overestimates and makes a spend ceiling fire early. `resolved` still records the 5-5 ids of
-2.1.352: recording the new ones needs their prices, a change to a shipped file (in the backlog).
-Until then `check-priced-models.py` reports the mapping as unverified, and the probe, which expects
-every alias priced, keeps failing.*
+which overestimates and makes a spend ceiling fire early.*
+
+*Fixed the same day: `claude-opus-5-6` and `claude-sonnet-5-6` are priced, `claude-fable-5-2` and
+`claude-mythos-5-2` with them, `resolved` records the new mapping, and the probe says `PRICED` again.
+Every row already in the table was compared with the pricing page and none had moved.*
 
 Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/model-ids.sh`
 

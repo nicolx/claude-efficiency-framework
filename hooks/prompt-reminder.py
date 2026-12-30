@@ -59,6 +59,30 @@ REMINDER = (
 )
 
 
+RUN_LINE = (
+    "[efficiency] An approved run with open tasks is in `.efficiency/run.md`. If this message asks "
+    "to start it, continue it or pick it up again — in any words, in any language — invoke the "
+    "`efficiency:run` skill BEFORE touching any task, unless this session has already loaded it: the "
+    "skill gives each task to the model its tier names, which doing the tasks yourself skips. "
+    "Otherwise ignore this line."
+)
+
+
+def run_line(project, prompt):
+    """The skill named at the prompt, because its description alone stopped being enough (§ 14).
+
+    Only while a run is open, so it costs nothing elsewhere, and never on a background command's
+    notification, which asks for nothing. A BLOCKED run too: the skill is what says why."""
+    path = os.path.join(project, RUN)
+    if "<task-notification>" in prompt or run_status(path) not in ("ACTIVE", "BLOCKED"):
+        return ""
+    try:
+        with open(path, errors="replace") as fh:
+            return RUN_LINE if any(l.lstrip().startswith("- [ ]") for l in fh) else ""
+    except OSError:
+        return ""
+
+
 def lane_line(project):
     """The delivery rule, said where a lane decides to stop (§ 43).
 
@@ -78,21 +102,21 @@ def lane_line(project):
         return ""
 
 
-def run_is_armed(path):
-    """True when a run exists and is still ACTIVE."""
+def run_status(path):
+    """The run file's `status`, upper case, or "" when there is no run."""
     try:
         with open(path, errors="replace") as fh:
             if fh.readline().strip() != "---":
-                return False
+                return ""
             for line in fh:
                 if line.strip() == "---":
-                    return False
+                    return ""
                 key, _, value = line.partition(":")
                 if key.strip() == "status":
-                    return value.strip().upper() == "ACTIVE"
+                    return value.strip().upper()
     except OSError:
-        return False
-    return False
+        return ""
+    return ""
 
 
 def load_ship():
@@ -236,7 +260,8 @@ def main():
         lines.append(language.prompt_line(project))
     except Exception:
         pass   # a missing language line costs a reply's language, not the reminder
-    if not run_is_armed(os.path.join(project, RUN)):
+    lines.append(run_line(project, payload.get("prompt") or ""))
+    if run_status(os.path.join(project, RUN)) != "ACTIVE":
         lines.append(REMINDER)
     lines = [l for l in lines if l]
     if not lines:

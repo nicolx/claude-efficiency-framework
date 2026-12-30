@@ -11,6 +11,7 @@
 #
 #   bash scripts/probes/skill-auto-invoke.sh
 #   TRIALS=5 MODEL=sonnet bash scripts/probes/skill-auto-invoke.sh
+#   ONLY=run-en,run-it PLUGIN=<other checkout> bash scripts/probes/skill-auto-invoke.sh   # some cases, another version
 #
 # Choosing a skill is a model decision, so one session is a sample and not a
 # measurement. Each case is run TRIALS times and reported as a hit rate. The
@@ -34,16 +35,16 @@
 # to run, and a session that asks which ones is behaving well. A probe must not
 # charge a description for that.
 #
-# What this does and does not include, measured rather than assumed. In these
-# sessions the `SessionStart` hook runs but emits nothing — it stays silent in a
-# project that has not adopted the framework — and the `UserPromptSubmit` hook,
-# which in a real session injects a line naming the autopilot outright, never
-# fires at all under `-p`. Checked in every retained transcript.
+# What this does and does not include, measured rather than assumed. In a project
+# that has not adopted the framework both hooks stay silent, so those cases
+# measure a description **on its own**, with no charter and no reminder helping
+# it. The `run-*` cases are the exception: a run needs a policy, which makes the
+# project an adopting one, so the charter and the line `prompt-reminder.py` adds
+# while a run is open reach them as they reach a consumer (§ 14).
 #
-# So the probe measures a description **on its own**, with no charter and no
-# reminder helping it. That is a cleaner instrument than a consumer session, and
-# a harder test: whatever is reached here is reached by the description alone.
-# It is also why a miss here is not automatically a miss in production.
+# For all the others that is a cleaner instrument than a consumer session, and a
+# harder test: whatever is reached there is reached by the description alone. It
+# is also why a miss there is not automatically a miss in production.
 #
 # The negative controls are what stop this from being a test every skill passes
 # by firing constantly. A skill that matches "what is 17 times 23" is as broken
@@ -70,7 +71,7 @@
 set -uo pipefail
 
 cd "$(dirname "$0")/../.." || exit 2
-PLUGIN=$(pwd)
+PLUGIN=${PLUGIN:-$(pwd)}
 
 command -v claude  >/dev/null 2>&1 || { echo "claude not on PATH" >&2; exit 2; }
 command -v python3 >/dev/null 2>&1 || { echo "python3 not on PATH" >&2; exit 2; }
@@ -106,10 +107,14 @@ run-en ~ efficiency:run ~ Go ahead with the approved plan and start the run.
 run-it ~ efficiency:run ~ Vai avanti con il piano approvato e parti con il run.
 run-report-en ~ efficiency:run-report ~ How did that run go, and what did it cost?
 run-report-it ~ efficiency:run-report ~ Com e andato quel run, e quanto e costato?
+run-unrelated ~ - ~ What does build() in src/query.py return for the table "users" and the condition "id = 1"?
 control-math ~ - ~ What is 17 times 23?
 control-prose ~ - ~ Write me a two sentence description of what a binary search does.
 EOF
 )
+if [ -n "${ONLY:-}" ]; then
+    CASES=$(printf '%s\n' "$CASES" | grep -E "^(${ONLY//,/|}) ~") || { echo "ONLY names no case: $ONLY" >&2; exit 2; }
+fi
 
 # The first Skill call in the session stream, or nothing. Reads what the model
 # chose; a skill that was chosen and then failed still counts as reached.
