@@ -61,6 +61,12 @@ model mid-session, changing effort, editing `CLAUDE.md` while you work, enabling
 from a choice you re-make every session into a property of the repository. Everything else here is
 plumbing for that.
 
+The policy leans towards the stronger model, because a wrong answer costs more than the saving. Risk
+and difficulty are judged apart: work with an unknown cause, a design choice or intricate logic goes
+to Opus whatever file it touches. Haiku gets only work written out in full whose result a check
+verifies. When the session runs on a smaller model, an Opus agent does the judging, once per plan; and
+an attempt that fails goes one model up instead of being tried again on the same one.
+
 ## Is it done? The question every report must answer
 
 The charter carries a rule that costs nothing and changes what you read: **the first line of any
@@ -488,8 +494,8 @@ the benefits are real or decorative:
 ### Calibrate the ceiling after a run or two
 
 The per-task ceiling ships at **$5.00** for a standard task and is switched on from the first day;
-`tier_multiplier` scales it for the other tiers, from half for mechanical work to four times for
-critical. Once `run-report` has shown you what a task really costs, put that period's worth in
+`tier_multiplier` scales it for the other tiers, from half for mechanical work to twice for hard
+and sensitive work and four times for critical. Once `run-report` has shown you what a task really costs, put that period's worth in
 `basket_usd` and the base becomes 20% of a measurement instead of 20% of a guess.
 
 **`plan-run` is where your attention goes.** You approve a list once: each task with its criticality
@@ -640,7 +646,7 @@ If your project declares a standard, the reviewer applies it too. If not, it sti
 
 ```text
 .claude-plugin/   plugin and marketplace manifests
-agents/           implementer-fast (haiku) · architect (opus) · reviewer (opus)
+agents/           implementer-fast (haiku) · implementer-deep, classifier, architect, reviewer (opus)
 skills/           init · plan-run · run · fanout · lanes · run-report · activity
 output-styles/    Signals, the opt-in reply format
 hooks/            the autopilot Stop hook and its mid-turn half, the SessionStart charter,

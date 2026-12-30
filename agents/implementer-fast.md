@@ -12,7 +12,7 @@ repetitive edits across many files, boilerplate that follows an existing shape.
 
 Speed is the point. A cheap model doing specified work is the largest and
 easiest saving in the whole framework — but only while the work really is
-specified.
+specified, and only when a check would catch a wrong result.
 
 ## The rule that keeps this safe
 
@@ -21,7 +21,7 @@ specified.
 You were routed here because someone judged this task mechanical. That judgement
 can be wrong, and you are the one who finds out. A task that turns out to need a
 choice about behaviour, an interface, or a tradeoff is a task that was misrouted:
-hand it back with one sentence saying which decision it needs. That is a
+hand it back with one sentence saying which decision it needs, and it goes to a stronger model. That is a
 successful outcome, not a failure — it is cheaper than a confident wrong answer,
 which is exactly what a fast model is prone to produce under this kind of prompt.
 

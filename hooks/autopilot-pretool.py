@@ -216,6 +216,7 @@ def ceiling_refusal(payload, project):
         return None
 
     priv = stop.Private(os.path.join(project, STATE_FILE))
+    stop.carry_over(priv, run)   # in memory: the Stop hook is what writes it
     if stop.bystander(priv, stop.fingerprint(run), payload.get("session_id") or ""):
         # Another session's run. Its ceiling is measured on its transcript, and
         # this session's calls are neither part of it nor bounded by it.
@@ -946,11 +947,14 @@ def design_refusal(payload, project):
     d = lanes.designs_dir(project)
     if not d or os.path.exists(os.path.join(d, sid)):
         return None
-    return ("Not written: %s is critical-tier in .efficiency/policy.md, whose routing gives that tier "
-            "`design: %s`. Hand the task to the efficiency:architect agent first (the Agent tool, "
-            "subagent_type efficiency:architect) and make the change from the plan it returns; "
-            "the efficiency:reviewer agent then reviews it. Do not ask the developer: this is the "
-            "policy's own routing." % (rel, model))
+    return ("Not written yet: %s is critical-tier in .efficiency/policy.md, whose routing gives that "
+            "tier `design: %s`. Go on now, in this turn, without asking the developer: this is the "
+            "policy's own routing. First hand the task to the efficiency:architect agent (the Agent "
+            "tool, subagent_type efficiency:architect); once it has finished, this edit is allowed. "
+            "Then its plan is carried out by the model the routing's `implement:` names (opus: the "
+            "efficiency:implementer-deep agent, or this session if it already runs on Opus), or by "
+            "this session when the developer told it to make the edit itself. The "
+            "efficiency:reviewer agent reviews the result." % (rel, model))
 
 
 def session_worktree_of(payload, project):

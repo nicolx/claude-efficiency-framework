@@ -46,6 +46,9 @@ reply).
 | no `after:` step that delivers (`after: []`, or the key absent) and section 1 found how work reaches the place it is used | 0.35.0 | the `after: when: integrate` steps section 1 proposes | Done means landed (charter); a project adopted earlier has no steps, so every integration ends one command short |
 | `signals: off` absent and no `outputStyle` set | after 0.35.0 | section 3 sets the Signals style | Readable at first glance |
 | no `levels:` key | 0.50.0 | the `levels:` and `queue.gate_skip` section 1 proposes | Without a `quick_gate` a one-line change waits for the full gate, and a note does too without `gate_skip` |
+| `critical` routed to `implement: sonnet` | after 0.57.3 | `implement: opus` | Critical code is written by the model that can judge it, not only designed and reviewed by it. The developer who prefers the saving keeps `sonnet` and adds `critical_implement` to `upgrades_declined` |
+| `tier_multiplier` with no `hard` | after 0.57.3 | `hard: 2` | A hard task runs on Opus and needs the ceiling for it. Declined with `hard_multiplier` |
+| no `hard` row in `routing` | after 0.57.3 | add the row when the block is edited anyway | Not required: its absence is read as the shipped row, `implement: opus, review: none` |
 | `sensitive` routed to `review: opus` | 0.50.0 | `review: none, ask: never` | The full gate is its check; an agent on every sensitive change was most of the background load |
 | `large_lines` under `levels:` | after 0.53.0 | remove the line | Nothing reads it any more: size alone no longer sends work to the reviewer, only a `critical` path or the developer's choice at plan approval does |
 | an `after:` step that deploys with no `verify:`, or a deploy the session runs by hand | 0.51.0 | `paths`, `batch`, `safe_if`, `verify`, `rollback`, as section 1 proposes | A deploy can then run with nobody watching, and stops only before what cannot be undone |
@@ -301,7 +304,7 @@ budget:
   basket_usd: 0              # a period's worth of usage; 0 until measured
   task_pct: 20               # per-task ceiling, as a share of the basket
   task_usd: 5.00             # standard task's ceiling while basket_usd is 0
-  tier_multiplier: { mechanical: 0.5, standard: 1, sensitive: 2, critical: 4 }
+  tier_multiplier: { mechanical: 0.5, standard: 1, hard: 2, sensitive: 2, critical: 4 }
 
 parallel:
   default_mode: auto         # auto | economy | fast
@@ -324,7 +327,8 @@ routing:
   mechanical: { implement: haiku,  review: none, ask: never }
   standard:   { implement: sonnet, review: none, ask: never }
   sensitive:  { implement: sonnet, review: none, ask: never }
-  critical:   { design: opus, implement: sonnet, review: opus, ask: on_review_blocked }
+  hard:       { implement: opus,   review: none, ask: never }   # by judgement, not by path
+  critical:   { design: opus, implement: opus, review: opus, ask: on_review_blocked }
 
 stop_for:                    # the ONLY legitimate interruptions
   - irreversible_or_outward_facing

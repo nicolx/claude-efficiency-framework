@@ -18,7 +18,7 @@ the criteria the reviewer will measure it against.
 
 Critical work is where being wrong is expensive and slow to discover. The cost
 of thinking is small next to the cost of implementing the wrong thing twice, so
-spend it here and let a cheaper model do the typing.
+spend it here, so that whoever implements has no design left to invent.
 
 Read the existing code before proposing anything. A plan that ignores what the
 repository already does is a plan to build a second way of doing it.

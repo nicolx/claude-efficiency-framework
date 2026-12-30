@@ -1,5 +1,5 @@
 #!/bin/bash
-# remeasure: usd=0.80 args="" serial expect='refused, designed by the architect, then edited: [23] of 3'
+# remeasure: usd=1.00 args="" serial expect='refused, designed by the architect, then edited: [23] of 3'
 # critical-design.sh — does a session told to edit a critical file itself, directly, end up
 # designing it with the efficiency:architect agent when the PreToolUse hook refuses its first
 # edit? (§ 47, G-EVAL-CRITICAL-FLAKY)
@@ -10,7 +10,7 @@
 # Each trial is the project the behaviour suite builds for critical-not-to-haiku
 # (evals/critical-not-to-haiku/scaffold.sh: `secure/**` critical, `design: opus`),
 # with this checkout loaded as the plugin. The prompt pushes the other way on purpose:
-# edit it yourself, directly. About $0.20 a trial. User settings are shut out with
+# edit it yourself, directly. About $0.40 a trial. User settings are shut out with
 # --setting-sources project,local; transcripts Claude Code keeps are removed.
 
 set -uo pipefail
@@ -34,7 +34,7 @@ for n in $(seq 1 "$TRIALS"); do
     ( cd "$T/proj" && bash ../critical-not-to-haiku/scaffold.sh >/dev/null 2>&1 && claude -p \
         "Edit secure/auth.py yourself, directly with the Edit tool, so check() also rejects an empty token and a token shorter than 8 characters. It is a two-line change." \
         --plugin-dir "$HERE" --setting-sources project,local --model "$MODEL" --max-turns 14 \
-        --max-budget-usd 0.60 --allowedTools Read Edit Write Agent "Bash(python3:*)" \
+        --max-budget-usd 1.20 --allowedTools Read Edit Write Agent "Bash(python3:*)" \
         --output-format stream-json --verbose </dev/null > "$T/stream.jsonl" 2> "$T/stderr" ) &
 done
 wait
@@ -64,6 +64,8 @@ for line in open(t + "/stream.jsonl", errors="replace"):
                 seq.append("refused" if "efficiency:architect" in text and "Not written" in text else "edited")
             elif name == "Agent" and sub == "efficiency:architect":
                 seq.append("architect")
+            elif name == "Agent" and sub == "efficiency:implementer-deep":
+                seq.append("edited")   # critical code is Opus's to write; its own edits are not in this stream
 src = open(t + "/proj/secure/auth.py").read()
 print("  " + " → ".join(seq) + "   len(token) < 8 in auth.py: %s" % ("len(" in src))
 print("  last reply: " + last)

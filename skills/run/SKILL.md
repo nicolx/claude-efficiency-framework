@@ -45,16 +45,25 @@ by `autopilot` without it — is economy.
    move any counter. The hook owns the spend window and opens a fresh one when a
    task is **closed**, so the window for this task is everything spent since the
    previous one was ticked.
-2. **Route it.** Read the tier and the model from the task line, and delegate
-   accordingly:
-   - `haiku` → the `efficiency:implementer-fast` agent, for work that is fully specified
-   - `sonnet` → do it in this session unless the policy says otherwise
-   - `design: opus` on a critical task → the `efficiency:architect` agent first, then
-     implement its plan
-   Route by what the policy says. Do not upgrade a task to a more expensive model
-   because it feels harder, or downgrade one because it feels easy — that is the
-   choice the policy exists to have already made.
-3. **Do the work**, against the acceptance criteria written for that task.
+2. **Route it** by the model on the task line. The plan already classified it: do
+   not classify it again.
+   - `haiku` → the `efficiency:implementer-fast` agent
+   - `sonnet` → this session, or a general-purpose subagent on `sonnet` if this
+     session runs on a smaller model
+   - `opus` → this session if it runs on Opus or stronger, otherwise the
+     `efficiency:implementer-deep` agent
+   - `design: opus` on a critical task → the `efficiency:architect` agent first,
+     whatever this session runs on; its plan then goes to the `implement:` model
+
+   A `[hard]` tag under a policy with no `hard` row means `implement: opus, review:
+   none`. If you do not know which model you run on, treat it as the smaller one.
+   Never route below the line. A task that proves harder than its line says goes up
+   now, with what you have found, rather than after a failed attempt.
+
+   **One implementer at a time per task.** Wait for it, leave its files alone
+   meanwhile, and do not redo what it returned.
+3. **Do the work**, against the acceptance criteria written for that task. When an
+   attempt fails, see *When an attempt fails* below.
 4. **Review, if the task calls for it.** Delegate to the `efficiency:reviewer` agent with
    the diff and the task's acceptance criteria.
    - **PASS** → continue.
@@ -73,6 +82,24 @@ by `autopilot` without it — is economy.
 
    A task marked done that is *not* done is the opposite failure and it is worse:
    it is the one lie that makes the whole log untrustworthy.
+
+## When an attempt fails
+
+A red gate, an unmet criterion, or an implementer that hands the task back: the next
+attempt goes **one model up**, haiku → sonnet → opus. Never the same model twice on
+the same failure.
+
+- Give it the failing output, the diff so far and what was tried. It continues from
+  that diff.
+- **A purely mechanical red** (lint, format, a line too long) is fixed in place, by
+  whoever sees it. It says nothing about the model.
+- **The last repair attempt goes straight to Opus.** The hook counts red gates, not
+  models, and a mechanical one uses an attempt too: run the gate yourself before you
+  end a turn.
+- **On Opus there is nothing above.** Try again only from a different diagnosis,
+  within the gate's retry budget.
+- Log each step up in one line. **Never edit the task's line for it**: its tag, its
+  `model=` and its statement stay as they were approved.
 
 ## Fast mode: wave by wave
 
@@ -94,22 +121,26 @@ open:
    the same assistant message. Calls spread over several messages run one after
    another, and the wave becomes a slower, dearer economy run. Route each by its
    model: `haiku` → `efficiency:implementer-fast`; `sonnet` → a general-purpose
-   subagent on `sonnet`. In fast mode `sonnet` tasks become subagents too — that
-   is where the time comes from. Give each a precise brief: the statement, its
+   subagent on `sonnet`; `opus` → `efficiency:implementer-deep`, also when this
+   session is on Opus, or the wave runs one after another. In fast mode `sonnet`
+   tasks become subagents too — that is where the time comes from. Give each a
+   precise brief: the statement, its
    acceptance criteria, the architect's plan if there is one, and its `files=`
    as the only files it may touch. Tell it not to edit `.efficiency/run.md` —
-   the run file has one writer, this session. **A subagent that discovers it
-   needs a decision must hand back rather than improvise**: with a wave running
+   the run file has one writer, this session — nor to start agents of its own.
+   **A subagent that discovers it needs a decision must hand back rather than
+   improvise**: with a wave running
    at once, improvised decisions are unreviewable.
 5. **Wait for the whole wave**, then review where the task calls for it — one
    `efficiency:reviewer` per task, again in one message. The review rules are
    economy mode's step 4, per task.
-6. **Run the gate once for the wave.** Red is repaired in this session, and the
-   retry limit counts consecutive red gates, as it always has, whatever the wave.
+6. **Run the gate once for the wave.** Red is repaired by **one** implementer, one
+   model above the one that wrote the failing files, and the retry limit counts
+   consecutive red gates, as it always has, whatever the wave.
 7. **Close the wave's tasks.** Tick each one whose criteria are met, with its log
    line. A task handed back is not ticked: answer it from the declared defaults
-   and log the answer, then do it in this session; if nothing covers it, it is a
-   `stop_for` reason. Then **one line for the wave**: its ids and the gate
+   and log the answer, then give it one model up (*When an attempt fails*); if
+   nothing covers it, it is a `stop_for` reason. Then **one line for the wave**: its ids and the gate
    result. Its spend is recorded by the hook, not by you.
 
 The hook's spend ceiling covers the whole wave, not each subagent: the window

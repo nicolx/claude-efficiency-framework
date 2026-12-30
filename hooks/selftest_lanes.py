@@ -1481,7 +1481,8 @@ def case_critical_edit_waits_for_the_architect():
     target = os.path.join(wt, "secure", "auth.py")
     deny, out = pretool(r, "Edit", {"file_path": target}, cwd=wt)
     check("a critical edit before any design is refused, naming the architect",
-          deny == "deny" and "efficiency:architect" in out and "secure/auth.py" in out, out)
+          deny == "deny" and "efficiency:architect" in out and "secure/auth.py" in out
+          and "efficiency:implementer-deep" in out, out)
     deny, out = pretool(r, "Write", {"file_path": os.path.join(wt, "notes.txt")}, cwd=wt)
     check("…a path outside the critical tier is not", deny != "deny", out)
     stop = {"hook_event_name": "SubagentStop", "agent_type": "efficiency:architect", "cwd": wt,

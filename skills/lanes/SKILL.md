@@ -20,7 +20,11 @@ context survives it.
    each task's `files=` from the run, as fast mode does. A task without `files=` gets a lane of its
    own or stays here. Prefer fewer, larger lanes: every lane is a session paid for in full, and
    every lane is a branch someone has to integrate.
-2. **Route each lane** by its highest tier, exactly as `.efficiency/policy.md` routes a task.
+2. **Route each lane** by its highest tier, exactly as `.efficiency/policy.md` routes a task, and
+   open it on the strongest model any of its tasks needs: one hard task makes it an `opus` lane.
+   Difficulty is judged as `plan-run` section 2 defines it, by the `efficiency:classifier` agent
+   once for all the lanes when this session runs on a model smaller than Opus. Write each task's
+   tier and model in the brief: the lane copies them and does not classify again.
 3. **Show the developer the lanes** — name, tasks, model — and wait for the yes. That approval is
    the plan approval: do not ask again per lane. When a lane outside the critical paths is
    substantial enough to deserve the reviewer, ask in that same message whether they want it; for

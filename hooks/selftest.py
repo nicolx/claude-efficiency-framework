@@ -252,7 +252,7 @@ class Project:
         import re
         # Scheduling annotations and the tier tag are not part of a task's
         # identity, by the hook's rule; a line without them is hashed as it is.
-        sched = re.compile(r"\s+(?:after|files)=\S+")
+        sched = re.compile(r"\s+(?:after|files|model|review)=\S+")
         tier = re.compile(r"^(- \[.\]\s*\S+)\s+\[[^\]\s]+\]")
         lines = [tier.sub(r"\1", sched.sub("", l.strip()))
                  for l in open(self.run_path, errors="replace").read().split("\n")
@@ -612,6 +612,20 @@ def _():
           out.get("decision") == "block" and st["gate_retries"] == "1"
           and "boom" in out.get("reason", "") and st["status"] == "ACTIVE",
           "retries=%s status=%s" % (st["gate_retries"], st["status"]))
+    return p
+
+
+@case("red gate: the repair is sent one model up, and the last one to Opus")
+def _():
+    p = Project(tasks="- [ ] T1 open", gate="exit 1")
+    reasons = [p.invoke()[1].get("reason", "") for _ in range(2)]
+    _code, third = p.invoke()
+    check("red gate: the repair is sent one model up, and the last one to Opus",
+          all("one model up" in r and "efficiency:implementer-deep" in r and "mechanical" in r
+              for r in reasons)
+          and "last attempt" not in reasons[0] and "last attempt" in reasons[1]
+          and "decision" not in third and p.state()["status"] == "BLOCKED",
+          "%s / third: %s" % (reasons, third))
     return p
 
 
@@ -1748,6 +1762,79 @@ def _():
           under == "ACTIVE" and over == "BLOCKED" and p.private().get("spend_max") == 4_000_000
           and "spend ceiling" in p.state()["blocked_reason"],
           "at $3.90: %s, at $4.10: %s, max=%s" % (under, over, p.private().get("spend_max")))
+    return p
+
+
+@case("tiers: a hard task is held at 2x, and an older map without it leaves it at 1x")
+def _():
+    p = tier_run("- [ ] T1 [hard] find the leak  model=opus")
+    under, over = held_at(p, 1_900_000, 2_100_000)
+    old, ceiling = captured_multipliers(
+        BUDGET % "{ mechanical: 0.5, standard: 1, sensitive: 2, critical: 4 }")
+    check("tiers: a hard task is held at 2x, and an older map without it leaves it at 1x",
+          under == "ACTIVE" and over == "BLOCKED" and p.private().get("spend_max") == 2_000_000
+          and old.get("hard") == 1.0 and old.get("critical") == 4.0,
+          "at $1.90: %s, at $2.10: %s, max=%s, older map: %s"
+          % (under, over, p.private().get("spend_max"), old))
+    return p
+
+
+@case("escalation: writing the new model on the task line re-plans nothing")
+def _():
+    # A failed attempt goes one model up, and the obvious way to record that is to edit `model=`.
+    # Until 0.57.3 that edit changed the run's fingerprint: every counter back to zero, a fresh
+    # window at a fresh ceiling, as often as the model cared to repeat it (rule 3).
+    import re
+    p = tier_run("- [ ] T1 [standard] fix it  model=sonnet")
+    text = re.sub(r"(?m)^gate:.*$", "gate: exit 1", p.raw())
+    open(p.run_path, "w").write(text)
+    spend(p, 100_000)
+    p.invoke()
+    before = p.private()
+    results = {}
+    for label, line in (("model", "model=opus"), ("review", "model=opus review=opus"), ("none", "")):
+        text = re.sub(r"(- \[ \] T1 \[standard\] fix it).*", r"\1  " + line, p.raw())
+        open(p.run_path, "w").write(text)
+        state = dict(before)
+        with open(os.path.join(p.dir, ".efficiency", "autopilot.json"), "w") as fh:
+            json.dump(state, fh)
+        p.invoke()
+        after = p.private()
+        results[label] = (after.get("fingerprint") == before.get("fingerprint"),
+                          after.get("gate_retries"), after.get("task_started_at") == before.get("task_started_at"))
+    check("escalation: writing the new model on the task line re-plans nothing",
+          before.get("gate_retries") == 1 and all(r == (True, 2, True) for r in results.values()),
+          "before=%s, after (same run, retries, same window): %s" % (before.get("gate_retries"), results))
+    return p
+
+
+@case("escalation: a run in flight across the upgrade keeps its counters and its owner")
+def _():
+    # The rule up to 0.57.3 hashed `model=` too. Reading the upgrade as a re-plan would itself be the
+    # reset; and an owner stamped under the old rule must still keep another session off the run.
+    import hashlib
+    p = tier_run("- [ ] T1 [critical] x  model=sonnet review=opus")
+    old = hashlib.sha256("T1 x  model=sonnet review=opus".encode()).hexdigest()
+    state = {"fingerprint": old, "task_key": old, "open_tasks_sig": old, "progress_open_sig": old,
+             "owner": {"session": "mine", "fingerprint": old},
+             "continuations_used": 7, "continuations_max": 40, "gate_retries": 0,
+             "gate_retries_max": 2, "spend_max": 4_000_000,
+             "task_started_at": "2000-01-01T00:00:00Z", "same_task_blocks": 2,
+             "blocked": False, "blocked_reason": ""}
+    path = os.path.join(p.dir, ".efficiency", "autopilot.json")
+    with open(path, "w") as fh:
+        json.dump(state, fh)
+    spend(p, 100_000)
+    p.invoke(session="theirs")
+    untouched = p.private() == state
+    p.invoke(session="mine")
+    priv = p.private()
+    check("escalation: a run in flight across the upgrade keeps its counters and its owner",
+          untouched and priv.get("continuations_used") == 8 and priv.get("spend_max") == 4_000_000
+          and priv.get("task_started_at") == "2000-01-01T00:00:00Z" and priv.get("same_task_blocks") == 3
+          and priv.get("fingerprint") != old
+          and priv.get("owner") == {"session": "mine", "fingerprint": priv.get("fingerprint")},
+          "bystander left it alone=%s, state=%s" % (untouched, priv))
     return p
 
 
@@ -3592,6 +3679,8 @@ def _():
         bad.append("large_lines was not removed")
     if "ask: before_done" in policy or "ask: on_review_blocked" not in policy:
         bad.append("before_done was not rewritten")
+    if "critical:   { design: opus, implement: opus, review: opus, ask: on_review_blocked }" not in policy:
+        bad.append("the shipped critical line was not moved to Opus in the same pass")
     if "sensitive:  { implement: sonnet, review: none, ask: never }" not in policy:
         bad.append("the shipped sensitive routing was not rewritten")
     if "standard:   { implement: sonnet, review: opus, ask: never }" not in policy:
@@ -3617,6 +3706,40 @@ def _():
     check("an old policy is upgraded at session start: injected rewritten, file left for the session, keys asked for",
           not bad, "; ".join(bad))
     return p
+
+
+@case("the routing upgrade: only the shipped lines, comments kept, once, and it can be declined")
+def _():
+    sys.path.insert(0, os.path.join(HERE, "lib"))
+    import policy_upgrade
+    crit = "  critical:   { design: opus, implement: %s, review: %s, ask: on_review_blocked }%s\n"
+    old_map = "  tier_multiplier: { mechanical: 0.5, standard: 1, sensitive: 2, critical: 4 }   # ours\n"
+
+    def policy(line, mult=old_map, extra=""):
+        return "---\n%sbudget:\n%srouting:\n%s---\n\n%s" % (extra, mult, line, line)
+    bad = []
+    text, done = policy_upgrade.upgraded(policy(crit % ("sonnet", "opus", "   # ours")))
+    if [d[0] for d in done] != ["critical_implement", "hard_multiplier"]:
+        bad.append("applied %s" % done)
+    if crit % ("opus", "opus", "   # ours") not in text or "standard: 1, hard: 2, sensitive: 2" not in text \
+            or text.count("# ours") != 3:
+        bad.append("rewritten as %r" % text)
+    if not text.endswith(crit % ("sonnet", "opus", "   # ours")):
+        bad.append("the prose under the frontmatter was rewritten too")
+    if policy_upgrade.upgraded(text)[1]:
+        bad.append("a second pass applied again")
+    own = policy(crit % ("sonnet", "none", ""), old_map.replace("critical: 4", "critical: 6"))
+    if policy_upgrade.upgraded(own) != (own, []):
+        bad.append("a value the developer chose was changed")
+    kept = policy(crit % ("sonnet", "opus", ""),
+                  extra="upgrades_declined: [critical_implement, hard_multiplier]\n")
+    if policy_upgrade.upgraded(kept) != (kept, []):
+        bad.append("a declined upgrade was applied")
+    for label, shipped in sorted(shipped_policies().items()):
+        if policy_upgrade.upgraded(shipped)[1]:
+            bad.append("%s ships a line this release rewrites" % label)
+    check("the routing upgrade: only the shipped lines, comments kept, once, and it can be declined",
+          not bad, "; ".join(bad))
 
 
 @case("the status line command is written identically everywhere it is shipped")

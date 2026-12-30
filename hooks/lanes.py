@@ -596,7 +596,8 @@ def cmd_level(cwd, args):
             gate or "none declared", " (usually %s)" % activity.ago(usual) if usual else "")
     print("level: %s — %s\nchecks: %s\nagents: %s" % (
         name, why, checks, "efficiency:architect before, if the policy names a `design:`; "
-        "efficiency:reviewer after" if name == "complex" else "none"))
+        "efficiency:reviewer after" if name == "complex" else
+        "none for checking; which model does the work is the routing's (hard work goes to Opus)"))
     return 0
 
 

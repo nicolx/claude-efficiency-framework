@@ -21,7 +21,8 @@ So every session start checks the policy against the rows below, in two kinds:
 
 A new row is added here and to the table in section 0b of `skills/init/SKILL.md`, in the same commit
 that changes the meaning: the table explains the row to a reader, this file is what applies it.
-`upgrades_declined: [key, ...]` in the frontmatter silences a DUE row for good.
+`upgrades_declined: [key, ...]` in the frontmatter silences a DUE row, or an APPLY row by its id,
+for good: a developer who went back to an old value on purpose keeps it.
 """
 
 import re
@@ -31,6 +32,18 @@ import re
 APPLY = [
     ("before_done", "0.34.0", "routing",
      re.compile(r"\bask: before_done\b"), "ask: on_review_blocked"),
+    # The developer's decision of 2026-12-30: critical code is written by Opus, and a hard task has the
+    # ceiling to be. Only the lines exactly as shipped, trailing comment kept. After `before_done`,
+    # so a policy from before 0.34 is brought up to date in one pass. A policy with no `hard:` row
+    # needs no rewrite: the charter and the skills read its absence as the shipped row.
+    ("critical_implement", "after 0.57.3", "routing",
+     re.compile(r"^(\s+critical:\s*\{\s*design: opus,\s*implement: )sonnet"
+                r"(,\s*review: opus,\s*ask: on_review_blocked\s*\}\s*(?:#.*)?)$"),
+     r"\1opus\2"),
+    ("hard_multiplier", "after 0.57.3", "budget",
+     re.compile(r"^(\s+tier_multiplier:\s*\{\s*mechanical: 0\.5, standard: 1, )"
+                r"(sensitive: 2, critical: 4\s*\}\s*(?:#.*)?)$"),
+     r"\1hard: 2, \2"),
     ("sensitive_review", "0.50.0", "routing",
      re.compile(r"^(\s+sensitive:\s*\{\s*implement:\s*\w+,\s*)review: opus,\s*ask: "
                 r"(?:on_review_blocked|before_done)(\s*\})"),
@@ -82,6 +95,11 @@ def _value(lines, bounds, key):
     return None
 
 
+def _declined(lines, bounds):
+    """The ids in `upgrades_declined: [...]`."""
+    return set(re.findall(r"[\w-]+", _value(lines, bounds, "upgrades_declined") or ""))
+
+
 def upgraded(text):
     """The policy text with the APPLY rows rewritten, and [(id, since)] for the rows that applied.
     Pure: it writes nothing."""
@@ -91,7 +109,10 @@ def upgraded(text):
         return text, []
     owner = _top_keys(lines, bounds)
     done, drop = [], set()
+    declined = _declined(lines, bounds)
     for rid, since, section, pattern, repl in APPLY:
+        if rid in declined:
+            continue
         for i in range(*bounds):
             if owner.get(i) != section or not pattern.search(lines[i]):
                 continue
@@ -133,8 +154,7 @@ def due(path):
     bounds = _bounds(lines)
     if not bounds:
         return []
-    declined = _value(lines, bounds, "upgrades_declined") or ""
-    declined = set(re.findall(r"[\w-]+", declined))
+    declined = _declined(lines, bounds)
     missing = []
     for key, since, what in DUE:
         if key in declined:
@@ -156,7 +176,9 @@ def notice(applied, missing, display, command="python3 policy_upgrade.py"):
                      "hook that wrote it would leave the main checkout dirty and pause the "
                      "integration queue. **Rewrite it where you deliver from** — `%s apply %s` — "
                      "and deliver it with your next delivery (or alone, if this session delivers "
-                     "nothing). Never in a main checkout you are not delivering from.\n"
+                     "nothing). Never in a main checkout you are not delivering from. A value the "
+                     "developer wants back goes in as it was, with its name above in "
+                     "`upgrades_declined: [...]`.\n"
                      % (display, ", ".join("`%s` (%s)" % a for a in applied), command, display))
     if missing:
         parts.append("Still missing, and only this project can say what they hold:\n\n%s\n\n"

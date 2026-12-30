@@ -62,7 +62,8 @@ routing:
   mechanical: { implement: haiku,  review: none, ask: never }
   standard:   { implement: sonnet, review: none, ask: never }
   sensitive:  { implement: sonnet, review: none, ask: never }
-  critical:   { design: opus, implement: sonnet, review: opus, ask: on_review_blocked }
+  hard:       { implement: opus,   review: none, ask: never }   # by judgement, not by path
+  critical:   { design: opus, implement: opus, review: opus, ask: on_review_blocked }
 
 stop_for:
   - irreversible_or_outward_facing

@@ -108,6 +108,10 @@ TASK_RE = re.compile(r"^\s*-\s*\[(?P<mark>[ xX>])\]\s*(?P<text>.+?)\s*$")
 # *when* a task may run, not *what* it is, and they are kept out of every
 # identity this hook computes — see `statement` below.
 SCHED_RE = re.compile(r"\s+(?:after|files)=\S+")
+# So are `model=` and `review=`: who does a task, not what it is. A failed
+# attempt goes one model up, and a session that wrote that into the task line
+# would otherwise have re-planned the run and zeroed every counter of it.
+ROUTE_RE = re.compile(r"\s+(?:model|review)=\S+")
 AFTER_RE = re.compile(r"(?:^|\s)after=(\S+)")
 FILES_RE = re.compile(r"(?:^|\s)files=(\S+)")
 
@@ -129,7 +133,7 @@ TIER_TAG_RE = re.compile(r"^(\S+)\s+\[([^\]\s]+)\]")
 # written before 0.21 has no such key, and gets these, for the same reason as
 # DEFAULT_MAX_AGENTS: the run skill plans with them, and the hook must agree.
 DEFAULT_TIER_MULTIPLIER = {"mechanical": 0.5, "standard": 1.0,
-                           "sensitive": 2.0, "critical": 4.0}
+                           "hard": 2.0, "sensitive": 2.0, "critical": 4.0}
 
 # No multiplier is believed above this. The multiplier turns a per-task figure
 # into a ceiling, and nothing else bounds it: a typo of `40` for `4.0`, or
@@ -463,8 +467,12 @@ class Private:
             pass   # never fatal (rule 2)
 
 
-def statement(text, legacy=False):
-    """A task line without its scheduling annotations or its tier tag.
+# The older rules `statement` can still compute, newest first (see there).
+OLDER_RULES = ("routed", "tagged")
+
+
+def statement(text, rule=""):
+    """A task line without its scheduling and routing annotations or its tier tag.
 
     Both identities below hash this rather than the raw line. If they hashed
     `after=` as well, rewriting it would be a re-plan — every counter back to
@@ -474,16 +482,22 @@ def statement(text, legacy=False):
     from are captured once, on first sight, in the private state.
 
     The tier tag is dropped for the same reason: it scales the ceiling, so it
-    is captured once and a relabel must not reach a fresh capture. Run files
-    before 0.21 did carry the tag, so their state files hold a fingerprint that
-    includes it; `legacy` computes that one, and main() migrates a state file
-    that matches it rather than reading the upgrade as a re-plan.
+    is captured once and a relabel must not reach a fresh capture. `model=` and
+    `review=` are dropped because escalation invites editing them (ROUTE_RE).
 
-    A line with neither is returned unchanged, so a run file written without
-    them fingerprints exactly as it always did.
+    A state file written under an older rule holds the fingerprint that rule
+    gave: "routed" kept `model=` and `review=` (up to 0.57.3), "tagged" kept the
+    tier tag as well (before 0.21). `carry_over` migrates a state file that
+    matches either rather than reading the upgrade as a re-plan.
+
+    A line with none of them is returned unchanged, so a run file written
+    without them fingerprints exactly as it always did.
     """
     text = SCHED_RE.sub("", text)
-    return text if legacy else TIER_TAG_RE.sub(r"\1", text, count=1)
+    if rule == "tagged":
+        return text
+    text = TIER_TAG_RE.sub(r"\1", text, count=1)
+    return text if rule == "routed" else ROUTE_RE.sub("", text)
 
 
 def task_id(text):
@@ -492,15 +506,45 @@ def task_id(text):
     return words[0].rstrip(":.)") if words else ""
 
 
-def fingerprint(run, legacy=False):
+def fingerprint(run, rule=""):
     """Identify a run by its task statements, ignoring the checkbox marks."""
-    statements = "\n".join(statement(text, legacy) for _mark, text in run.tasks())
+    statements = "\n".join(statement(text, rule) for _mark, text in run.tasks())
     return hashlib.sha256(statements.encode("utf-8", "replace")).hexdigest()
 
 
 def known_run(priv, run):
-    """Has the hook already captured this run, under either fingerprint rule?"""
-    return priv.get("fingerprint") in (fingerprint(run), fingerprint(run, legacy=True))
+    """Has the hook already captured this run, under any fingerprint rule?"""
+    return priv.get("fingerprint") in [fingerprint(run, r) for r in ("",) + OLDER_RULES]
+
+
+def carry_over(priv, run):
+    """Move a state file written under an older rule to today's, in memory.
+
+    Same run, older rule: its counters, its window and its owner are carried
+    across rather than the upgrade read as a re-plan. Before the owner is
+    looked at, or a run in flight would belong to nobody at the first turn
+    after an upgrade and any session in the folder could take it. Nothing is
+    captured again: a run keeps exactly the ceilings it was approved under.
+    Returns whether anything moved; the caller saves, if the run is its own.
+    """
+    now, moved = fingerprint(run), False
+    for rule in OLDER_RULES:
+        older = fingerprint(run, rule)
+        if older == now:
+            continue
+        if priv.get("fingerprint") == older:
+            priv.set("fingerprint", now)
+            moved = True
+        owner = priv.get("owner")
+        if isinstance(owner, dict) and owner.get("fingerprint") == older:
+            priv.set("owner", dict(owner, fingerprint=now))
+            moved = True
+        before = open_signature(run.open_tasks(), rule)
+        for key in ("task_key", "open_tasks_sig", "progress_open_sig"):
+            if priv.get(key) == before:
+                priv.set(key, open_signature(run.open_tasks()))
+                moved = True
+    return moved
 
 
 # ── whose run it is ──────────────────────────────────────────────────────────
@@ -583,7 +627,7 @@ def bystander(priv, fp, session):
     return bool(session and owner and owner != session)
 
 
-def open_signature(open_tasks, legacy=False):
+def open_signature(open_tasks, rule=""):
     """Identify the *state* of a run: which of its tasks are still open.
 
     This is the only progress signal the model cannot move without actually
@@ -591,7 +635,7 @@ def open_signature(open_tasks, legacy=False):
     `current_task` is a line the block reason tells it to rewrite every time.
     Both the spend window and the stall guard key off this, for that reason.
     """
-    joined = "\n".join(statement(t, legacy) for t in open_tasks)
+    joined = "\n".join(statement(t, rule) for t in open_tasks)
     return hashlib.sha256(joined.encode("utf-8", "replace")).hexdigest()
 
 
@@ -1322,6 +1366,7 @@ def main():
 
     priv = Private(os.path.join(project, STATE_FILE))
     now = fingerprint(run)
+    carried = carry_over(priv, run)
 
     # Another session's run: stand aside before touching a counter. Only a live
     # run is worth a line; a finished or stopped one is nobody's business here.
@@ -1340,15 +1385,10 @@ def main():
         priv.set("owner", {"session": session, "fingerprint": now})
         priv.save()
 
-    # A state file written before 0.21 fingerprinted the tier tags too. Same
-    # run, older rule: carry its counters across rather than read the upgrade
-    # as a re-plan. It captured no tiers, so every task keeps scaling by 1 —
-    # exactly the ceiling it was approved under.
-    if priv.get("fingerprint") != now and priv.get("fingerprint") == fingerprint(run, legacy=True):
-        priv.set("fingerprint", now)
-        for key, rule in (("task_key", run.open_tasks()), ("open_tasks_sig", run.open_tasks())):
-            if priv.get(key) == open_signature(rule, legacy=True):
-                priv.set(key, open_signature(rule))
+    # Written under an older identity rule, and this session's: keep it migrated.
+    # A state file from before 0.21 captured no tiers, so every task keeps
+    # scaling by 1 — exactly the ceiling it was approved under.
+    if carried:
         priv.save()
 
     if priv.get("fingerprint") != now:
@@ -1679,10 +1719,17 @@ def main():
                 priv.save()
                 run.set("gate_retries", tries + 1)
                 run.save()
+                last = ("This is the last attempt: unless the failure is mechanical, give it to "
+                        "Opus. " if tries + 1 == tries_max else "")
                 block("The gate is red, so this work is not done. Repair attempt %d of %d "
-                      "on %s. Fix what the gate reports, then continue the run — do not "
-                      "ask whether to proceed.\n\n$ %s\n%s"
-                      % (tries + 1, tries_max, task, gate, out))
+                      "on %s. If the failure is purely mechanical (lint, format, a line too "
+                      "long), fix it here. Otherwise the repair goes one model up from the one "
+                      "whose work failed (haiku, then sonnet, then opus; Opus is the "
+                      "efficiency:implementer-deep agent, or this session if it already runs on "
+                      "Opus): one agent, given the output below, and wait for it. %sDo not edit "
+                      "the task's line. Then continue the run — do not ask whether to proceed."
+                      "\n\n$ %s\n%s"
+                      % (tries + 1, tries_max, task, last, gate, out))
             priv.block_run(run, "the gate stayed red after %d repair attempts on %s.\n\n$ %s\n%s"
                                 % (tries_max, task, gate, out))
             allow_with_note("efficiency autopilot: stopped — the gate is still red after "

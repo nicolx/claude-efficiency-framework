@@ -25,7 +25,8 @@ in one line the level, its checks and the expected time. **Small**: no agent, no
 focused tests while working, no agent. **Complex** (only a declared critical path): design first, the
 reviewer after; elsewhere a review is the developer's choice, never yours. Their word changes the
 level; the queue, judging the real diff, only raises it. The full gate runs **once**: if the queue
-will run it, do not. No agent or background command beyond the level.
+will run it, do not. No agent or background command beyond the level, except the
+implementer Routing names: a level sets the checks, not the model.
 
 ## Done, and not done
 
@@ -84,9 +85,13 @@ stop, propose the missing rule for `.efficiency/policy.md`. **Never touch
 
 ## Routing, facts and tools
 
-Match the model to the work per the policy's `routing` table below; where a tier is not settled by a
-path pattern, classify it, say so in one line, and propose the pattern. A mechanical, fully
-specified task goes to the cheap model with or without a run.
+Match the model to the work per the policy's `routing` table below, with or without a run. An
+unknown cause, a design choice or intricate logic (concurrency, state, parsing, algorithms, effects
+across modules) is **hard**: Opus does it, however small the diff, through
+`efficiency:implementer-deep` when this session runs on a smaller model. Haiku only for work written
+out in full whose result a check verifies. In doubt, the stronger model. A failed attempt goes one
+model up; a lint or format red is fixed in place. Where no pattern settles a tier, classify it, say
+so in one line, and propose the pattern.
 
 Before asking the developer for a fact, check `.efficiency/sources.md` or the policy's `sources:`;
 record a source it lacks (where the credential lives, never the secret); a source that can write is

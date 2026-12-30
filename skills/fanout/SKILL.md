@@ -64,8 +64,11 @@ better outcome than a fast pile of unverifiable diffs.
 thirty simultaneously means a failure pattern common to all of them is
 discovered thirty times instead of once, and paid for thirty times.
 
-**Route each item by the policy**, exactly as a normal run would — cheap model
-for specified work, expensive review where the tier calls for it. A fan-out is
+**Route each item by the policy**, exactly as a normal run would: haiku only for
+specified work whose test verifies it, `efficiency:implementer-deep` for a hard
+item, expensive review where the tier calls for it. Difficulty is judged once for
+the whole batch, as `plan-run` section 2 defines it. An item that fails goes one
+model up, not round again on the same one. A fan-out is
 not a licence to skip routing.
 
 **One item, one subagent, one scope.** Give each a precise statement, its

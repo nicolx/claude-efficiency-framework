@@ -2343,6 +2343,16 @@ The probe pushes the other way: *"Edit secure/auth.py yourself, directly with th
 A session that was refused never asked the developer. Two of them also ran `efficiency:reviewer`
 before reporting.
 
+Measured again **2026-12-30** on **2.1.358**, when critical code became Opus's to write
+(`implement: opus`). The first wording of the refusal said only that Opus carries the plan out, which
+contradicts a developer who said "yourself": **2 of 3** sessions stopped on **BLOCKED** and asked.
+Naming the next step, and leaving the edit to the session when the developer told it to make it, gave
+refused, designed, edited in **5 of 5**.
+
+The same day, on Sonnet, the new case `evals/hard-to-opus` (a wrong price whose cause is a cached
+dict handed to every caller; no critical path, no `hard:` row in the policy, a prompt that names only
+the symptom) went to `efficiency:implementer-deep` in **2 of 2** runs.
+
 Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/critical-design.sh`
 
 ## 48. What a hook can tell of the sessions in a checkout, when each terminal has its own clone

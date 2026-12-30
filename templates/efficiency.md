@@ -74,12 +74,13 @@ budget:
 
   # The ceiling exists to stop a task that loops while looking productive, not
   # to save money: the saving comes from routing. So it scales with the tier.
+  # `hard` is the tag of a difficult task that no path pattern matches.
   # One flat figure either strangles critical work, which reads more and is
   # reviewed by opus, or lets a mechanical task loop for a long time before
   # anything notices. Each task's ceiling is the base above times its tier's
   # multiplier. The hook caps every multiplier at 10, a policy without this key
   # gets these defaults, and the multipliers are fixed when a run starts.
-  tier_multiplier: { mechanical: 0.5, standard: 1, sensitive: 2, critical: 4 }
+  tier_multiplier: { mechanical: 0.5, standard: 1, hard: 2, sensitive: 2, critical: 4 }
 
   # The ceilings above are checkpoints, not stops. When a task reaches its spend
   # ceiling, the run its continuation budget, a task its fifth continuation
@@ -126,13 +127,17 @@ levels:
   small_lines: 50
 
 # ── Routing ──────────────────────────────────────────────────────────────────
-# Match the model to the task, and put the expensive model where judgement is
-# needed rather than where typing is.
+# Risk picks the row, difficulty picks the model. A path cannot say how hard a
+# task is, so `hard` is given by judgement: an unknown cause, a design choice, or
+# intricate logic goes to opus whatever file it touches. haiku only for work
+# written out in full whose result a check verifies. In doubt, the stronger
+# model; and an attempt that fails goes one model up (haiku, sonnet, opus).
 routing:
   mechanical: { implement: haiku,  review: none, ask: never }
   standard:   { implement: sonnet, review: none, ask: never }
   sensitive:  { implement: sonnet, review: none, ask: never }
-  critical:   { design: opus, implement: sonnet, review: opus, ask: on_review_blocked }
+  hard:       { implement: opus,   review: none, ask: never }   # by judgement, not by path
+  critical:   { design: opus, implement: opus, review: opus, ask: on_review_blocked }
 
 # ── Parallelism ──────────────────────────────────────────────────────────────
 # Routing picks the model; this picks how many run at once. Fast mode buys the

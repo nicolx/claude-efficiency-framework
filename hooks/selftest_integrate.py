@@ -1763,6 +1763,9 @@ def case_gate_is_proportional():
               "level: small" in told("a.txt") and "quick gate" in told("a.txt")
               and "level: normal" in told("api/x.txt") and "level: complex" in told("a.txt", "core/z"),
               told("a.txt") + told("api/x.txt") + told("a.txt", "core/z"))
+        check("`level` sets the checks and leaves the model to the routing: small is not 'no Opus'",
+              "agents: none for checking" in told("a.txt") and "hard work goes to Opus" in told("api/x.txt"),
+              told("a.txt") + told("api/x.txt"))
         wt = r.lane("u", {"u.txt": "1\n"})
         r.write("more.txt", "x\n" * 9, cwd=wt)
         check("…and during it, what the branch and its uncommitted files hold so far",

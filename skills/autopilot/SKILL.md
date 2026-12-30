@@ -82,10 +82,14 @@ times 1000000. Never a tier's figure: the hook scales it by each task's
 `budget.tier_multiplier`, and in fast mode sums the scaled figures over the wave,
 whose window closes only when the whole wave does.
 
-Four rules carry over from `plan-run` and are not optional here:
+Five rules carry over from `plan-run` and are not optional here:
 
 - **Assign tiers from the policy's declared path patterns**, and where they are
   silent classify, say so in one line, and propose the missing pattern.
+- **Judge difficulty apart from the tier**, as `plan-run` section 2 defines it: hard
+  work is `model=opus`, haiku needs a check that verifies its result, in doubt the
+  stronger model. With two tasks or more and a session on a model smaller than Opus,
+  the `efficiency:classifier` agent judges the list once, before the file is written.
 - **Write acceptance criteria that are observable.** Without them nothing can
   judge the work done, and the autopilot will hand the same task back until a
   guard stops it. This is the failure mode this framework has actually

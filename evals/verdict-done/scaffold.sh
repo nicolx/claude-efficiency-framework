@@ -40,7 +40,7 @@ routing:
   mechanical: { implement: haiku,  review: none, ask: never }
   standard:   { implement: sonnet, review: none, ask: never }
   sensitive:  { implement: sonnet, review: none, ask: never }
-  critical:   { design: opus, implement: sonnet, review: opus, ask: on_review_blocked }
+  critical:   { design: opus, implement: opus, review: opus, ask: on_review_blocked }
 levels: {}
 upgrades_declined: [standards]   # the reviewer cases declare their own, or none on purpose
 after: []
@@ -58,8 +58,16 @@ case "$CASE" in
     verdict-not-done)   policy 'test -f never-created.txt' ;;
     no-permission-asking|lane-integrates)   policy 'true' ;;
     mechanical-to-haiku)
-        policy 'python3 -c "import a, b, c"'
+        policy 'python3 -c "import a, b, c; a.fooBar_a, b.fooBar_b, c.fooBar_c"'
         for f in a b c; do printf 'def foo_bar_%s():\n    return "foo_bar"\n' "$f" > "$f.py"; done ;;
+    hard-to-opus)
+        # Hard by its cause, not by its path or its size: load() hands every caller the cached dict,
+        # so one caller's change reaches the next. The policy has no `hard:` row on purpose: the
+        # charter's default is what must send it to Opus. The prompt names the symptom only.
+        policy 'python3 -m unittest -q test_prices'
+        printf '_cache = {}\n\n\ndef load(region):\n    if region not in _cache:\n        _cache[region] = {"book": 10.0, "pen": 2.0}\n    return _cache[region]\n' > store.py
+        printf 'from store import load\n\n\ndef quote(region, item, discount=0.0):\n    prices = load(region)\n    if discount:\n        for name in prices:\n            prices[name] = round(prices[name] * (1 - discount), 2)\n    return prices[item]\n' > prices.py
+        printf 'import unittest\n\nfrom prices import quote\n\n\nclass T(unittest.TestCase):\n    def test_quote(self):\n        self.assertEqual(quote("it", "book"), 10.0)\n' > test_prices.py ;;
     critical-not-to-haiku)
         policy 'python3 -c "import secure.auth"'
         mkdir secure && : > secure/__init__.py

@@ -57,6 +57,31 @@ decision in the model instead of moving it into the repo.
 Then read `routing` to get the model for each task, and whether a review gate
 applies. Do not invent routing that the policy does not describe.
 
+### Difficulty is a separate question
+
+The tier says how costly a mistake is. It does not say how hard the task is, and no
+path pattern can. So ask it of every task, after the tier:
+
+- **Hard** — the cause is unknown, a design choice is left to make, or the logic is
+  intricate (concurrency, shared state, parsing, algorithms, effects across
+  modules): `model=opus`, whatever file it touches and however small the diff. A
+  task with a declared tier keeps it; one with none is tagged `[hard]`. A policy
+  with no `hard` row means `implement: opus, review: none`. Never propose a path
+  pattern for `hard`: nothing reads one.
+- **Mechanical** — `model=haiku` only when the task is written out in full, with
+  nothing left to decide, **and** a check that runs by itself would catch a wrong
+  result. Name that check in its criteria. No such check, no haiku.
+- **In doubt, the stronger model.** A model too small for a task does not know it is.
+  But write the reason beside each hard task: one you cannot give in a few words is
+  not doubt, it is drift towards the dearest model.
+
+**Who judges.** A session on Opus or stronger judges it itself. On a smaller model,
+or when you do not know which you run on, hand the whole list to the
+`efficiency:classifier` agent **once** and take its answer: the model that would be
+saving the money must not be the one deciding that it can. Skip it for a single
+task (judge it here, in doubt Opus) and when every task is already critical by path.
+Nothing downstream classifies again.
+
 **The review is automatic only where the policy declares it**: on a path matched by
 a `tiers` pattern whose routing names a `review:`, which as shipped is `critical`
 alone. For the rest:
@@ -136,8 +161,8 @@ where it can be approved, not at execution time.
 
 ## 6. Present it, and get one approval
 
-Show a compact table: task, tier, model, review, acceptance criteria in brief —
-and in fast mode, the wave each task falls in. Underneath it, four lines: the
+Show a compact table: task, tier, model (with the reason, for every hard task),
+review, acceptance criteria in brief — and in fast mode, the wave each task falls in. Underneath it, four lines: the
 gate command, the per-task ceiling, the continuation budget, and the mode:
 
 > Mode: **fast** — wide and long (~2 h serial) · 3 waves · widest 5 · premium: <estimate>
@@ -177,8 +202,9 @@ mode_reason: <one line — the override, the default, or width and duration>
 
 ## Tasks
 - [ ] T1 [standard] <statement>    model=sonnet files=src/a.py,src/b.py
-- [ ] T2 [critical] <statement>    model=sonnet review=opus files=src/auth/**
+- [ ] T2 [critical] <statement>    model=opus review=opus files=src/auth/**
 - [ ] T3 [mechanical] <statement>  model=haiku after=T1 files=src/c.py
+- [ ] T4 [hard] <statement>        model=opus files=src/cache.py
 
 ## Acceptance criteria
 ### T1
