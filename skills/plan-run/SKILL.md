@@ -162,8 +162,9 @@ where it can be approved, not at execution time.
 ## 6. Present it, and get one approval
 
 Show a compact table: task, tier, model (with the reason, for every hard task),
-review, acceptance criteria in brief — and in fast mode, the wave each task falls in. Underneath it, four lines: the
-gate command, the per-task ceiling, the continuation budget, and the mode:
+review, acceptance criteria in brief — and in fast mode, the wave each task
+falls in. Underneath it, four lines: the gate command, the per-task ceiling, the
+continuation budget, and the mode:
 
 > Mode: **fast** — wide and long (~2 h serial) · 3 waves · widest 5 · premium: <estimate>
 
