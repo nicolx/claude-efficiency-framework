@@ -74,7 +74,7 @@ above is still there, `transcript_path` included, and one has been added — `ef
 *Re-measured 2026-10-19 on 2.1.303 by `scripts/probes/stop-cap.sh`, all five runs: the same eleven
 keys, `transcript_path` and `effort` included. Unchanged.*
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/stop-cap.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/stop-cap.sh`
 
 ## 2. `stop_hook_active`, and whether a project's own Stop hook coexists
 
@@ -147,7 +147,7 @@ hooks still ran in lockstep, both reading the same `False,True,…` series. Both
 section stand — neither hook is skipped because the other blocked, and two hooks do not halve the
 budget — and the figure 9 does not. The probe's verdict reads `WIDER` for that.*
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/stop-coexistence.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/stop-coexistence.sh`
 
 ## 3. The block cap — and the condition that governs it
 
@@ -260,7 +260,7 @@ just past that range, which is why the remeasure reported CHANGED. The shape is 
 not the cap, binds `write` and `read`; the stall cap still fires) and the margin over guard 4 at
 block 6 only grew, so the expectation now accepts 9 to 29.*
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/stop-cap.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/stop-cap.sh`
 `scripts/probes/stall-ordering.sh` `scripts/probes/stop-coexistence.sh`
 
 ## 4. Blocking contract
@@ -284,7 +284,7 @@ hook's reason was obeyed on all 10 turns it blocked, beside the autopilot's own.
 *Re-measured 2026-10-19 on 2.1.303 by the same probe: both hooks blocked through this contract, and
 the neighbour's reason was obeyed on 10 of the 11 turns it blocked. Unchanged.*
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/stop-coexistence.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/stop-coexistence.sh`
 
 ## 5. Spend and turn limits
 
@@ -299,7 +299,7 @@ framework carries its own ceilings rather than delegating to the platform.
 *Re-measured 2026-10-19 on 2.1.303 by the same two runs: both ended on `--max-turns` at 6
 invocations. Unchanged.*
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/stop-cap.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/stop-cap.sh`
 
 ## 6. Subagent turns are in separate transcripts — and this one bit
 
@@ -382,7 +382,7 @@ across each message's rows; every row summed $0.0105, `spend.py` per message $0.
 `total_cost_usd` of $0.0047 — 2.24x and 1.00x. Unchanged. No message in this short run had
 `output_tokens` differing between its rows, so the streaming-subagent case was not exercised again.*
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/transcript-shape.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/transcript-shape.sh`
 
 ## 7. Project settings in an untrusted directory — EXPIRED on 2.1.289
 
@@ -437,7 +437,7 @@ does the same hook through `--settings`. The expiry stands.*
 
 *Re-measured 2026-10-19 on 2.1.303 by the same probe: both hooks fired. The expiry stands.*
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/settings-trust.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/settings-trust.sh`
 
 ## 8. How a plugin actually reaches a project
 
@@ -466,7 +466,7 @@ repeats the hand-written `extraKnownMarketplaces` case. It does not re-derive th
 begins "Verified afterwards": that a session lists the components needs a model, and section 18's
 probe already shows a plugin's components loading.*
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/plugin-reach.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/plugin-reach.sh`
 
 ## 9. Writes into `.claude/` are governed by the permission mode
 
@@ -566,7 +566,7 @@ stopped. One observation, recorded as such. It does not weaken the layout: on 2.
 `.claude/` refusal is shown only for `Write` and `Edit`, and a layout that depended on a model
 choosing `Bash` would depend on the shape of a command.
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/dot-claude-writes.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/dot-claude-writes.sh`
 
 ## 10. Enabling a plugin takes two halves, and committing one is not enough
 
@@ -657,7 +657,7 @@ go stale. The two edges above that changed are the ones the probe now leaves out
 and it prints the bare `plugin update` outcome beside it so that a return to the old behaviour is
 visible.*
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/plugin-reach.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/plugin-reach.sh`
 
 ## 12. The status line — the only continuously visible surface
 
@@ -858,7 +858,26 @@ misfire. That is the pattern above, not a regression, so the probe's `expect` no
 one never-fired row instead of none: it asserts no misfire and no control firing, which is what a
 description can be held to.*
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/skill-auto-invoke.sh`
+*Re-measured 2026-12-30 on 2.1.358 by `scripts/probes/skill-auto-invoke.sh`, isolated, three trials
+per cell: **`run` is no longer reached reliably**, where it had been 3/3 in both languages in every
+table above that gives it. Both controls silent, no misfire. Trials cut off by `--max-turns` leave
+the denominator, hence the uneven counts.*
+
+| `run` cases on 2.1.358 | English | Italian |
+|---|---|---|
+| this plugin, the full probe | 0/1 | 0/3 |
+| this plugin, the `run` cases alone | 0/2 | 1/2 |
+| the plugin at `3933286` (the 2.1.353 measurement), the `run` cases alone | 1/3 | 0/3 |
+
+*The third row is what separates the two causes: the older plugin misses too, so the change is not the
+policy hook added in 0.57.0. It is the client or the model behind `haiku`; this does not tell them
+apart. The two full-probe transcripts show the session reading `.efficiency/run.md` and executing the
+tasks itself, the same pattern as above. That is not harmless here: a run done without the skill
+skips its per-task model routing. `autopilot` and `fanout` in English were 0/3, as this section
+already decided to leave them. The probe's `expect` is **not** loosened, so it keeps reporting this
+until `run` is reached again or the framework stops relying on the description (in the backlog).*
+
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/skill-auto-invoke.sh`
 
 ## 15. A run really does route, and what that costs is harder to know than it looks
 
@@ -928,7 +947,7 @@ its verdict and spend by model, no unpriced model flagged. Unchanged.*
 It is the one probe whose declared cost is over the default $1.00 per-probe cap, so it runs only
 when that cap is raised on purpose, and the upgrade watcher of section 42 asks its lane to do so.*
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/run-routing.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/run-routing.sh`
 
 ## 16. `haiku`, `sonnet` and `opus` are not model ids, and nobody was checking what they meant
 
@@ -1008,7 +1027,15 @@ that is a change to a shipped file and waits for the next release.*
 *Re-measured 2026-10-19 on Claude Code 2.1.303 by `scripts/probes/model-ids.sh`: the same three ids,
 all priced. `resolved` in the cost table updated to 2.1.303; no alias moved.*
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/model-ids.sh`
+*Re-measured 2026-12-30 on Claude Code 2.1.358 by `scripts/probes/model-ids.sh`: **two aliases
+moved**. `haiku` is still `claude-haiku-5-5`; `sonnet` is now `claude-sonnet-5-6` and `opus`
+`claude-opus-5-6`. The cost table prices neither, so the meter charges both at the fallback rate,
+which overestimates and makes a spend ceiling fire early. `resolved` still records the 5-5 ids of
+2.1.352: recording the new ones needs their prices, a change to a shipped file (in the backlog).
+Until then `check-priced-models.py` reports the mapping as unverified, and the probe, which expects
+every alias priced, keeps failing.*
+
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/model-ids.sh`
 
 ## 17. A turn can be stopped from the inside, and its spend can be read while it runs
 
@@ -1112,7 +1139,7 @@ third was denied and did not execute, and the model ended the turn quoting the c
 subagent's marked `Bash` call reached `PreToolUse` with the parent's `transcript_path` and
 `session_id`, the delegation still named `Agent`. Unchanged.*
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/midturn-transcript.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/midturn-transcript.sh`
 `scripts/probes/midturn-deny.sh` `scripts/probes/midturn-subagent.sh`
 
 ## 18. A plugin can ship an output style, and only its prefixed name reaches it
@@ -1147,7 +1174,7 @@ on its own.
 *Re-measured 2026-10-19 on 2.1.303 by the same probe, two trials per case: the identical table — bare
 name 0/2, every prefixed selection 2/2, the control `default` and 0/2. Unchanged.*
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/plugin-output-style.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/plugin-output-style.sh`
 
 ## 19. `efficiency:fanout` fans out, and refuses without a gate
 
@@ -1195,7 +1222,7 @@ the skill it had been asked for. `skills/fanout/SKILL.md` now says that being in
 developer's word that changes the level. After it, twice: four `implementer-fast` delegations in one
 message, the gate after them, 4/4 green, $0.17 and $0.16; with `gate: ""` no delegation, $0.06.*
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/fanout.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/fanout.sh`
 
 ## 20. Fanning out pays past a minute of serial work; turn-bound work gets there at two
 
@@ -1356,7 +1383,7 @@ Not measured: whether a deny rule in an *untrusted* project's own `.claude/setti
 beats the hook — § 7 suggests that file's permission rules are ignored there, deny included. The
 classifier allows nothing a deny list would plausibly hold, so the gap is narrow, but it exists.
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/hook-allow.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/hook-allow.sh`
 
 ## 22. A Stop hook can ask a second model for a verdict — and only one way keeps the verdict ours
 
@@ -1407,7 +1434,7 @@ session — the marker was a `--settings` hook. The help text says it does; a su
 set an environment flag its own hooks no-op on, rather than rest the recursion question on one line
 of help.
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/supervisor-call.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/supervisor-call.sh`
 
 ## 23. A checkpoint lets a long task through and stops an impossible one
 
@@ -1452,7 +1479,7 @@ On 2.1.346 `converging 70` failed once (the worker wrote several files a turn, h
 ceiling, and the last two checkpoints saw no new change, so it stopped) and passed on the
 immediate rerun. That is worker compliance with "one file per turn", not the checkpoint.
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/supervisor-checkpoint.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/supervisor-checkpoint.sh`
 
 ## 24. A hook can know the OS language without LANG, and one injected line holds the dialogue
 
@@ -1492,7 +1519,7 @@ One more fact, found while wiring it: the session-start injection is around 18 K
 shows it as a **2 KB preview**. The language line therefore goes first, above even the backlog — a
 line below the cut may never be read.
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/dialogue-language.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/dialogue-language.sh`
 
 ## 25. What keeps a Mac awake while Claude works, and what a closed lid does
 
@@ -1548,7 +1575,7 @@ attempt twice left a guardian alive when the probe looked, because the 30 s back
 late; the second attempt was clean both times and alone it is clean. That is the probe's 40 s window
 under load, not a leak, but it is why `remeasure.py` repeats a probe that does not confirm.*
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/keep-awake.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/keep-awake.sh`
 
 ## 26. Parallel lanes: background sessions, worktrees, and what a finished command does
 
@@ -1619,7 +1646,7 @@ protects nothing while the command that started it is still running. What protec
 having no live ancestor in that tree, which is what a trampoline that exits at once achieves
 (`hooks/integrate.py` `start_runner`).
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/parallel-lanes.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/parallel-lanes.sh`
 
 ## 27. Who a command runs as, and how a lane says it is waiting
 
@@ -1663,7 +1690,7 @@ Once, `claude rm` run immediately after `claude stop` on a blocked lane said `re
 worktree and its branch behind; a second run removed both. Whatever removes a lane checks that the
 worktree is gone instead of trusting the message.
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/parallel-lanes.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/parallel-lanes.sh`
 
 ## 28. A lane's context, brought back in the background
 
@@ -1688,7 +1715,7 @@ So a failure found after a lane has finished is fixed by the session that has th
 on the lane's branch, unattended, with no person typing anything. `--resume` with `--bg` is not
 listed in `claude --help` as a combination, so this is the measurement that allows it.
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/parallel-lanes.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/parallel-lanes.sh`
 
 ## 29. A plugin installed from a distribution commit
 
@@ -1711,7 +1738,7 @@ with user settings shut out:
 | Does `SessionStart` run from it? | **Yes**: the charter was in the session's context, and the hook copied `ship.py`, `lanes.py`, `integrate.py` and `statusline.py` into the project |
 | Do the skills load? | **Yes**: all eight `efficiency:` skills were listed |
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/distribution.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/distribution.sh`
 
 ## 30. A fresh session pushes by itself, unless the push is refused towards ship.py
 
@@ -1743,7 +1770,7 @@ looks. The probe's policy now sets `lanes: isolate_sessions: off`. `fanout.sh` a
 had the same dependency and the same fix: `fanout.sh` read 0 of 4 green because its session worked
 in a worktree and the probe then ran the tests in the checkout it had left.*
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/ship-adoption.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/ship-adoption.sh`
 
 ## 31. Sessions opened by hand in one checkout, and a session that moves itself into a worktree
 
@@ -1792,7 +1819,7 @@ prove stays inside the worktree (a heredoc that mentions it, a `cd` to the main 
 *"a worktree-isolated session's git operations must target its own worktree"*. Plain commands run
 from the worktree pass.
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/session-isolation.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/session-isolation.sh`
 
 ## 32. What identifies a session to a hook, and what a resume keeps
 
@@ -1812,7 +1839,7 @@ and covers a session's subagents with it. This is what the autopilot keys a run'
 the run file was found by directory, and every session opened there was driven by it. A forked
 session is a different session, and takes a run over only by editing the run file.
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/session-identity.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/session-identity.sh`
 
 ## 33. Updating an installed plugin with no terminal
 
@@ -1834,7 +1861,11 @@ keeps the version it loaded. `scripts/install-local.sh` is built on this, and th
 after every integration. Which version `/clear`, `/compact` and `--resume` run:
 § 54.
 
-Verified: 2026-12-11 · Claude Code 2.1.345 · `scripts/probes/plugin-update.sh`
+*Re-measured 2026-12-30 on 2.1.358, by hand: refresh exit 0, `up_to_date` exit 0 twice, unknown id
+`failed` / `not_found` exit 1. The `updated` row was not exercised, the install being current
+already.*
+
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/plugin-update.sh`
 
 ## 34. Messages between sessions, and a Stop hook's `systemMessage` with nothing to block
 
@@ -1870,7 +1901,7 @@ and the digest's counter is shared in the project's `autopilot.json`, so whichev
 turn first shows it, once. That last point is by construction and the selftest, not a live
 measurement of two interactive sessions.
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/session-messaging.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/session-messaging.sh`
 
 ## 35. Whether a session is still in a worktree, readable from outside
 
@@ -1890,7 +1921,7 @@ its `claude` process shows with its cwd in the worktree it moved into. That last
 that started in the main checkout and moved — is observed, not probed: the probe starts `claude`
 inside the worktree.
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/worktree-liveness.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/worktree-liveness.sh`
 
 ## 36. What `SubagentStop` says when the reviewer finishes
 
@@ -1912,7 +1943,7 @@ directory, and `submit` accepts a critical branch only with a PASS for its curre
 not do is keep a model that can write files from forging the record: it removes the casual claim
 (`--reviewed`), not the deliberate one — rule 3's leash is the counts, and this is a trace.
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/subagent-stop.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/subagent-stop.sh`
 
 ## 37. What `claude plugin eval` gives a behaviour suite, and what a session is actually told
 
@@ -1952,7 +1983,7 @@ limit on the whole `additionalContext` of a hook, measured by `injection-limit.s
 told or does. `scripts/probes/plugin-eval.sh` now confirms that the end of the charter reaches the
 model of a small adopted project (the PDF cost per page, which sits in the last paragraph of the core).
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/plugin-eval.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/plugin-eval.sh`
 
 ## 38. Why spend could not be measured in a `--bg` lane
 
@@ -1992,7 +2023,7 @@ body, and any command the parser gives up on. The reason tells the model to arm 
 call first. A command that writes the file and exits non-zero fires
 `PostToolUseFailure` instead of `PostToolUse` (§ 46), so the claim is registered on both.
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/spend-bg.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/spend-bg.sh`
 
 ## 39. What an observer of background lanes can rely on
 
@@ -2008,7 +2039,7 @@ Haiku) and on this machine's notifier (`notify`, nothing):
 | Can a script raise a desktop notification with no terminal? | **yes** on macOS: `osascript -e 'display notification …'` exits 0 from a process with no stdin and its own session. Whether the banner is drawn cannot be asserted headlessly; the probe shows one for a person to see. Linux uses `notify-send`, which was not present here and so is **not** measured |
 | `claude attach <id\|name>` | by its help text: opens the background session in this terminal, ← returns to the agent view, ctrl+z drops to the shell. It is interactive, so it was **not** run: the `watch` key that calls it is tested only up to the command it would start |
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/observer.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/observer.sh`
 
 ## 40. A background reviewer hands its verdict back in a tool call, not in its final text
 
@@ -2087,7 +2118,7 @@ with a stub, because opening a real lane from a test would spend money. The firs
 lands is its test, and a failure there is one line on stderr and a released claim, so the next
 session tries again.
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/upgrade-watch.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/upgrade-watch.sh`
 
 ## 43. How much of a SessionStart injection reaches the model, and how the charter was made to fit
 
@@ -2143,7 +2174,7 @@ head, inside the first 2,000 characters, for whatever still ends up persisted. M
 2026-12-19 after the split: the charter's hook 6,865 to 9,481 characters and the policy's 3,128 to
 6,487 across ntbot, prestiti-cqs, taxbook and this repository.
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/injection-limit.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/injection-limit.sh`
 
 ## 44. SendMessage across two projects, to a busy session and to one waiting for input
 
@@ -2168,7 +2199,7 @@ So the routing is by session name across the whole machine, and `skills/backlog`
 something to another session or project" holds for a target in another repository, listed busy or
 idle. Not listed still means nothing is delivered, and the target's own backlog is the fallback.
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/session-messaging-projects.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/session-messaging-projects.sh`
 
 ## 45. Leaving a worktree a session entered itself, once its branch has landed
 
@@ -2221,7 +2252,7 @@ It stays there until its five minutes run out; the next one starts in the new cw
 (`-p`, the probes above) starts none, which is why the `exit` probe saw nobody. It holds a power
 assertion and touches no file, so `occupied` in `hooks/integrate.py` does not count a `caffeinate`.
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/session-isolation.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/session-isolation.sh`
 
 ## 46. What a `PostToolUse` hook on `Bash` receives
 
@@ -2265,7 +2296,7 @@ of `claude` processes, which a wrapper or the daemon can also raise, so it is a 
 not a measured guarantee. The only closed ordering is a `PreToolUse` claim, which sees the command
 before the nested session starts and is the sole event that precedes the nested `Stop`.
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/claim-bash.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/claim-bash.sh`
 
 ## 47. A critical edit refused until the architect has designed it
 
@@ -2294,7 +2325,7 @@ The probe pushes the other way: *"Edit secure/auth.py yourself, directly with th
 A session that was refused never asked the developer. Two of them also ran `efficiency:reviewer`
 before reporting.
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/critical-design.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/critical-design.sh`
 
 ## 48. What a hook can tell of the sessions in a checkout, when each terminal has its own clone
 
@@ -2322,7 +2353,7 @@ change stay in the checkout when nobody else needs it, and § 31's measurement i
 said at `SessionStart` in that mode: the refusal at the first change moved 3 of 3 sessions by
 itself.
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/clone-sessions.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/clone-sessions.sh`
 
 ## 49. In-place work delivered after the session's turn ends
 
@@ -2342,7 +2373,7 @@ documentation does not say:
 detached, the hook adds a Python start and one `stat` to a turn with no registry, and never runs the
 gate itself.
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/inplace-stop.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/inplace-stop.sh`
 
 ## 50. Where plan mode writes, and what becomes of the plan in a worktree
 
@@ -2363,7 +2394,7 @@ So `lanes.plan_granted` lets the plan be written where the session is and record
 not count a recorded plan as a dirty checkout, and `lanes.carry_plan` moves it on the session's
 first call in its worktree, where it is committed with the work.
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/plan-file.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/plan-file.sh`
 
 ## 51. What a `Stop` hook is told of the work still running when a turn ends
 
@@ -2385,7 +2416,7 @@ So a hook can let the turn end while a subagent works and lose nothing: the next
 itself. `hooks/autopilot-stop.py` does that for subagents and for the framework's own deliveries, and
 not for other shells, which may never end.
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/stop-background.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/stop-background.sh`
 
 ## 52. Which branch a reviewer read, from its own transcript
 
@@ -2406,7 +2437,11 @@ The other is the review that showed the defect: a session of this repository had
 another project reviewed, and the PASS was written here. That branch has since been deleted, so
 today the rule records it nowhere; while it existed the rule sent it there.
 
-Verified: 2026-12-16 · Claude Code 2.1.348 · `scripts/probes/reviewer-transcript.sh`
+*Re-measured 2026-12-30 on 2.1.358, by hand, over 280 reviewer transcripts: 4205 `assistant` rows
+with a tool call, none lacking `cwd` or `timestamp`; 2873 `api-request-blob` rows, all lacking them.
+274 verdicts to the session's branch, 5 to another, 1 to none.*
+
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/reviewer-transcript.sh`
 
 ## 53. An idle session does not redraw its status line
 
@@ -2428,7 +2463,7 @@ was still on screen eight minutes after the wait had ended (G-STATUSLINE-STALE).
 that, so a line that describes work in progress says when it was written: `hooks/statusline.py`
 ends the background-work line with `at HH:MM`.
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/statusline-idle.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/statusline-idle.sh`
 
 ## 54. Which plugin version an open session runs after an update
 
@@ -2448,7 +2483,7 @@ the version the process loaded, whose cache directory stays on disk. Resuming th
 (`claude --resume`, or `/resume` from a new `claude`) is enough, and keeps its history. A
 stream-json session does not end when its stdin closes; the probe ends it.
 
-Verified: 2026-12-19 · Claude Code 2.1.353 · `scripts/probes/plugin-hot-reload.sh`
+Verified: 2026-12-30 · Claude Code 2.1.358 · `scripts/probes/plugin-hot-reload.sh`
 
 ## Re-running these measurements
 

@@ -1,5 +1,5 @@
 #!/bin/bash
-# remeasure: usd=0.05 expect='VERDICT whole at 10000 characters: yes\s+VERDICT cut at 10400 characters: yes\s+VERDICT the cut leaves a preview of about 2 KB: yes\s+VERDICT the limit counts characters, not bytes: yes\s+VERDICT two hooks of 9800 characters each both arrive whole: yes'
+# remeasure: usd=0.05 expect='VERDICT whole at 10000 characters: yes\s+VERDICT cut at 10400 characters: yes\s+VERDICT the cut leaves a preview of about 2 KB: yes\s+VERDICT the limit counts characters, not bytes: yes.*?VERDICT two hooks of 9800 characters each both arrive whole: yes'
 # injection-limit.sh — how much of a SessionStart `additionalContext` reaches the model (§ 43).
 #
 #   bash scripts/probes/injection-limit.sh
