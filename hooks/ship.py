@@ -6,6 +6,10 @@
     python3 .efficiency/ship.py --dismiss <id>      # a failure the developer has dealt with
     python3 .efficiency/ship.py --done <id>         # an `after:` task step the model has carried out
     python3 .efficiency/ship.py --step <id> -- cmd  # (re-)run an `after:` step: its label, never more steps
+    python3 .efficiency/ship.py --help              # this text; jobs under way: .efficiency/activity.py
+
+Only what is on this list is an option. Anything else before `--` that starts with `-` is refused
+and nothing runs; without `--`, the command starts at the first word that is not an option.
 
 Launched with the Bash tool's `run_in_background`, it lets the conversation move
 on while the push runs. Two platform facts shape it — § 26 of
@@ -939,34 +943,64 @@ def dismiss(job_id, **changes):
     return 0
 
 
+def close(opt, job_id):
+    """`--done` and `--dismiss`. A no to a step that asked closes what was waiting for it too."""
+    if opt == "--done":
+        return dismiss(job_id, status="ok", ended=time.time())
+    mine = read(os.path.join(jobs_dir(os.getcwd()), job_id + ".json")) or {}
+    for r in jobs(os.getcwd()) if mine.get("confirm") else []:
+        if r.get("waits") == mine.get("label") and r.get("after") == mine.get("after"):
+            update(r["_path"], dismissed="the developer said no to `%s`" % mine["label"])
+    return dismiss(job_id)
+
+
+HELP = ("--help", "-h")
+
+
+def usage(error=""):
+    """Every form: on stdout when asked for, on stderr after the error that names what is wrong."""
+    out = sys.stderr if error else sys.stdout
+    if error:
+        print("ship.py: %s; nothing was run\n" % error, file=out)
+    print("\n\n".join(__doc__.split("\n\n")[1:3]), file=out)
+    return 2 if error else 0
+
+
 def main(argv):
     if argv[1:2] == ["--selftest"]:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import selftest_ship
         return selftest_ship.run()
-    if argv[1:2] == ["--dismiss"] and len(argv) == 3:
-        mine = read(os.path.join(jobs_dir(os.getcwd()), argv[2] + ".json")) or {}
-        for r in jobs(os.getcwd()) if mine.get("confirm") else []:
-            if r.get("waits") == mine.get("label") and r.get("after") == mine.get("after"):
-                update(r["_path"], dismissed="the developer said no to `%s`" % mine["label"])
-        return dismiss(argv[2])
-    if argv[1:2] == ["--done"] and len(argv) == 3:
-        return dismiss(argv[2], status="ok", ended=time.time())
-    label, after, step = "job", None, {}
-    args = argv[1:]
-    if args[:1] == ["--label"] and len(args) >= 2:
-        label, args = args[1], args[2:]
-    elif args[:1] == ["--step"] and len(args) >= 2:
+    args, label, after, step = argv[1:], "job", None, {}
+    opt = args[0] if args[:1] != ["--"] and args and args[0].startswith("-") else ""
+    known = opt in ("--label", "--step", "--dismiss", "--done")
+    value = args[1] if known and len(args) > 1 else ""
+    if known and value not in HELP:
+        if len(args) < 2 or value.startswith("-"):
+            return usage("%s needs %s" % (opt, "a value" if opt == "--label" else "a job id"))
+        args = args[2:]
+    # Refused here, before anything is read or recorded: an option run as a command is a
+    # failed job nobody can close.
+    if value in HELP or args[:1] and args[0] in HELP:
+        return usage()
+    if opt in ("--dismiss", "--done"):
+        if args:
+            return usage("%s takes one job id, not also `%s`" % (opt, args[0]))
+        return close(opt, value)
+    if args[:1] == ["--"]:
+        args = args[1:]
+    elif args and args[0].startswith("-"):
+        return usage("unexpected option `%s`" % args[0])
+    if not args:
+        return usage("no command to run")
+    if opt == "--label":
+        label = value
+    elif opt == "--step":
         # A step handed to the model, or a failed one it is retrying: the job
         # takes the step's label, so its success closes it, and its `after`, so
         # it can never trigger steps of its own.
-        step = read(os.path.join(jobs_dir(os.getcwd()), args[1] + ".json")) or {}
-        label, after, args = step.get("label") or "step", step.get("after") or args[1], args[2:]
-    if args[:1] == ["--"]:
-        args = args[1:]
-    if not args:
-        print(__doc__.strip().splitlines()[2], file=sys.stderr)
-        return 2
+        step = read(os.path.join(jobs_dir(os.getcwd()), value + ".json")) or {}
+        label, after = step.get("label") or "step", step.get("after") or value
     command = args[0] if len(args) == 1 else " ".join(_quote(a) for a in args)
     blocked = still_waits(step) if after else ""
     if blocked:

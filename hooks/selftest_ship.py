@@ -782,7 +782,59 @@ def case_question_reaches_a_session_in_a_worktree():
     r.done()
 
 
-CASES = [case_push_in_a_heredoc_the_shell_runs, case_step_left_for_later_keeps_its_safety, case_question_reaches_a_session_in_a_worktree,
+def case_options_are_never_run_as_commands():
+    r = Repo()
+    r.ship("true")   # a record to dismiss, and a diary that is not empty
+
+    def call(*args):
+        p = subprocess.run([sys.executable, SHIP] + list(args), cwd=r.dir, env=r.env,
+                           capture_output=True, text=True, timeout=60)
+        return p.returncode, p.stdout, p.stderr
+
+    def diary():
+        d = ship.jobs_dir(r.dir)
+        return {n: open(os.path.join(d, n)).read() for n in sorted(os.listdir(d))}
+
+    before, ran = diary(), os.path.join(r.dir, "ran")
+    forms = ("--label", "--step", "--dismiss", "--done", "--help", "activity.py")
+    for args in (["--help"], ["-h"], ["--label", "push", "--help"], ["--label", "--help"],
+                 ["--step", "x", "-h"], ["--dismiss", "--help"], ["--done", "-h"],
+                 ["--help", "--", "touch ran"]):
+        code, out, err = call(*args)
+        check("%s prints every form on stdout, exits 0 and leaves the diary alone" % " ".join(args),
+              code == 0 and all(f in out for f in forms) and not err and diary() == before
+              and not os.path.exists(ran), "code=%s out=%r err=%r" % (code, out[:200], err[:200]))
+    for named, args in (("--list", ["--list"]), ("-x", ["-x", "--", "touch ran"]),
+                        ("--dismiss", ["--dismiss"]), ("--done", ["--done"]),
+                        ("--dismiss", ["--dismiss", "a", "b"]), ("--done", ["--done", "--"]),
+                        ("--label", ["--label"]), ("--label", ["--label", "--", "touch ran"]),
+                        ("--step", ["--step"]), ("--step", ["--step", "--", "touch ran"]),
+                        ("--list", ["--label", "push", "--list"]),
+                        ("--force", ["--step", "x", "--force", "touch ran"]),
+                        ("no command", ["--label", "push"]), ("no command", ["--"]), ("no command", [])):
+        code, out, err = call(*args)
+        first = (err.splitlines() or [""])[0]
+        check("%s is refused by name with the usage on stderr, exit 2, and nothing runs"
+              % (" ".join(args) or "(no argument)"),
+              code == 2 and named in first and all(f in err for f in forms) and not out
+              and diary() == before and not os.path.exists(ran),
+              "code=%s out=%r err=%r" % (code, out[:200], err[:200]))
+
+    code, out, _ = call("--", "git", "push", "--help")
+    check("what follows `--` is the command, its own --help included",
+          r.records()[0]["cmd"] == "git push --help" and code == r.records()[0]["exit"]
+          and len(r.records()) == 2, "code=%s rec=%r" % (code, r.records()[:1]))
+    for args, command in ((["--label", "push", "echo plain"], "echo plain"),
+                          (["echo", "a", "--help"], "echo a --help"),
+                          (["--label", "push", "--", "echo", "--list"], "echo --list")):
+        code, out, _ = call(*args)
+        rec = r.records()[0]
+        check("still runs: %s" % " ".join(args),
+              code == 0 and rec["cmd"] == command and rec["status"] == "ok", "code=%s rec=%r" % (code, rec))
+    r.done()
+
+
+CASES = [case_options_are_never_run_as_commands, case_push_in_a_heredoc_the_shell_runs, case_step_left_for_later_keeps_its_safety, case_question_reaches_a_session_in_a_worktree,
          case_step_paths_and_span, case_step_verify_and_rollback, case_step_that_cannot_be_undone,
          case_direct_push_is_routed_to_ship, case_deny_beats_auto_allow,
          case_shipped_and_mentioned_pushes_pass, case_push_passes_when_nothing_wants_it_shipped,
