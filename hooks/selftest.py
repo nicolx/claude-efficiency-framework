@@ -1884,6 +1884,7 @@ def _():
         "block form": got("  run_multiplier:\n    very_long: 3   # ours\n") == (3_000_000, 120),
         "sizes unreadable": got("  run_size: many\n") == (1_000_000, 40),
         "sizes not numbers": got("  run_size: { long: x, very_long: 0 }\n") == (1_000_000, 40),
+        "sizes not ascii digits": got("  run_size: { long: \u00b2, very_long: \u00b2 }\n") == (1_000_000, 40),
         "sizes tuned": got("  run_size: { long: 2, very_long: 3 }\n", n=2) == (2_000_000, 80),
         "one size named": got("  run_size: { long: 2 }\n") == (4_000_000, 160),
     }
@@ -1921,7 +1922,35 @@ def _():
         p.close()
         return n
     wave = "\n".join("- [ ] T%d [standard] x files=f%d.py" % (i, i) for i in range(1, 4))
+    # A run captured before `idle_usd` existed keeps half its window; and the figure a run was
+    # captured with is the one that counts, whatever the policy says afterwards.
+    old = {}
+    for label, micro in (("under", 19_900_000), ("over", 20_100_000)):
+        p = sup_run(tasks="- [ ] T1 [standard] x", spend_max=40_000_000)
+        spend(p, 1000)
+        p.invoke()
+        state = p.private()
+        state.pop("idle_max", None)
+        with open(os.path.join(p.dir, ".efficiency", "autopilot.json"), "w") as fh:
+            json.dump(state, fh)
+        verdict(p, "converging")
+        spend(p, micro)
+        p.invoke()
+        old[label] = calls(p)
+        p.close()
+    p = sup_run(tasks="- [ ] T1 [standard] x", spend_max=40_000_000)
+    spend(p, 1000)
+    p.invoke()
+    p.write_policy("---\nbudget:\n  supervisor: sonnet\n  idle_usd: 19\n---\n")
+    verdict(p, "converging")
+    spend(p, 10_100_000)
+    p.invoke()
+    edited = calls(p)
+    p.close()
     results = {
+        "captured before it existed": (old["under"], old["over"]),
+        "raised mid-run": (0, edited),
+        "beyond a float": (asked(9_900_000, budget="  idle_usd: 1e308\n"), asked(10_100_000, budget="  idle_usd: 1e308\n")),
         "standard": (asked(9_900_000), asked(10_100_000)),
         "critical": (asked(9_900_000, tasks="- [ ] T1 [critical] x"),
                      asked(10_100_000, tasks="- [ ] T1 [critical] x")),
@@ -2214,9 +2243,9 @@ def shipped_defaults_drift(policies):
 def _():
     # The hook falls back to DEFAULT_TIER_MULTIPLIER and DEFAULT_MAX_AGENTS for a
     # policy that predates the keys; the template and init's skeleton write them
-    import re
     # out for a policy that does not. Three copies of one fact, and until this
     # case nothing compared them. The mutated copy proves the comparison bites.
+    import re
     policies = shipped_policies()
     drift = shipped_defaults_drift(policies)
     mutated = shipped_defaults_drift({

@@ -828,7 +828,7 @@ def policy_run_sizes(project):
     sizes = {}
     for name, default in DEFAULT_RUN_SIZE.items():
         value = found.get(name, str(default))
-        sizes[name] = int(value) if value.isdigit() and int(value) > 0 else None
+        sizes[name] = int(value) if re.match(r"[1-9][0-9]*$", value) else None
     return sizes
 
 
@@ -836,12 +836,12 @@ def policy_idle_max(project):
     """`budget.idle_usd` in micro-dollars. Anything that is not a positive number is the default:
     the check has no off switch, and half the window bounds it from above whatever this says."""
     try:
-        usd_max = float(_budget_value(policy_front(project), "idle_usd"))
+        micro = float(_budget_value(policy_front(project), "idle_usd")) * 1000000
     except (TypeError, ValueError):
-        usd_max = DEFAULT_IDLE_USD
-    if not math.isfinite(usd_max) or usd_max <= 0:
-        usd_max = DEFAULT_IDLE_USD
-    return max(1, int(round(usd_max * 1000000)))
+        micro = 0
+    if not math.isfinite(micro) or micro <= 0:
+        micro = DEFAULT_IDLE_USD * 1000000
+    return max(1, int(round(micro)))
 
 
 def run_size(run, plan, project):
