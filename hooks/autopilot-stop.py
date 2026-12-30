@@ -1103,6 +1103,7 @@ def first_window(run, project):
     plan = task_plan(run, project)
     size, factor, why = run_size(run, plan, project)
     per_task = scaled(run.get_int("task_spend_max_micro_usd", 0), factor)
+    started = window_start(run)
     return dict(plan, **{
         "mode": mode, "run_size": size, "run_factor": factor,
         "idle_max": policy_idle_max(project),
@@ -1112,7 +1113,10 @@ def first_window(run, project):
         "spend_max": window_ceiling(per_task, mode, window_ids(run, plan, mode), plan),
         "task_spend_max": per_task,
         "wave": current_wave(run, plan) if mode == "fast" else [],
-        "task_started_at": window_start(run),
+        "task_started_at": started,
+        # Nobody saw the list before this turn, so a box already ticked was ticked, at the latest,
+        # when the file was last written.
+        "progress_at": later(started, run.written_at) if closed_ids(run) else started,
     }), why
 
 
@@ -1613,13 +1617,20 @@ def main():
         model = policy_supervisor(project)
         if model:
             lib = load_supervisor()
+            # The tree as it is now goes into `seen_states`, so what this first turn changed is
+            # dated here: `note_progress` will find nothing new in it.
+            try:
+                moved = lib.last_change(project) or 0
+            except Exception:
+                moved = time.time()
+            since = later(window["progress_at"], moved)
             priv.data.update({
                 "supervisor": model,
                 "base_head": lib.head(project),
                 "seen_states": [s for s in [lib.state_signature(project)] if s],
                 "progress_open_sig": open_signature(run.open_tasks()),
-                "progress_at": priv.data["task_started_at"],
-                "progress_since_checkpoint": False,
+                "progress_at": since,
+                "progress_since_checkpoint": since != window["task_started_at"],
                 "barren_checkpoints": 0,
                 "checkpoints": [],
                 "supervisor_window_micro": 0,

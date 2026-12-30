@@ -4334,6 +4334,26 @@ def _():
           "refused before the edit=%s after=%s asked=%s, by Stop alone=%s" % (productive, idle, asked, stop_only))
 
 
+@case("idle: what a run's first turn did counts as progress, in both halves")
+def _():
+    results = {}
+    two = "- [ ] T1 [standard] x\n- [ ] T2 [standard] y"
+    for name, repo, act in (("a file changed", True, lambda p: open(os.path.join(p.dir, "a.py"), "w").write("x = 2\n")),
+                            ("a task closed", False, lambda p: tick(p, "T1"))):
+        row = []
+        for ts in (LONG_AGO, AHEAD):          # the spend before the progress, then after it
+            p = wide_run(tasks=two, captured=False, repo=repo)
+            act(p)
+            row.append(refused(p, 10_100_000, ts=ts))
+            p.invoke()
+            row += [calls(p), p.private().get("barren_checkpoints")]
+            p.close()
+        results[name] = row
+    check("idle: what a run's first turn did counts as progress, in both halves",
+          all(r == [False, 0, 0, True, 1, 0] for r in results.values()),
+          "(refused, asked, barren) before the progress, then after: %s" % results)
+
+
 @case("idle mid-turn: a converging verdict at the ceiling starts the clock again")
 def _():
     p = wide_run(spend_max=10_000_000)
