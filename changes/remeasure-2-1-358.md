@@ -1,4 +1,5 @@
 bump: none
+### Changed
 
 - The platform was re-measured on Claude Code 2.1.358. Two sections changed: `opus` and `sonnet` now
   resolve to the 5-6 ids, which the cost table does not price (§16), and a plain "start the run" no
