@@ -73,8 +73,7 @@ rebase gives the same changes a new sha, and the queue must not ask for the same
 review again. A PASS recorded for a patch (`git patch-id --verbatim` of
 base...tip, same base) holds for any tip carrying that patch; a changed hunk, an
 added commit or a whitespace-only edit is another patch and has no proof, with
-one exception (`review_id`): the paths of `queue.review_skip` (release notes) and
-where the lines of a paragraph break in Markdown no critical pattern names. The
+one exception (`review_id`): the paths of `queue.review_skip` (release notes). The
 proof is kept in the repository of the branch the reviewer's diffs end in, which
 is not always the one its session was in.
 """
@@ -299,8 +298,8 @@ def cmd_submit(cwd, args):
                         "is recorded for its current tip %s%s. Delegate to the efficiency:reviewer "
                         "agent, from this branch's worktree, with `git diff %s...%s` and the task's "
                         "acceptance criteria; fix what it asks for and commit (a changed diff needs a "
-                        "new review; a clean rebase, a re-wrapped paragraph or a queue.review_skip "
-                        "file keeps it); on PASS submit again. Nobody else needs to approve it.%s"
+                        "new review; a clean rebase or a queue.review_skip file "
+                        "keeps it); on PASS submit again. Nobody else needs to approve it.%s"
                         % (branch, tip[:8], " (--reviewed does not stand in for it)"
                            if "--reviewed" in args else "", e["base"], branch,
                            review_diagnosis(d, branch, tip, e["base"])))
@@ -461,129 +460,30 @@ def patch_id(cwd, base, tip, paths=()):
     return fields[0] if pid.returncode == 0 and fields else None
 
 
-# Constructs that hold lines the blank-line rule below would misread, tabs and CR included.
-_OPAQUE = re.compile(r"[\r\t]|<(?:[!?]|pre|script|style|textarea)", re.I)
-_FENCE = re.compile(r"( {0,3})(`{3,}(?=[^`]*$)|~{3,})")
-_ITEM = re.compile(r" *(?:[-*+]|\d+[.)])(?: +|$)")
-# What makes a line, or the content of a list item, something else than the text of a paragraph.
-_NOT_TEXT = re.compile(r"$|[#<>=]|:::|\[[^\]]*\]:|(?:[-*_] *){2,}$|" + _ITEM.pattern)
-
-
-def paragraphs(text):
-    """Markdown as [(kind, lines)]: "text" for the lines of one paragraph or list item, whose breaks
-    mean nothing; "line" for one line of anything else, blank ones included; "code" for a line where
-    all whitespace may matter.
-
-    It only has to be right when it says "text". So a block between two blank lines that holds one
-    line of a table, a heading, a quote or HTML is "line" throughout, one that starts four spaces in
-    is "code", and a file with a construct this does not follow to its end is "code" from top to
-    bottom."""
-    lines = text.split("\n")
-    opaque = [("code", [l]) for l in lines]
-    if _OPAQUE.search(text):
-        return opaque
-    out, block, fence, start = [], [], None, 0
-
-    def close():
-        if not block:
-            return
-        items = [_ITEM.match(l) for l in block]
-        said = [l[m.end():] if m else l.strip() for l, m in zip(block, items)]
-        if block[0].startswith("    "):
-            out.extend(("code", [l]) for l in block)
-        elif any("|" in l or _NOT_TEXT.match(t) or m and len(m.group(0)) - len(m.group(0).rstrip()) > 4
-                 for l, t, m in zip(block, said, items)):
-            out.extend(("line", [l]) for l in block)
-        else:
-            for line, item in zip(block, items):
-                if out_block and not item and not out_block[-1][1][-1].endswith(("  ", "\\")):
-                    out_block[-1][1].append(line)
-                else:
-                    out_block.append(("text", [line]))
-            out.extend(out_block)
-            out_block.clear()
-        block.clear()
-    out_block = []
-    if lines[0].rstrip() == "---":      # frontmatter
-        start = next((i + 1 for i, l in enumerate(lines[1:], 1) if l.rstrip() in ("---", "...")), 0)
-        if not start:
-            return opaque
-        out.extend(opaque[:start])
-    for line in lines[start:]:
-        if fence:
-            out.append(("code", [line]))
-            if line.strip() and not line.startswith(fence[0]):
-                return opaque            # the list item it was in has ended, and the fence with it
-            if re.match(r" {0,3}%s+ *$" % re.escape(fence[1]), line):
-                fence = None
-            continue
-        mark = _FENCE.match(line)
-        if mark:
-            close()
-            fence = mark.groups()
-            out.append(("code", [line]))
-        elif "```" in line or "~~~" in line:
-            return opaque
-        elif not line.strip():
-            close()
-            out.append(("line", [line]))
-        else:
-            block.append(line)
-    close()
-    return out
-
-
-def prose(text):
-    """The text with each paragraph on one line: equal for two that differ only in where the lines
-    of a paragraph break."""
-    return "\n".join(" ".join([ls[0].rstrip() if len(ls) > 1 else ls[0]] + [l.strip() for l in ls[1:-1]]
-                              + ([ls[-1].lstrip()] if len(ls) > 1 else [])) for _kind, ls in paragraphs(text))
-
-
 def review_id(cwd, project, base, tip):
-    """What a review of this change is about, as an id: `patch_id` less what needs no second look.
+    """`patch_id` less the paths of `queue.review_skip`: a reworded release note was buying the
+    whole review again.
 
-    Left out: the paths of `queue.review_skip`, and in Markdown no critical pattern names, where a
-    paragraph's lines break. A re-wrapped paragraph and a reworded release note were each buying
-    the whole review again. The patterns come from the main checkout, and are part of the id: a
-    branch cannot exempt itself, nor a pattern added later reach back to an older PASS. None when
-    nothing reviewable is left, or on any doubt: then only `patch_id` counts."""
+    A critical path and the policy itself are never left out. The patterns come from the main
+    checkout, and are part of the id: a branch cannot exempt itself, nor a pattern added later reach
+    back to an older PASS. None when nothing reviewable is left, or on any doubt: then only
+    `patch_id` counts."""
     import fnmatch
     try:
         critical = lanes.tier_patterns(project, "critical")
         skip = lanes.policy_list(project, "queue", "review_skip")
         skipped = [lanes.strict_glob(p) for p in skip]
         # Git names files from the top and reads the names it is given from where it stands.
-        code, cwd = git("rev-parse", "--show-toplevel", cwd=cwd)
-        if code != 0 or not cwd:
+        code, top = git("rev-parse", "--show-toplevel", cwd=cwd)
+        if not skip or code != 0 or not top:
             return None
-        code, mb = git("merge-base", base, tip, cwd=cwd)
-        if code != 0 or not mb:
-            return None
-
-        def read_git(*args):
-            return subprocess.run(["git"] + list(args), cwd=cwd, capture_output=True, timeout=120,
-                                  check=True).stdout.decode("utf-8")
-
-        def words(sha, mode):
-            text = "absent" if mode == "000000" else "text " + prose(read_git("cat-file", "blob", sha))
-            return hashlib.sha256(text.encode("utf-8")).hexdigest()
-        fields = read_git("diff", "--raw", "-z", "--no-renames", "--no-abbrev", mb, tip).split("\0")
-        verbatim, rows = [], []
-        for row, path in zip(fields[::2], fields[1::2]):
-            old, new, old_sha, new_sha, _status = row.lstrip(":").split()
-            if path == lanes.POLICY or any(fnmatch.fnmatch(path, p) for p in critical):
-                verbatim.append(path)
-            elif any(p.match(path) for p in skipped):
-                continue
-            elif path.endswith(".md") and {old, new} <= {"000000", "100644", "100755"}:
-                rows.append([path, old, new, words(old_sha, old), words(new_sha, new)])
-            else:
-                verbatim.append(path)
-        rest = patch_id(cwd, base, tip, verbatim) if verbatim else ""
-        if rest is None or not (verbatim or rows):
-            return None
-        return hashlib.sha256(json.dumps([rest, rows, critical, skip]).encode("utf-8")).hexdigest()
+        names = subprocess.run(["git", "diff", "--name-only", "-z", "--no-renames", "%s...%s" % (base, tip)],
+                               cwd=top, capture_output=True, timeout=120, check=True).stdout.decode("utf-8")
+        seen = [n for n in names.split("\0") if n and (
+            n == lanes.POLICY or any(fnmatch.fnmatch(n, p) for p in critical)
+            or not any(p.match(n) for p in skipped))]
+        rest = patch_id(top, base, tip, seen) if seen else None
+        return rest and hashlib.sha256(json.dumps([rest, critical, skip]).encode("utf-8")).hexdigest()
     except (OSError, subprocess.SubprocessError, ValueError, re.error):
         return None
 

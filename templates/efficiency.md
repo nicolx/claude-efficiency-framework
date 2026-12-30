@@ -260,8 +260,8 @@ queue:
   # crosses them; both sides of a rename count. Declare only what your gate truly ignores.
   gate_skip: []
   # Path patterns whose changes after a review do not call for another one: release
-  # notes, for instance. Re-wrapping a paragraph of Markdown never does. A path
-  # that is critical, and this file, always do. Read from the main checkout.
+  # notes, for instance. A path that is critical, and this file, always do. Read
+  # from the main checkout.
   review_skip: []
   # One full gate at a time on this machine, across every project: how long one waits for
   # another's, in seconds, before running anyway. 0: never wait. A quick gate never does.

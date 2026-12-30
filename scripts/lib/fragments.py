@@ -112,40 +112,48 @@ def parse(path):
 
 
 WIDTH = 100    # .markdownlint.json's line_length
+_ITEM = re.compile(r" *(?:[-*+]|\d+[.)]) +")
+# Anything but headings, paragraphs and lists: code, tables, quotes, HTML, rules, link definitions.
+_OTHER = re.compile(r"[|\t\r]|```|~~~|(?m:^ *(?:[<>]|\[[^\]]*\]:|[-=*_+ ]+$))|\n\n {4}")
+_STARTS = re.compile(r"[-*+#>=<|]|\d+[.)]")
 
 
 def tidy(body):
     """The body as markdownlint wants it: blank lines around headings and lists, long lines wrapped.
 
     Layout is the stamp's to write, like the number: a delivery used to go red at the end of its
-    wait over a line of 101 characters, and the commit that fixed it asked for a new review. Only
-    the lines hooks/integrate.py is sure are a paragraph's are wrapped; for the rest, and for a wrap
-    that would read as something else, the gate still says so."""
-    sys.path.insert(0, os.path.join(HERE, "..", "..", "hooks"))
-    from integrate import _ITEM, paragraphs, prose
-    out, in_list, after_head = [], False, False
-    for kind, lines in paragraphs(body.strip("\n")):
-        head = kind == "line" and re.match(r"#{1,6} ", lines[0])
-        item = kind != "code" and _ITEM.match(lines[0])
-        if out and out[-1].strip() and lines[0].strip() and (head or after_head or item and not in_list):
-            out.append("")
-        out += lines
-        after_head = head
-        if item:
-            in_list = True
-        elif kind != "code" and lines[0].strip() and not lines[0].startswith(" "):
-            in_list = False
-    done = []
-    for kind, lines in paragraphs("\n".join(out)):
-        if kind == "text" and any(len(l) > WIDTH for l in lines):
+    wait over a line of 101 characters, and the commit that fixed it asked for a new review. A body
+    with anything but headings, paragraphs and lists is left alone, and the gate says what is wrong
+    with it."""
+    if _OTHER.search(body):
+        return body
+    blocks, in_list = [], False    # each a heading, a paragraph, a list item or a blank line
+    for line in body.strip("\n").split("\n"):
+        last = blocks[-1][0] if blocks else ""
+        head, item = re.match(r"#{1,6} ", line), _ITEM.match(line)
+        if item and not in_list and last and not re.match(r" *(?:[-*+]|1[.)]) ", line):
+            item = None            # a number that is only the next word of its paragraph
+        after_head = re.match(r"#{1,6} ", last)
+        if last and line.strip() and (head or after_head or item and not in_list):
+            blocks.append([""])
+            last = ""
+        if head or item or not line.strip() or not last:
+            blocks.append([line])
+        else:
+            blocks[-1].append(line)
+        in_list = bool(item) or in_list and not head and (not line.strip() or bool(last) or line[0] == " ")
+    out = []
+    for lines in blocks:
+        if any(len(l) > WIDTH for l in lines) and not lines[0].startswith("#") \
+                and not any(l.endswith(("  ", "\\")) for l in lines):
             first = (_ITEM.match(lines[0]) or re.match(" *", lines[0])).group(0)
-            text = prose("\n".join(lines))[len(first):]
+            text = " ".join([lines[0][len(first):]] + [l.strip() for l in lines[1:]])
             wrapped = textwrap.wrap(text, WIDTH, initial_indent=first, subsequent_indent=" " * len(first),
                                     break_long_words=False, break_on_hyphens=False)
-            if prose("\n".join(wrapped)) == prose("\n".join(lines)):
+            if not any(_STARTS.match(l.strip()) for l in wrapped[1:]):
                 lines = wrapped
-        done += lines
-    return "\n".join(done) + "\n"
+        out += lines
+    return "\n".join(out) + "\n"
 
 
 def next_version(base, bumps):
@@ -472,6 +480,8 @@ def selftest():
                 ("a table with no outer pipes", "### A\n\na | b\n--- | ---\n%s | c\nd | e\n" % long, None),
                 ("a fence in a fence", "### A\n\n````\n```\n# x\ny\n```\n````\n", None),
                 ("a fence on an item's line", "### A\n\n- ```\n  # x\n  %s\n  ```\n" % long.strip(), None),
+                ("a dash in a table's first cell", "### A\n\nk | v\n--- | ---\n- | none\n", None),
+                ("a year that starts a line", "### A\n\nreleased in\n1986. It was\n", None),
                 ("a wrap that would start a list", "### A\n\n%s- %s\n" % ("word " * 20, "word " * 5 + "x"), None),
                 ("nothing to do", "### A\n\n- one\n  two, short\n  lines\n\n  a second paragraph\n", None)]:
             expect("tidy: " + name, tidy(body), want or body)
